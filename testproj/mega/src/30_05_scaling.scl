@@ -1,0 +1,209 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='n'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT scaling/STO_Scale
+FUNCTION FC430 : REAL
+VAR_INPUT
+  x : REAL;
+  inlo : REAL;
+  inhi : REAL;
+  outlo : REAL;
+  outhi : REAL;
+  clamp : BOOL;
+END_VAR
+VAR_TEMP
+  span : REAL;
+  res : REAL;
+END_VAR
+BEGIN
+  span := inhi - inlo;
+  IF span = 0.0 THEN
+    FC430 := outlo;
+    RETURN;
+  END_IF;
+  res := outlo + (x - inlo) * (outhi - outlo) / span;
+  IF clamp THEN
+    IF outlo < outhi THEN
+      res := LIMIT(MN := outlo, IN := res, MX := outhi);
+    ELSE
+      res := LIMIT(MN := outhi, IN := res, MX := outlo);
+    END_IF;
+  END_IF;
+  FC430 := res;
+END_FUNCTION
+
+// adapted from stkit/STOUT scaling/STO_Interpolate (table of 8 points, x ascending)
+FUNCTION FC431 : REAL
+VAR_INPUT
+  x : REAL;
+  n : INT;
+END_VAR
+VAR_IN_OUT
+  xs : ARRAY[0..7] OF REAL;
+  ys : ARRAY[0..7] OF REAL;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  cnt : INT;
+  dxv : REAL;
+  res : REAL;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 2, IN := n, MX := 8);
+  res := ys[cnt - 1];
+  IF x <= xs[0] THEN
+    res := ys[0];
+  ELSIF x < xs[cnt - 1] THEN
+    FOR idx := 1 TO cnt - 1 DO
+      IF x < xs[idx] THEN
+        dxv := xs[idx] - xs[idx - 1];
+        IF dxv > 0.0 THEN
+          res := ys[idx - 1] + (ys[idx] - ys[idx - 1]) * (x - xs[idx - 1]) / dxv;
+        ELSE
+          res := ys[idx];
+        END_IF;
+        EXIT;
+      END_IF;
+    END_FOR;
+  END_IF;
+  FC431 := res;
+END_FUNCTION
+
+// adapted from stkit/STOUT scaling/STO_Interpolate2D (bilinear, 4x4 grid)
+FUNCTION FC432 : REAL
+VAR_INPUT
+  x : REAL;
+  y : REAL;
+END_VAR
+VAR_IN_OUT
+  zt : ARRAY[0..3, 0..3] OF REAL;
+  xs : ARRAY[0..3] OF REAL;
+  ys : ARRAY[0..3] OF REAL;
+END_VAR
+VAR_TEMP
+  ix : INT;
+  iy : INT;
+  idx : INT;
+  xc : REAL;
+  yc : REAL;
+  fx : REAL;
+  fy : REAL;
+  den : REAL;
+  za : REAL;
+  zb : REAL;
+END_VAR
+BEGIN
+  xc := LIMIT(MN := xs[0], IN := x, MX := xs[3]);
+  yc := LIMIT(MN := ys[0], IN := y, MX := ys[3]);
+  ix := 0;
+  iy := 0;
+  FOR idx := 1 TO 2 DO
+    IF xc >= xs[idx] THEN
+      ix := idx;
+    END_IF;
+    IF yc >= ys[idx] THEN
+      iy := idx;
+    END_IF;
+  END_FOR;
+  den := xs[ix + 1] - xs[ix];
+  fx := 0.0;
+  IF den > 0.0 THEN
+    fx := (xc - xs[ix]) / den;
+  END_IF;
+  den := ys[iy + 1] - ys[iy];
+  fy := 0.0;
+  IF den > 0.0 THEN
+    fy := (yc - ys[iy]) / den;
+  END_IF;
+  za := zt[iy, ix] + (zt[iy, ix + 1] - zt[iy, ix]) * fx;
+  zb := zt[iy + 1, ix] + (zt[iy + 1, ix + 1] - zt[iy + 1, ix]) * fx;
+  FC432 := za + (zb - za) * fy;
+END_FUNCTION
+
+// adapted from stkit/STOUT scaling/STO_Deadband
+FUNCTION FC433 : REAL
+VAR_INPUT
+  x : REAL;
+  center : REAL;
+  band : REAL;
+END_VAR
+BEGIN
+  IF x > center + band THEN
+    FC433 := x - band;
+  ELSIF x < center - band THEN
+    FC433 := x + band;
+  ELSE
+    FC433 := center;
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT scaling/STO_SqrtFlow (flow from differential pressure, low cut)
+FUNCTION FC434 : REAL
+VAR_INPUT
+  dpress : REAL;
+  dpmax : REAL;
+  flowmax : REAL;
+  lowcut : REAL;
+END_VAR
+VAR_TEMP
+  ratio : REAL;
+END_VAR
+BEGIN
+  IF (dpmax <= 0.0) OR (dpress <= lowcut) THEN
+    FC434 := 0.0;
+  ELSE
+    ratio := LIMIT(MN := 0.0, IN := dpress / dpmax, MX := 1.5);
+    FC434 := flowmax * SQRT(ratio);
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT scaling/STO_HorizontalVolume (cylinder lying on its side, level h)
+FUNCTION FC435 : REAL
+CONST
+  kHalf := 2.0;
+END_CONST
+VAR_INPUT
+  level : REAL;
+  diam : REAL;
+  length : REAL;
+END_VAR
+VAR_TEMP
+  rad : REAL;
+  h : REAL;
+  arg : REAL;
+END_VAR
+BEGIN
+  rad := diam / kHalf;
+  h := LIMIT(MN := 0.0, IN := level, MX := diam);
+  IF rad <= 0.0 THEN
+    FC435 := 0.0;
+    RETURN;
+  END_IF;
+  arg := (rad - h) / rad;
+  FC435 := length * (rad * rad * ACOS(arg) - (rad - h) * SQRT(ABS(2.0 * rad * h - h * h)));
+END_FUNCTION
+
+// Percent of a range as INT, rounded
+FUNCTION FC436 : INT
+VAR_INPUT
+  x : REAL;
+  inlo : REAL;
+  inhi : REAL;
+END_VAR
+VAR_TEMP
+  pct : REAL;
+END_VAR
+BEGIN
+  pct := FC430(x := x, inlo := inlo, inhi := inhi, outlo := 0.0, outhi := 100.0, clamp := TRUE);
+  FC436 := DINT_TO_INT(ROUND(pct));
+END_FUNCTION
+
+// Circle area and the cylinder side with the library constant
+FUNCTION FC437 : REAL
+CONST
+  kPi := 3.14159265;
+END_CONST
+VAR_INPUT
+  diam : REAL;
+END_VAR
+BEGIN
+  FC437 := kPi * SQR(diam / 2.0);
+END_FUNCTION

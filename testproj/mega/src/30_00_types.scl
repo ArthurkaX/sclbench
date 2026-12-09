@@ -1,0 +1,34 @@
+// Library types: UDT40 ring buffer, UDT41 statistics result, UDT42 lookup table, UDT43 2D table
+TYPE UDT40
+  STRUCT
+    head : INT := 0;
+    count : INT := 0;
+    buf : ARRAY[0..31] OF REAL;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT41
+  STRUCT
+    n : DINT;
+    mean : REAL;
+    sdev : REAL;
+    vmin : REAL;
+    vmax : REAL;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT42
+  STRUCT
+    count : INT;
+    xs : ARRAY[0..7] OF REAL;
+    ys : ARRAY[0..7] OF REAL;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT43
+  STRUCT
+    z : ARRAY[0..3, 0..3] OF REAL;
+    xs : ARRAY[0..3] OF REAL;
+    ys : ARRAY[0..3] OF REAL;
+  END_STRUCT
+END_TYPE

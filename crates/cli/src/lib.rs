@@ -1,0 +1,20 @@
+//! The library behind the `sclbench` binary: one module per subcommand, and
+//! [`project::view`], the same project data for front ends other than the
+//! command line (the desktop GUI).
+
+// First, so that its `out!` and `outln!` are in scope in every module after it.
+#[macro_use]
+pub mod exit;
+pub mod compare;
+pub mod docs;
+pub mod import;
+pub mod inspect;
+pub mod io;
+pub mod naming;
+mod oracle;
+pub mod project;
+pub mod report;
+pub use report::{highlight, status};
+mod symbols;
+pub mod text;
+pub mod view_apply;

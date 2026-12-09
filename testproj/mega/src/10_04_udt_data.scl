@@ -1,0 +1,76 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+TYPE UDT9
+  STRUCT
+    id : INT;
+    caption : STRING[16];
+    steps : ARRAY[1..12] OF UDT8;
+    par : STRUCT
+      tmp : REAL;
+      press : REAL;
+      coef : ARRAY[0..3] OF REAL;
+    END_STRUCT;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT10
+  STRUCT
+    orderNo : DINT;
+    recipe : INT;
+    qty : INT;
+    state : INT;
+    prio : BYTE;
+    created : DATE_AND_TIME;
+    flags : WORD;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT12
+  STRUCT
+    code : WORD;
+    src : BYTE;
+    text : STRING[20];
+    stamp : DWORD;
+    arg : ARRAY[0..2] OF DINT;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT13
+  STRUCT
+    wr : INT;
+    rd : INT;
+    items : ARRAY[0..31] OF UDT12;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT15
+  STRUCT
+    hdr : STRUCT
+      id : WORD;
+      bytes : INT;
+      flags : BYTE;
+      kind : BYTE;
+    END_STRUCT;
+    data : ARRAY[0..15] OF BYTE;
+    crc : WORD;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT18
+  STRUCT
+    dtv : DATE_AND_TIME;
+    t : TIME;
+    s5d : S5TIME;
+    d : DATE;
+    tdy : TIME_OF_DAY;
+    ch : CHAR;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT19
+  STRUCT
+    flags : ARRAY[0..3, 0..7] OF BOOL;
+    temps : ARRAY[1..3, 1..4] OF REAL;
+    cnt : ARRAY[0..1, 0..3] OF DINT;
+    map : ARRAY[0..1, 0..1] OF BYTE;
+  END_STRUCT
+END_TYPE

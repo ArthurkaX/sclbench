@@ -1,0 +1,11 @@
+[package]
+name = "sclbench-decl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies: mc7 and awl both read declarations with it, and mc7
+# must not take awl's serde or code-page decoding for that.
+[dependencies]

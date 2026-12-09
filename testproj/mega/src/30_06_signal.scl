@@ -1,0 +1,254 @@
+// adapted from stkit/STOUT signal/STO_Debounce
+FUNCTION_BLOCK FB10
+VAR_INPUT
+  raw : BOOL;
+  delay_on : TIME;
+  delay_off : TIME;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+VAR
+  ton : SFB4;
+  tof : SFB5;
+END_VAR
+BEGIN
+  ton(IN := raw, PT := delay_on);
+  tof(IN := raw, PT := delay_off);
+  IF ton.Q THEN
+    q := TRUE;
+  ELSIF NOT tof.Q THEN
+    q := FALSE;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT signal/STO_Toggle (own edge memory)
+FUNCTION_BLOCK FB11
+VAR_INPUT
+  clk : BOOL;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+VAR
+  prev : BOOL;
+END_VAR
+BEGIN
+  IF reset THEN
+    q := FALSE;
+  ELSIF clk AND NOT prev THEN
+    q := NOT q;
+  END_IF;
+  prev := clk;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT signal/STO_Blink
+FUNCTION_BLOCK FB12
+VAR_INPUT
+  run : BOOL;
+  phase : TIME;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+VAR
+  tmr : SFB4;
+END_VAR
+BEGIN
+  tmr(IN := run AND NOT tmr.Q, PT := phase);
+  IF NOT run THEN
+    q := FALSE;
+  ELSIF tmr.Q THEN
+    q := NOT q;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT signal/STO_PulseExtend
+FUNCTION_BLOCK FB13
+VAR_INPUT
+  trig : BOOL;
+  width : TIME;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+VAR
+  pulse : SFB3;
+END_VAR
+BEGIN
+  pulse(IN := trig, PT := width);
+  q := pulse.Q;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT signal/STO_Alarm (debounced condition, acknowledge, horn)
+FUNCTION_BLOCK FB14
+CONST
+  stIdle := 0;
+  stActive := 1;
+  stAcked := 2;
+  stReturned := 3;
+END_CONST
+VAR_INPUT
+  cond : BOOL;
+  ack : BOOL;
+  delay : TIME;
+END_VAR
+VAR_OUTPUT
+  active : BOOL;
+  horn : BOOL;
+  state : INT;
+END_VAR
+VAR
+  deb : FB10;
+  ackprev : BOOL;
+END_VAR
+VAR_TEMP
+  ackedge : BOOL;
+END_VAR
+BEGIN
+  deb(raw := cond, delay_on := delay, delay_off := T#0S);
+  ackedge := ack AND NOT ackprev;
+  ackprev := ack;
+  CASE state OF
+    stIdle:
+      IF deb.q THEN
+        state := stActive;
+      END_IF;
+    stActive:
+      IF NOT deb.q THEN
+        state := stReturned;
+      ELSIF ackedge THEN
+        state := stAcked;
+      END_IF;
+    stAcked:
+      IF NOT deb.q THEN
+        state := stIdle;
+      END_IF;
+    stReturned:
+      IF ackedge THEN
+        state := stIdle;
+      ELSIF deb.q THEN
+        state := stActive;
+      END_IF;
+    4..9:
+      state := stIdle;
+    ELSE
+      state := stIdle;
+  END_CASE;
+  active := (state = stActive) OR (state = stAcked);
+  horn := (state = stActive) OR (state = stReturned);
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT signal/STO_FirstOut
+FUNCTION_BLOCK FB15
+VAR_INPUT
+  alarms : ARRAY[0..7] OF BOOL;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  first : INT;
+  anyalarm : BOOL;
+END_VAR
+VAR
+  latched : INT := -1;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  hit : INT;
+END_VAR
+BEGIN
+  anyalarm := FALSE;
+  hit := -1;
+  FOR idx := 7 TO 0 BY -1 DO
+    IF alarms[idx] THEN
+      anyalarm := TRUE;
+      hit := idx;
+    END_IF;
+  END_FOR;
+  IF reset AND NOT anyalarm THEN
+    latched := -1;
+  END_IF;
+  IF latched < 0 THEN
+    latched := hit;
+  END_IF;
+  first := latched;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT signal/STO_Press (short and long press of a button)
+FUNCTION_BLOCK FB16
+VAR_INPUT
+  btn : BOOL;
+  longtime : TIME;
+END_VAR
+VAR_OUTPUT
+  pshort : BOOL;
+  plong : BOOL;
+END_VAR
+VAR
+  tm : SFB4;
+  prev : BOOL;
+  waslong : BOOL;
+END_VAR
+BEGIN
+  tm(IN := btn, PT := longtime);
+  plong := tm.Q;
+  IF tm.Q THEN
+    waslong := TRUE;
+  END_IF;
+  pshort := prev AND NOT btn AND NOT waslong;
+  IF NOT btn THEN
+    waslong := FALSE;
+  END_IF;
+  prev := btn;
+END_FUNCTION_BLOCK
+
+// Event counter on the up counter SFB0
+FUNCTION_BLOCK FB17
+VAR_INPUT
+  pulse : BOOL;
+  reset : BOOL;
+  target : INT;
+END_VAR
+VAR_OUTPUT
+  reached : BOOL;
+  total : INT;
+END_VAR
+VAR
+  cnt : SFB0;
+  prev : BOOL;
+END_VAR
+BEGIN
+  cnt(CU := pulse AND NOT prev, R := reset, PV := target);
+  prev := pulse;
+  reached := cnt.Q;
+  total := cnt.CV;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT signal/STO_Vote (2 out of 3)
+FUNCTION FC440 : BOOL
+VAR_INPUT
+  a : BOOL;
+  b : BOOL;
+  c : BOOL;
+END_VAR
+BEGIN
+  FC440 := (a AND b) OR (a AND c) OR (b AND c);
+END_FUNCTION
+
+// Analog vote: median of three, the others as limits
+FUNCTION FC441 : REAL
+VAR_INPUT
+  a : REAL;
+  b : REAL;
+  c : REAL;
+END_VAR
+BEGIN
+  IF ((a <= b) AND (b <= c)) OR ((c <= b) AND (b <= a)) THEN
+    FC441 := b;
+  ELSIF ((b <= a) AND (a <= c)) OR ((c <= a) AND (a <= b)) THEN
+    FC441 := a;
+  ELSE
+    FC441 := c;
+  END_IF;
+END_FUNCTION

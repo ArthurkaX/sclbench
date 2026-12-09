@@ -1,0 +1,83 @@
+TYPE UDT70
+  STRUCT
+    mode : INT;
+    step : INT;
+    cmdWord : WORD;
+    cnt : ARRAY[0..3] OF DINT;
+    flag : ARRAY[0..1, 0..7] OF BOOL;
+    dat : ARRAY[0..1, 0..3] OF BYTE;
+    par : STRUCT
+      lim : UDT1;
+      tmo : TIME := T#10S;
+      gain : REAL := 1.0;
+    END_STRUCT;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT71
+  STRUCT
+    id : INT;
+    slots : ARRAY[1..4] OF STRUCT
+      choice : INT;
+      val : REAL;
+      act : BOOL;
+      tag : STRUCT
+        code : WORD;
+        txt : ARRAY[0..3] OF BYTE;
+      END_STRUCT;
+    END_STRUCT;
+    chars : ARRAY[0..9] OF CHAR;
+    dwl : ARRAY[0..3] OF DWORD;
+    drv : UDT5;
+    totals : STRUCT
+      good : DINT;
+      bad : DINT;
+      rate : REAL;
+    END_STRUCT;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT72
+  STRUCT
+    entries : ARRAY[0..4] OF STRUCT
+      who : INT;
+      cnt : UDT21;
+      stamp : DWORD;
+      lim : UDT1;
+    END_STRUCT;
+    wr : INT;
+    sum : STRUCT
+      n : DINT;
+      flags : ARRAY[0..7] OF BOOL;
+    END_STRUCT;
+  END_STRUCT
+END_TYPE
+
+DATA_BLOCK DB230
+  STRUCT
+    cells : ARRAY[1..3] OF UDT71;
+    rt : ARRAY[1..3] OF UDT70;
+    selNo : INT := 1;
+    journal : UDT72;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB231
+UDT71
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB232
+  STRUCT
+    recipeNo : INT := 1;
+    dflt : ARRAY[1..4] OF REAL := 1.0, 2.5, 3.5, 4.0;
+    codes : ARRAY[0..3] OF CHAR;
+    mode : INT := 2;
+    limits : UDT1;
+    seed : DWORD := DW#16#00C0FFEE;
+    tmo : TIME := T#30S;
+    tabs : ARRAY[0..1, 0..3] OF BYTE;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK

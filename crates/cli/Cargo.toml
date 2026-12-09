@@ -1,0 +1,27 @@
+[package]
+name = "sclbench-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sclbench"
+path = "src/main.rs"
+
+[dependencies]
+sclbench-awl = { path = "../awl" }
+sclbench-decl = { path = "../decl" }
+sclbench-db = { path = "../db" }
+sclbench-s7p = { path = "../s7p" }
+sclbench-mc7 = { path = "../mc7" }
+sclbench-lift = { path = "../lift" }
+encoding_rs = "0.8"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+# the model client of `name`: blocking, rustls for an https endpoint
+ureq = { version = "3", default-features = false, features = ["rustls"] }

@@ -1,0 +1,214 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT bits/STO_BitCount
+FUNCTION FC401 : INT
+TITLE = 'Count set bits'
+VERSION : '1.0'
+AUTHOR : MEGA
+NAME : BITCNT
+FAMILY : BITS
+VAR_INPUT
+  bits : DWORD;
+END_VAR
+VAR_TEMP
+  rest : DWORD;
+  lowmask : DWORD;
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := 0;
+  rest := bits;
+  WHILE rest <> DW#16#0 DO
+    // clear the lowest bit set
+    lowmask := DINT_TO_DWORD(DWORD_TO_DINT(rest) - 1);
+    rest := rest AND lowmask;
+    cnt := cnt + 1;
+  END_WHILE;
+  FC401 := cnt;
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_BitHighest
+FUNCTION FC402 : INT
+VAR_INPUT
+  bits : DWORD;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  res : INT;
+END_VAR
+BEGIN
+  res := -1;
+  FOR idx := 31 TO 0 BY -1 DO
+    IF (SHR(IN := bits, N := idx) AND DW#16#1) <> DW#16#0 THEN
+      res := idx;
+      EXIT;
+    END_IF;
+  END_FOR;
+  FC402 := res;
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_SwapBytes
+FUNCTION FC403 : WORD
+VAR_INPUT
+  w : WORD;
+END_VAR
+BEGIN
+  FC403 := ROL(IN := w, N := 8);
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_SwapWords
+FUNCTION FC404 : DWORD
+VAR_INPUT
+  d : DWORD;
+END_VAR
+BEGIN
+  FC404 := ROR(IN := d, N := 16);
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_BinToGray
+FUNCTION FC405 : DWORD
+VAR_INPUT
+  bin : DWORD;
+END_VAR
+BEGIN
+  FC405 := bin XOR SHR(IN := bin, N := 1);
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_GrayToBin
+FUNCTION FC406 : DWORD
+VAR_INPUT
+  gray : DWORD;
+END_VAR
+VAR_TEMP
+  res : DWORD;
+  shiftn : INT;
+END_VAR
+BEGIN
+  res := gray;
+  shiftn := 1;
+  WHILE shiftn < 32 DO
+    res := res XOR SHR(IN := res, N := shiftn);
+    shiftn := shiftn * 2;
+  END_WHILE;
+  FC406 := res;
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_BcdToUdint
+FUNCTION FC407 : DINT
+VAR_INPUT
+  bcd : DWORD;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  nib : INT;
+  res : DINT;
+  mult : DINT;
+  bad : BOOL;
+END_VAR
+BEGIN
+  res := 0;
+  mult := 1;
+  bad := FALSE;
+  FOR idx := 0 TO 7 DO
+    nib := DWORD_TO_INT(SHR(IN := bcd, N := idx * 4) AND DW#16#F);
+    IF nib > 9 THEN
+      bad := TRUE;
+      EXIT;
+    END_IF;
+    res := res + nib * mult;
+    mult := mult * 10;
+  END_FOR;
+  IF bad THEN
+    FC407 := -1;
+  ELSE
+    FC407 := res;
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_UdintToBcd
+FUNCTION FC408 : DWORD
+VAR_INPUT
+  value : DINT;
+END_VAR
+BEGIN
+  IF (value < 0) OR (value > 99999999) THEN
+    FC408 := DW#16#FFFFFFFF;
+  ELSE
+    FC408 := DINT_TO_BCD_DWORD(value);
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_BitsToBools
+FUNCTION FC409 : VOID
+VAR_INPUT
+  bits : DWORD;
+END_VAR
+VAR_IN_OUT
+  flags : ARRAY[0..31] OF BOOL;
+END_VAR
+VAR_TEMP
+  idx : INT;
+END_VAR
+BEGIN
+  FOR idx := 0 TO 31 DO
+    flags[idx] := (SHR(IN := bits, N := idx) AND DW#16#1) <> DW#16#0;
+  END_FOR;
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_BitsFromBools
+FUNCTION FC410 : DWORD
+VAR_IN_OUT
+  flags : ARRAY[0..31] OF BOOL;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  res : DWORD;
+  bitval : DWORD;
+END_VAR
+BEGIN
+  res := DW#16#0;
+  FOR idx := 0 TO 31 DO
+    IF flags[idx] THEN
+      bitval := SHL(IN := DW#16#1, N := idx);
+      res := res OR bitval;
+    END_IF;
+  END_FOR;
+  FC410 := res;
+END_FUNCTION
+
+// adapted from stkit/STOUT bits/STO_BitLowest
+FUNCTION FC411 : INT
+VAR_INPUT
+  bits : DWORD;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  found : BOOL;
+END_VAR
+BEGIN
+  FC411 := -1;
+  IF bits = DW#16#0 THEN
+    RETURN;
+  END_IF;
+  idx := 0;
+  REPEAT
+    found := (SHR(IN := bits, N := idx) AND DW#16#1) <> DW#16#0;
+    idx := idx + 1;
+  UNTIL found OR (idx > 31)
+  END_REPEAT;
+  IF found THEN
+    FC411 := idx - 1;
+  END_IF;
+END_FUNCTION
+
+// Parity of a DWORD: TRUE for an odd number of set bits (positional call of FC401)
+FUNCTION FC412 : BOOL
+VAR_INPUT
+  bits : DWORD;
+END_VAR
+VAR_TEMP
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := FC401(bits);
+  FC412 := (cnt MOD 2) = 1;
+END_FUNCTION

@@ -1,0 +1,1276 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='y'}
+FUNCTION_BLOCK FB303
+VAR_INPUT
+  add : BOOL;
+  recipe : INT;
+  qty : INT;
+  take : BOOL;
+END_VAR
+VAR_OUTPUT
+  curNo : DINT;
+  qtyOut : INT;
+END_VAR
+VAR
+  ord : FB103;
+  ono : DINT;
+  edge : BOOL;
+  last : UDT10;
+  accepted : BOOL;
+  rc : INT;
+END_VAR
+VAR_TEMP
+  ono2 : DINT;
+  qtyB : INT;
+  no : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  no := recipe;
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  IF add AND NOT edge THEN
+    ono := ono + 1;
+    accepted := FC167(orderNo := ono, recipe := recipe, qty := qty, prio := B#16#2);
+    DB17.ring[DB17.wr].orderNo := ono;
+    DB17.ring[DB17.wr].qty := qty;
+    DB17.ring[DB17.wr].recipe := recipe;
+  END_IF;
+  edge := add;
+  ord(add := add, recipe := recipe, qty := qty, take := take);
+  curNo := ord.current;
+  qtyOut := ord.qtyOut;
+  IF take THEN
+    rc := FC168(orderNo := ono2, qty := qtyB);
+    last.orderNo := ono2;
+    last.qty := qtyB;
+    DB6.items[sx].state := ord.state;
+  END_IF;
+  Orders.items[hx].qty := qty;
+  Orders.count := LIMIT(MN := 0, IN := Orders.count, MX := 16);
+  DB6.items[nx].prio := INT_TO_BYTE(sx);
+  DB230.cells[1].drv.cfg.ratio := DB230.cells[3].totals.rate * 0.1;
+  DB230.cells[3].slots[3].val := StationDb.cells[1].drv.cfg.tab[vx];
+  "Orders".items[10].qty := StationDb.cells[2].slots[sx].choice;
+  DB17.ring[28].flags := W#16#A921;
+  DB230.selNo := DB17.ring[21].recipe + 5;
+  IF qty <> 97 THEN
+    IF "StationDb".cells[sx].drv.sts.cur.alm.flag[0] THEN
+      IF DB230.journal.wr < 5 THEN
+        DB230.cells[2].drv.sts.cur.alm.hiAlm := DB230.cells[3].slots[3].act;
+        DB230.cells[1].drv.sts.err := DB230.cells[sx].slots[sx].tag.code AND W#16#00FF;
+      END_IF;
+    ELSIF Orders.head <> 20 THEN
+      "OrderRing".ring[27].orderNo := DWORD_TO_DINT(StationDb.journal.entries[4].stamp);
+    END_IF;
+    accepted := TRUE;
+  END_IF;
+  DB230.cells[sx].drv.sts.cur.alm.flag[0] := TRUE;
+  StationDb.rt[1].par.tmo := T#75MS;
+  DB6.items[14].flags := last.flags AND W#16#00FF;
+  DB230.journal.entries[dx - 1].stamp := StationDb.journal.entries[4].stamp;
+  DB230.rt[1].par.tmo := T#56S;
+  last.recipe := BYTE_TO_INT(DB230.rt[3].dat[0, 1]);
+  DB17.ring[19].orderNo := 69294;
+  "StationDb".rt[1].flag[0, 1] := NOT "StationDb".cells[3].drv.cmd.jog;
+  DB230.cells[2].drv.cmd.stop := FALSE;
+  DB230.cells[sx].drv.sts.cur.qual := B#16#23;
+  DB230.rt[2].par.tmo := DB230.rt[2].par.tmo;
+  StationDb.rt[sx].step := 88;
+  IF DB230.journal.entries[4].who = 88 THEN
+    OrderRing.rd := "Orders".items[nx - 1].recipe;
+    IF DB6.head = 95 THEN
+      DB17.rd := DB6.count;
+    ELSIF "StationDb".cells[1].drv.sts.cur.alm.hiAlm XOR add THEN
+      DB230.cells[2].chars[3] := DB230.cells[2].chars[vx];
+      CASE DB230.journal.entries[1].who OF
+        1:
+          DB17.ring[10].prio := B#16#BF;
+        2:
+          accepted := FALSE;
+        3:
+          CASE DB6.head OF
+            1:
+              DB6.items[2].state := DB17.ring[17].recipe;
+              DB230.journal.entries[sx - 1].who := rc;
+            2:
+              last.recipe := 137;
+              last.flags := last.flags AND W#16#00FF;
+            3:
+              last.qty := last.state;
+          END_CASE;
+          Orders.items[3].prio := WORD_TO_BYTE(DB17.ring[dx].flags);
+        4:
+          DB230.rt[1].cmdWord := StationDb.cells[2].slots[4].tag.code;
+      END_CASE;
+    END_IF;
+  END_IF;
+  CASE StationDb.cells[1].id OF
+    1:
+      StationDb.cells[3].id := 139;
+      DB17.ring[hx + 1].flags := last.flags;
+    2:
+      accepted := "StationDb".journal.entries[4].lim.hi <= 513.7;
+      DB230.cells[3].drv.cfg.ratio := DB230.cells[2].drv.sts.cur.lim.lo;
+    3:
+      IF DB230.journal.entries[2].lim.lo > 220.3 THEN
+        IF NOT DB230.cells[1].drv.cmd.start THEN
+          StationDb.cells[2].drv.sts.hours := DB6.items[13].orderNo + 1;
+          CASE last.state OF
+            1:
+              DB230.rt[3].par.lim.hi := StationDb.rt[3].par.lim.hyst;
+              DB230.cells[1].slots[3].act := TRUE;
+            2:
+              DB6.items[2].state := WORD_TO_INT(DB6.items[7].flags);
+              "StationDb".journal.wr := 150;
+            3:
+              rc := qty - 1;
+            4:
+              DB230.cells[1].drv.sts.cur.scaled := 448.6;
+            5:
+              "StationDb".cells[3].drv.sts.cur.alm.loAlm := DB17.ring[dx].qty = 48;
+          END_CASE;
+          DB230.cells[1].slots[3].val := INT_TO_REAL(DB230.rt[1].mode);
+        ELSIF qty < 9 THEN
+          accepted := accepted;
+        ELSE
+          DB230.cells[1].drv.sts.cur.lim.lo := StationDb.rt[3].par.lim.hi + DB230.cells[1].slots[2].val;
+        END_IF;
+        last.recipe := last.state;
+      END_IF;
+      CASE DB230.selNo OF
+        1:
+          "StationDb".cells[3].drv.cmd.jog := NOT take;
+          DB230.cells[1].drv.sts.ready := "StationDb".journal.entries[2].cnt.shf[2].rate > 365.0;
+        2:
+          DB230.journal.entries[0].stamp := DB230.cells[sx].dwl[3];
+          DB230.cells[3].slots[1].act := FALSE;
+        3:
+          IF accepted THEN
+            IF NOT add THEN
+              DB230.cells[2].drv.sts.cur.alm.hiAlm := DB6.tail <> 93;
+              last.flags := W#16#A5BE;
+            ELSIF DB230.journal.entries[hx + 1].lim.hi >= 702.9 THEN
+              "StationDb".rt[2].par.lim.hi := INT_TO_REAL(Orders.head);
+            END_IF;
+            "StationDb".rt[3].flag[1, 1] := DB230.cells[3].drv.cmd.stop;
+          END_IF;
+        4:
+          qtyOut := last.recipe;
+        5:
+          DB230.cells[1].drv.sts.cur.lim.hi := DB230.cells[3].drv.cfg.ratio * 3.7;
+        6:
+          DB230.rt[sx].par.tmo := DB230.cells[2].drv.cmd.ramp;
+      END_CASE;
+    4:
+      "StationDb".cells[1].drv.sts.ready := DB6.tail < 38;
+  END_CASE;
+  DB230.rt[2].par.tmo := T#81MS;
+  last.qty := DB17.ring[7].qty;
+  DB230.cells[3].slots[1].choice := OrderRing.wr - 1;
+  accepted := DB230.cells[3].drv.cmd.stop;
+  DB230.journal.wr := DB6.head;
+  DB230.cells[3].drv.cfg.maxSpd := INT_TO_REAL(DB17.ring[27].qty);
+  DB17.ring[5].state := DB230.cells[2].drv.sts.cur.raw;
+  IF rc < 36 THEN
+    DB230.cells[2].id := last.qty + 2;
+  ELSIF take THEN
+    DB17.ring[vx].prio := WORD_TO_BYTE(OrderRing.ring[25].flags);
+  ELSIF "StationDb".cells[sx].drv.cmd.stop OR add THEN
+    last.flags := W#16#6998;
+  END_IF;
+  DB230.cells[3].drv.sts.cur.lim.enabled := FALSE;
+  IF rc >= 27 THEN
+    last.recipe := 20;
+    accepted := FALSE;
+  ELSIF take THEN
+    "StationDb".cells[1].slots[2].val := DB230.cells[2].drv.cfg.tab[6] + DB230.cells[3].totals.rate;
+  END_IF;
+  StationDb.journal.entries[2].lim.hi := 151.1;
+  accepted := last.recipe > 97;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB304
+VAR_INPUT
+  post : BOOL;
+  code : WORD;
+  no : INT;
+END_VAR
+VAR_OUTPUT
+  pending : INT;
+END_VAR
+VAR
+  msgh : FB104;
+  txt : STRING[20] := 'cell started';
+  rc : INT;
+  lastMsg : UDT12;
+  seen : ARRAY[0..7] OF INT;
+END_VAR
+VAR_TEMP
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  msgh(post := post, code := code);
+  pending := msgh.pending;
+  IF post THEN
+    rc := FC169(code := code, src := INT_TO_BYTE(sx), msg := txt, argA := INT_TO_DINT(no));
+    DB7.buf.items[sx].text := txt;
+    DB7.buf.items[sx].code := code;
+    DB7.buf.items[sx].arg[hx MOD 3] := 1;
+  END_IF;
+  lastMsg := DB7.buf.items[hx];
+  lastMsg.src := B#16#7;
+  seen[hx] := seen[hx] + 1;
+  DB7.pending := pending;
+  Messages.lastCode := code;
+  DB7.buf.items[nx + 8].stamp := WORD_TO_DWORD(code);
+  CASE seen[2] OF
+    1:
+      IF StationDb.cells[3].drv.sts.cur.lim.enabled THEN
+        "MirrorDb".heartbeat := DB63.heartbeat OR DB230.rt[sx].flag[1, dx];
+        "StationDb".cells[3].drv.sts.cur.alm.loAlm := DB230.journal.sum.flags[2];
+      ELSIF DB230.cells[2].drv.cmd.reset THEN
+        CASE seen[hx] OF
+          1:
+            DB230.cells[2].drv.sts.cur.lim.enabled := "StationDb".cells[1].drv.sts.ready;
+            MirrorDb.heartbeat := post;
+          2:
+            StationDb.cells[2].drv.sts.ready := DB63.heartbeat;
+            DB230.journal.sum.n := DB230.journal.entries[1].cnt.shf[2].good;
+          3:
+            DB230.rt[1].step := DB7.buf.rd;
+          4:
+            IF NOT DB230.cells[2].drv.sts.cur.alm.loAlm THEN
+              lastMsg.src := DB7.buf.items[2].src;
+            ELSIF DB63.selIdx >= 60 THEN
+              DB63.mirror.maxv := 200.7;
+              DB230.cells[2].dwl[sx] := DW#16#00D18B7E;
+            END_IF;
+          5:
+            "StationDb".cells[sx].id := DB230.rt[3].step - 1;
+          6:
+            lastMsg.arg[1] := INT_TO_DINT(seen[hx]);
+            CASE seen[0] OF
+              1:
+                seen[1] := DB63.mirror.bucket.hit[2] + 8;
+                MirrorDb.heartbeat := TRUE;
+              2:
+                StationDb.cells[3].slots[2].tag.txt[hx] := DB7.buf.items[25].src;
+              3:
+                DB63.heartbeat := seen[3] >= 80;
+            END_CASE;
+        END_CASE;
+      ELSIF StationDb.rt[sx].par.lim.hyst > 439.0 THEN
+        DB63.mirror.maxv := StationDb.cells[2].slots[2].val + "MirrorDb".mirror.maxv;
+      ELSIF post THEN
+        DB230.cells[3].drv.sts.cur.lim.enabled := DB7.buf.rd >= 94;
+        pending := DB7.pending + 2;
+      ELSIF seen[3] = 23 THEN
+        DB230.cells[sx].drv.cfg.tab[sx] := "MirrorDb".mirror.avg;
+      END_IF;
+    2:
+      DB63.heartbeat := FALSE;
+      "StationDb".cells[2].drv.sts.cur.lim.hi := DB230.cells[3].drv.cfg.ratio * 3.5;
+    3:
+      CASE Messages.buf.rd OF
+        1:
+          DB63.heartbeat := "MirrorDb".heartbeat;
+          DB7.lastCode := BYTE_TO_WORD("StationDb".rt[sx].dat[1, 1]);
+        2:
+          DB230.cells[1].chars[8] := StationDb.cells[3].chars[3];
+          DB230.journal.entries[2].lim.enabled := DB63.ticks <> 32;
+        3:
+          MirrorDb.heartbeat := NOT DB63.heartbeat;
+        4:
+          DB230.cells[3].drv.cfg.maxSpd := DB230.rt[1].par.lim.lo;
+          DB7.buf.items[21].stamp := lastMsg.stamp;
+        5:
+          "StationDb".cells[1].drv.cmd.ramp := T#49MS;
+        6:
+          IF seen[4] = 79 THEN
+            pending := 34;
+            CASE MirrorDb.mirror.bucket.lim[3] OF
+              1:
+                Messages.buf.items[30].arg[1] := DB7.buf.items[27].arg[1] + 1;
+              2:
+                lastMsg.arg[1] := MirrorDb.runSecs;
+                DB230.cells[3].slots[dx].tag.code := lastMsg.code;
+              3:
+                MirrorDb.heartbeat := seen[5] >= 99;
+              4:
+                DB63.selIdx := BYTE_TO_INT(Messages.buf.items[6].src);
+                DB63.mirror.avg := "MirrorDb".mirror.minv;
+              5:
+                lastMsg.code := W#16#5005;
+              6:
+                DB63.mirror.avg := DINT_TO_REAL(DB230.cells[3].totals.bad);
+            END_CASE;
+          ELSIF DB63.selIdx <> 4 THEN
+            DB7.buf.items[29].arg[2] := 19415;
+            IF DB63.heartbeat THEN
+              DB63.heartbeat := "MirrorDb".mirror.bucket.hit[3] <> 87;
+            ELSIF "StationDb".cells[2].drv.cmd.stop THEN
+              DB230.journal.entries[1].lim.lo := DB63.mirror.maxv * 1.9;
+              DB230.cells[3].drv.cmd.jog := DB63.mirror.bucket.lim[4] >= 41;
+            ELSIF DB230.cells[3].drv.sts.ready THEN
+              StationDb.rt[1].par.tmo := "StationDb".rt[2].par.tmo;
+            END_IF;
+          END_IF;
+      END_CASE;
+      DB230.cells[1].drv.cmd.start := DB63.heartbeat AND post;
+    4:
+      DB230.cells[2].drv.cmd.reset := DB230.cells[2].drv.cmd.reset;
+  END_CASE;
+  DB63.heartbeat := DB230.cells[1].drv.cmd.reset;
+  IF DB230.cells[1].drv.cmd.reset THEN
+    StationDb.cells[3].drv.cmd.speedSet := StationDb.cells[1].drv.cfg.ratio;
+  END_IF;
+  DB63.heartbeat := StationDb.rt[3].step >= 5;
+  lastMsg.arg[0] := DWORD_TO_DINT(DB230.journal.entries[2].stamp);
+  DB63.heartbeat := MirrorDb.mirror.avg <= 600.0;
+  DB63.heartbeat := DB230.cells[1].drv.cmd.reset;
+  IF no = 75 THEN
+    CASE DB63.ticks OF
+      1:
+        IF StationDb.cells[3].drv.sts.ready THEN
+          StationDb.cells[3].drv.sts.cur.scaled := DB63.mirror.avg * 0.7;
+        END_IF;
+        StationDb.cells[3].drv.cmd.jog := DB63.heartbeat;
+      2:
+        DB230.rt[3].flag[1, vx] := FALSE;
+      3:
+        "StationDb".cells[3].drv.sts.ready := DB63.heartbeat;
+        IF DB63.heartbeat XOR DB63.heartbeat THEN
+          DB63.mirror.maxv := 626.7;
+          IF DB63.heartbeat THEN
+            "Messages".buf.items[2].code := DB7.lastCode;
+            "StationDb".cells[1].chars[9] := DB230.cells[3].chars[9];
+          END_IF;
+          DB63.mirror.maxv := DB230.journal.entries[sx + 1].lim.hyst;
+        ELSIF DB7.buf.rd <= 40 THEN
+          StationDb.journal.entries[sx].lim.enabled := no < 1;
+          IF NOT DB230.journal.entries[dx].lim.enabled THEN
+            DB230.rt[2].par.lim.hyst := 898.2;
+            "MirrorDb".mirror.minv := DB63.mirror.minv + DB63.mirror.minv;
+            "StationDb".cells[1].chars[3] := DB230.cells[2].chars[0];
+          END_IF;
+        ELSIF DB63.mirror.bucket.hit[5] = 23 THEN
+          DB230.journal.entries[1].lim.hi := DINT_TO_REAL(DB63.mirror.cnt[4]);
+          DB7.buf.wr := BYTE_TO_INT(lastMsg.src);
+        END_IF;
+      4:
+        DB230.cells[3].drv.sts.fault := NOT post;
+        IF DB63.heartbeat THEN
+          lastMsg.arg[sx - 1] := 74373;
+          DB230.journal.entries[3].lim.hi := DB63.mirror.minv + DB63.mirror.avg;
+        ELSIF DB63.heartbeat THEN
+          lastMsg.code := BYTE_TO_WORD("StationDb".rt[3].dat[1, 0]);
+        END_IF;
+      5:
+        "MirrorDb".selIdx := DB230.cells[3].id;
+    END_CASE;
+    MirrorDb.runSecs := DWORD_TO_DINT(lastMsg.stamp);
+  ELSIF DB63.selIdx > 70 THEN
+    DB63.heartbeat := NOT DB63.heartbeat;
+    "StationDb".cells[3].drv.cmd.jog := TRUE;
+  ELSIF DB63.ticks = 76 THEN
+    DB230.cells[3].drv.cmd.ramp := T#63S;
+    DB63.heartbeat := FALSE;
+  ELSIF rc >= 12 THEN
+    seen[3] := MirrorDb.mirror.bucket.lim[sx];
+  ELSIF NOT MirrorDb.heartbeat THEN
+    pending := BYTE_TO_INT(DB7.buf.items[21].src);
+    DB230.cells[2].drv.sts.cur.qual := INT_TO_BYTE(pending);
+  END_IF;
+  DB230.cells[1].drv.cmd.speedSet := DB230.cells[1].drv.sts.speed + StationDb.cells[1].drv.sts.cur.lim.lo;
+  DB230.rt[1].par.lim.lo := DB63.mirror.avg;
+  CASE DB63.mirror.bucket.lim[1] OF
+    1:
+      seen[3] := DB63.mirror.bucket.lim[sx + 2];
+      CASE DB7.buf.rd OF
+        1:
+          MirrorDb.heartbeat := "StationDb".cells[sx].drv.sts.cur.alm.flag[3];
+        2:
+          IF "StationDb".journal.entries[0].lim.enabled THEN
+            DB63.mirror.minv := DB63.mirror.maxv;
+          END_IF;
+        3:
+          IF "MirrorDb".heartbeat THEN
+            IF no >= 26 THEN
+              DB7.buf.items[20].code := W#16#6839;
+            END_IF;
+          END_IF;
+          "MirrorDb".mirror.bucket.hit[3] := 4;
+        4:
+          "MirrorDb".mirror.minv := 28.2;
+          DB63.mirror.maxv := "MirrorDb".mirror.avg + MirrorDb.mirror.maxv;
+        5:
+          DB63.heartbeat := post;
+          StationDb.journal.entries[1].lim.hyst := DB230.cells[3].slots[1].val;
+      END_CASE;
+    2:
+      DB63.mirror.avg := DB63.mirror.avg * 1.4;
+    3:
+      "StationDb".cells[1].chars[9] := DB230.cells[1].chars[7];
+    4:
+      DB230.cells[3].chars[2] := "StationDb".cells[sx].chars[1];
+    5:
+      "MirrorDb".mirror.bucket.lim[1] := rc;
+    6:
+      IF DB63.heartbeat THEN
+        IF StationDb.journal.entries[2].lim.hi <= 225.8 THEN
+          DB230.cells[3].drv.sts.cur.alm.loAlm := NOT MirrorDb.heartbeat;
+          DB63.heartbeat := StationDb.cells[sx].drv.sts.cur.alm.flag[1];
+          DB7.buf.rd := pending;
+        END_IF;
+        StationDb.cells[1].drv.sts.ready := DB230.cells[2].drv.sts.cur.alm.flag[2];
+      ELSIF "Messages".buf.wr = 92 THEN
+        IF post AND DB63.heartbeat THEN
+          DB7.lastCode := lastMsg.code AND W#16#00FF;
+          IF NOT "MirrorDb".heartbeat THEN
+            StationDb.rt[1].par.gain := DB63.mirror.avg + StationDb.cells[3].drv.sts.cur.scaled;
+            StationDb.cells[3].drv.sts.cur.alm.flag[1] := "MirrorDb".heartbeat;
+          ELSE
+            DB63.heartbeat := TRUE;
+          END_IF;
+          DB230.cells[1].chars[7] := DB230.cells[3].chars[1];
+        ELSE
+          StationDb.rt[3].par.lim.hyst := DB230.rt[2].par.lim.lo + DB63.mirror.maxv;
+        END_IF;
+      END_IF;
+  END_CASE;
+  lastMsg.stamp := WORD_TO_DWORD(lastMsg.code);
+  CASE DB7.pending OF
+    1:
+      IF "StationDb".cells[2].drv.sts.cur.scaled > 827.3 THEN
+        rc := seen[5];
+        DB230.rt[3].par.lim.enabled := DB230.cells[3].drv.cmd.stop;
+        StationDb.rt[1].par.tmo := T#47MS;
+      ELSIF NOT MirrorDb.heartbeat THEN
+        IF DB230.journal.entries[0].lim.enabled THEN
+          IF seen[2] = 54 THEN
+            DB230.rt[2].par.tmo := T#78S;
+            DB230.cells[1].drv.sts.hours := DB63.mirror.cnt[sx] + 1;
+            DB230.rt[3].par.tmo := T#53MS;
+          END_IF;
+          IF "MirrorDb".mirror.avg > 288.9 THEN
+            DB230.rt[3].flag[0, 6] := DB230.cells[2].drv.sts.fault;
+            DB63.mirror.avg := INT_TO_REAL(seen[0]);
+            "MirrorDb".heartbeat := DB63.heartbeat;
+          END_IF;
+          "StationDb".rt[1].par.tmo := StationDb.rt[3].par.tmo;
+        END_IF;
+        "MirrorDb".mirror.maxv := DB230.cells[3].drv.sts.speed * 3.2;
+      ELSIF DB63.heartbeat THEN
+        DB63.heartbeat := NOT MirrorDb.heartbeat;
+        "StationDb".rt[2].flag[1, 7] := FALSE;
+      ELSIF NOT StationDb.cells[sx].drv.cmd.jog THEN
+        lastMsg.code := DB230.rt[sx].cmdWord AND W#16#00FF;
+        DB63.heartbeat := TRUE;
+      END_IF;
+    2:
+      IF StationDb.cells[sx].drv.sts.running THEN
+        DB63.mirror.maxv := 6.0;
+        MirrorDb.mirror.avg := DB230.cells[2].drv.sts.cur.lim.hi;
+        lastMsg.src := B#16#27;
+      END_IF;
+    3:
+      IF pending = 3 THEN
+        lastMsg.src := DB7.buf.items[14].src;
+        DB230.cells[2].drv.sts.cur.alm.flag[2] := TRUE;
+        IF "MirrorDb".heartbeat THEN
+          DB230.cells[2].drv.cmd.reset := DB63.mirror.bucket.hit[3] >= 42;
+          DB230.cells[3].chars[3] := '7';
+          IF DB63.mirror.bucket.hit[3] > 97 THEN
+            "StationDb".journal.entries[sx - 1].lim.lo := DB63.mirror.avg;
+            Messages.buf.items[5].src := INT_TO_BYTE("StationDb".selNo);
+            DB63.mirror.maxv := DINT_TO_REAL(Messages.buf.items[19].arg[1]);
+          ELSE
+            "MirrorDb".selIdx := Messages.buf.wr;
+          END_IF;
+        END_IF;
+      ELSIF DB63.mirror.maxv <= 391.9 THEN
+        "MirrorDb".mirror.minv := 733.4;
+      ELSIF DB63.heartbeat THEN
+        DB63.heartbeat := rc <> 69;
+      ELSIF Messages.buf.wr > 61 THEN
+        DB63.heartbeat := FALSE;
+        DB63.mirror.avg := DB63.mirror.maxv * 3.7;
+      ELSIF "StationDb".journal.wr >= 74 THEN
+        DB7.buf.items[23].stamp := DB7.buf.items[7].stamp;
+      END_IF;
+    4:
+      "StationDb".cells[1].drv.cfg.tab[vx] := DINT_TO_REAL(Messages.buf.items[17].arg[sx - 1]);
+    5:
+      seen[0] := DB63.mirror.bucket.hit[dx];
+    6:
+      DB230.cells[sx].dwl[3] := DINT_TO_DWORD(DB7.buf.items[2].arg[1]);
+  END_CASE;
+  IF pending <= 61 THEN
+    MirrorDb.mirror.minv := INT_TO_REAL(seen[hx + 1]);
+    DB63.mirror.avg := 229.3;
+  END_IF;
+  StationDb.cells[3].drv.sts.running := DB63.mirror.maxv <= 192.5;
+  DB7.pending := 74;
+  seen[6] := BYTE_TO_INT(DB7.buf.items[7].src);
+  DB230.cells[2].drv.sts.cur.lim.hyst := MirrorDb.mirror.avg + DB63.mirror.minv;
+  pending := seen[0] - 1;
+  CASE DB63.mirror.bucket.lim[2] OF
+    1:
+      MirrorDb.mirror.bucket.hit[3] := MirrorDb.selIdx;
+    2:
+      "MirrorDb".ticks := Messages.buf.wr + 4;
+    3:
+      "MirrorDb".mirror.minv := INT_TO_REAL(pending);
+    4:
+      StationDb.cells[3].drv.cmd.jog := NOT post;
+      seen[0] := pending + 1;
+  END_CASE;
+  IF DB63.heartbeat THEN
+    IF NOT post THEN
+      IF DB63.mirror.maxv > 834.0 THEN
+        StationDb.cells[2].drv.sts.hours := DWORD_TO_DINT(DB230.cells[3].dwl[0]);
+      ELSE
+        CASE seen[6] OF
+          1:
+            rc := WORD_TO_INT("Messages".buf.items[hx].code);
+            lastMsg.stamp := DINT_TO_DWORD(DB63.mirror.cnt[6]);
+          2:
+            DB63.heartbeat := FALSE;
+          3:
+            "MirrorDb".heartbeat := FALSE;
+          4:
+            Messages.buf.rd := seen[4];
+        END_CASE;
+      END_IF;
+      "MirrorDb".mirror.avg := INT_TO_REAL(pending);
+    END_IF;
+  END_IF;
+  DB230.cells[3].drv.cmd.speedSet := DB230.cells[1].drv.sts.cur.scaled;
+  IF NOT DB230.cells[2].drv.sts.cur.alm.loAlm THEN
+    MirrorDb.mirror.bucket.hit[5] := BYTE_TO_INT(DB230.cells[1].slots[dx].tag.txt[3]);
+    IF NOT "StationDb".journal.sum.flags[4] THEN
+      DB7.pending := DB230.cells[1].id;
+    END_IF;
+    CASE DB7.buf.rd OF
+      1:
+        IF NOT DB63.heartbeat THEN
+          DB230.rt[2].par.lim.hi := INT_TO_REAL(DB63.mirror.bucket.lim[sx]);
+          IF DB63.mirror.avg < 994.4 THEN
+            DB230.cells[1].drv.sts.cur.lim.hyst := INT_TO_REAL(DB63.mirror.bucket.lim[dx]);
+          END_IF;
+        ELSIF DB63.heartbeat THEN
+          DB63.heartbeat := "StationDb".journal.entries[1].who <> 96;
+        END_IF;
+      2:
+        "MirrorDb".heartbeat := DB230.cells[1].drv.sts.cur.alm.flag[3];
+      3:
+        DB230.cells[3].drv.cfg.ratio := "StationDb".journal.entries[4].lim.hi;
+      4:
+        "MirrorDb".heartbeat := DB230.cells[3].drv.cmd.stop;
+      5:
+        DB7.buf.rd := 92;
+    END_CASE;
+  ELSIF seen[2] <= 73 THEN
+    CASE DB63.mirror.bucket.lim[sx + 1] OF
+      1:
+        DB63.ticks := 167;
+        DB230.cells[sx].drv.cfg.tab[6] := DB63.mirror.maxv;
+      2:
+        DB230.cells[1].drv.sts.cur.lim.hi := DB230.cells[3].totals.rate;
+      3:
+        IF DB63.heartbeat AND DB63.heartbeat THEN
+          DB7.buf.items[4].src := WORD_TO_BYTE(lastMsg.code);
+          IF "StationDb".rt[sx].flag[0, vx] THEN
+            DB7.buf.items[12].arg[0] := StationDb.rt[sx].cnt[3];
+            DB7.buf.items[7].src := DB230.cells[2].drv.sts.cur.qual;
+          ELSE
+            lastMsg.code := BYTE_TO_WORD("Messages".buf.items[21].src);
+          END_IF;
+          DB230.journal.entries[0].lim.hi := "StationDb".cells[3].totals.rate + StationDb.cells[1].drv.sts.cur.lim.lo;
+        ELSIF "StationDb".cells[1].slots[3].act THEN
+          DB230.cells[1].drv.sts.cur.alm.hiAlm := FALSE;
+          DB230.journal.sum.flags[6] := DB7.buf.wr >= 79;
+        END_IF;
+      4:
+        CASE seen[7] OF
+          1:
+            lastMsg.code := DB7.buf.items[21].code AND W#16#00FF;
+            seen[7] := DB230.cells[2].drv.cfg.poles;
+          2:
+            IF DB230.rt[3].step >= 95 THEN
+              Messages.buf.rd := DB230.journal.entries[1].who;
+              MirrorDb.heartbeat := DB230.cells[sx].drv.cmd.start;
+            ELSIF DB63.heartbeat THEN
+              Messages.pending := 5;
+            ELSIF post THEN
+              lastMsg.stamp := DINT_TO_DWORD(StationDb.cells[2].totals.good);
+            END_IF;
+          3:
+            "StationDb".cells[2].drv.sts.cur.lim.enabled := post;
+            DB230.cells[sx].drv.sts.fault := DB63.mirror.maxv < 365.2;
+          4:
+            IF StationDb.rt[3].mode < 57 THEN
+              pending := WORD_TO_INT(lastMsg.code);
+              DB230.cells[2].drv.sts.cur.raw := WORD_TO_INT("Messages".lastCode);
+            ELSIF StationDb.cells[sx].drv.sts.cur.alm.flag[dx - 1] THEN
+              DB230.cells[3].slots[4].val := DB230.cells[3].drv.sts.cur.lim.hyst + DB63.mirror.maxv;
+            ELSIF NOT DB63.heartbeat THEN
+              lastMsg.stamp := DINT_TO_DWORD(lastMsg.arg[2]);
+            ELSIF DB63.heartbeat THEN
+              "StationDb".cells[3].drv.sts.cur.lim.hi := INT_TO_REAL(seen[vx]);
+              "StationDb".cells[3].drv.cmd.stop := DB63.mirror.minv >= 667.4;
+            ELSE
+              MirrorDb.mirror.avg := INT_TO_REAL(DB7.buf.wr);
+              "StationDb".rt[2].par.tmo := T#55S;
+            END_IF;
+            MirrorDb.heartbeat := no >= 3;
+          5:
+            DB63.heartbeat := StationDb.cells[3].drv.cmd.stop OR DB230.cells[2].drv.cmd.jog;
+        END_CASE;
+    END_CASE;
+  ELSIF "MirrorDb".mirror.bucket.lim[3] <> 33 THEN
+    DB230.rt[3].par.lim.enabled := DB230.cells[2].drv.cmd.stop;
+  ELSIF DB230.rt[1].par.lim.hyst >= 862.4 THEN
+    IF NOT "MirrorDb".heartbeat THEN
+      IF DB230.cells[sx].drv.sts.cur.alm.flag[3] AND DB63.heartbeat THEN
+        DB230.rt[3].par.lim.hi := DB63.mirror.avg + DB63.mirror.minv;
+        StationDb.cells[2].drv.sts.cur.alm.hiAlm := DB63.mirror.maxv > 184.4;
+      END_IF;
+      "MirrorDb".mirror.avg := DB230.journal.entries[sx].lim.hi;
+      "StationDb".rt[2].cmdWord := BYTE_TO_WORD(DB230.rt[1].dat[1, 3]);
+    END_IF;
+  END_IF;
+  "StationDb".journal.entries[1].lim.hi := StationDb.journal.entries[dx].lim.hi;
+  "StationDb".cells[2].dwl[1] := DB7.buf.items[2].stamp;
+  DB230.journal.entries[0].cnt.shf[1].good := INT_TO_DINT(DB230.cells[3].slots[4].choice);
+  lastMsg.stamp := DW#16#00492D2F;
+  seen[3] := seen[5] + 1;
+  seen[5] := pending;
+  "MirrorDb".selIdx := rc + 7;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB305
+VAR_INPUT
+  sample : REAL;
+  trig : BOOL;
+  no : INT;
+END_VAR
+VAR_OUTPUT
+  pulseOut : BOOL;
+END_VAR
+VAR
+  sk : FB105;
+  mine : UDT14;
+  bins : ARRAY[0..3] OF UDT14;
+END_VAR
+VAR_TEMP
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  sk(sample := sample, trig := trig, idx := hx);
+  pulseOut := sk.pulseOut;
+  FC170(idx := hx, val := sample);
+  DB8.stats[hx].avg := (DB8.stats[hx].minv + DB8.stats[hx].maxv) * 0.5;
+  mine := DB8.stats[sx];
+  bins[hx] := DB63.mirror;
+  bins[sx].bucket.hit[nx MOD 5 + 1] := bins[sx].bucket.hit[nx MOD 5 + 1] + 1;
+  mine.cnt[hx] := mine.cnt[hx] + 1;
+  DB63.mirror.cnt[nx - 1] := mine.cnt[hx];
+  StatsDb.stats[sx + 1].bucket.lim[3] := 30;
+  DB8.stats[3].bucket.lim[5] := mine.bucket.hit[dx + 1];
+  pulseOut := pulseOut;
+  DB63.heartbeat := NOT DB230.journal.sum.flags[1];
+  mine.bucket.hit[sx] := "StationDb".rt[2].step;
+  DB8.stats[7].minv := "StationDb".journal.entries[2].cnt.shf[sx - 1].rate * 1.2;
+  bins[3].bucket.hit[sx] := DB230.cells[1].drv.cfg.poles;
+  bins[3].maxv := 573.9;
+  "StationDb".rt[1].par.tmo := T#31MS;
+  DB8.stats[dx + 1].cnt[9] := INT_TO_DINT(bins[0].bucket.hit[3]);
+  IF sample >= 32.2 THEN
+    DB230.cells[1].slots[1].tag.txt[2] := DB230.rt[3].dat[0, 1];
+    CASE DB8.stats[dx - 1].bucket.hit[2] OF
+      1:
+        DB230.rt[2].par.tmo := DB230.cells[1].drv.cmd.ramp;
+        "StationDb".cells[1].drv.sts.speed := DINT_TO_REAL(bins[dx - 1].cnt[4]);
+      2:
+        DB63.heartbeat := TRUE;
+        StationDb.cells[2].id := 100;
+      3:
+        IF DB230.cells[3].drv.cmd.jog XOR DB230.cells[3].drv.cmd.reset THEN
+          "StationDb".cells[3].drv.sts.fault := "StationDb".cells[1].slots[3].act;
+          DB63.mirror.maxv := "StatsDb".stats[dx - 1].minv + DB8.stats[2].avg;
+          IF StationDb.cells[1].drv.cmd.jog THEN
+            DB230.rt[2].par.lim.hi := INT_TO_REAL(no);
+            DB230.selNo := bins[1].bucket.hit[1];
+            DB8.stats[5].maxv := DINT_TO_REAL(DB230.journal.entries[dx].cnt.shf[2].bad);
+          END_IF;
+        END_IF;
+      4:
+        IF DB230.cells[3].drv.cmd.reset THEN
+          CASE DB63.selIdx OF
+            1:
+              DB230.cells[1].drv.sts.err := BYTE_TO_WORD(DB230.rt[3].dat[1, 2]);
+            2:
+              StatsDb.stats[2].bucket.hit[dx] := mine.bucket.lim[4] + 8;
+              MirrorDb.heartbeat := TRUE;
+            3:
+              mine.bucket.hit[2] := DB8.stats[dx - 1].bucket.lim[4];
+            4:
+              DB230.cells[3].drv.sts.fault := FALSE;
+              DB8.stats[1].bucket.lim[hx + 1] := WORD_TO_INT(StationDb.cells[1].slots[2].tag.code);
+            5:
+              DB230.journal.entries[4].lim.lo := INT_TO_REAL(bins[3].bucket.lim[4]);
+              pulseOut := trig;
+            6:
+              mine.bucket.hit[5] := DB63.ticks - 1;
+          END_CASE;
+          IF DB230.rt[3].par.lim.hi >= 211.3 THEN
+            DB230.cells[3].drv.sts.cur.alm.loAlm := NOT DB230.cells[2].slots[2].act;
+            DB230.cells[2].drv.sts.cur.alm.loAlm := NOT DB63.heartbeat;
+          END_IF;
+        END_IF;
+    END_CASE;
+  ELSIF mine.maxv >= 637.3 THEN
+    pulseOut := mine.bucket.hit[2] >= 22;
+  ELSIF DB63.heartbeat THEN
+    DB230.journal.entries[3].lim.hyst := "StationDb".cells[2].drv.cfg.ratio;
+  ELSIF "StationDb".journal.wr > 7 THEN
+    bins[1].bucket.lim[1] := DB63.mirror.bucket.hit[sx + 1] + 3;
+    DB230.journal.entries[3].lim.lo := 768.5;
+  ELSIF "MirrorDb".ticks <> 59 THEN
+    DB230.cells[2].drv.sts.speed := DB230.rt[3].par.gain * 0.5;
+    bins[0].minv := mine.minv;
+  END_IF;
+  DB230.cells[sx].drv.sts.cur.alm.flag[0] := DB63.heartbeat XOR DB230.journal.entries[4].lim.enabled;
+  IF pulseOut THEN
+    bins[1].bucket.hit[2] := DB230.journal.entries[1].who;
+    IF DB63.heartbeat THEN
+      "MirrorDb".heartbeat := bins[0].avg >= 394.3;
+    ELSE
+      bins[2].cnt[1] := DB230.journal.entries[0].cnt.total + 1;
+    END_IF;
+    DB8.stats[hx + 2].bucket.lim[3] := 51;
+  END_IF;
+  "StationDb".journal.entries[1].who := StatsDb.stats[2].bucket.hit[1];
+  pulseOut := mine.bucket.lim[5] <> 42;
+  "StationDb".cells[1].drv.sts.cur.alm.flag[3] := trig;
+  DB63.mirror.bucket.hit[sx] := mine.bucket.hit[4] - 1;
+  "StationDb".cells[3].slots[1].tag.code := DB230.cells[3].drv.sts.err;
+  DB230.cells[2].id := no;
+  StatsDb.stats[5].minv := "StatsDb".stats[6].maxv + MirrorDb.mirror.avg;
+  mine.cnt[0] := MirrorDb.runSecs + 1;
+  mine.maxv := "StatsDb".stats[3].minv;
+  bins[2].bucket.hit[dx] := 36;
+  DB63.ticks := "MirrorDb".mirror.bucket.lim[2] + 4;
+  IF pulseOut XOR pulseOut THEN
+    mine.maxv := DB63.mirror.minv + mine.maxv;
+    IF StationDb.rt[1].step <> 87 THEN
+      mine.avg := mine.maxv;
+      DB230.journal.entries[sx].lim.enabled := MirrorDb.selIdx <> 49;
+      mine.bucket.hit[4] := BYTE_TO_INT(DB230.rt[2].dat[0, 2]);
+    ELSIF NOT DB230.cells[sx].slots[3].act THEN
+      DB63.mirror.maxv := DB63.mirror.minv + DB63.mirror.maxv;
+      DB63.heartbeat := DB230.cells[3].drv.sts.ready OR DB63.heartbeat;
+    ELSE
+      DB63.mirror.cnt[2] := "StatsDb".stats[4].cnt[1];
+      bins[0].maxv := "StatsDb".stats[0].avg;
+    END_IF;
+  ELSE
+    DB63.selIdx := DB63.mirror.bucket.lim[1];
+    mine.bucket.hit[sx + 1] := 49;
+  END_IF;
+  "StationDb".cells[sx].drv.cmd.reset := DB8.stats[dx - 1].bucket.lim[4] >= 5;
+  DB8.stats[4].bucket.hit[sx] := 161;
+  IF mine.bucket.hit[1] >= 22 THEN
+    IF StationDb.rt[sx].mode <> 70 THEN
+      DB230.cells[2].slots[3].choice := StatsDb.stats[4].bucket.lim[hx + 1];
+    END_IF;
+  END_IF;
+  DB230.journal.entries[1].lim.hyst := DB8.stats[7].minv;
+  DB230.cells[3].drv.cmd.ramp := T#54S;
+  StationDb.cells[sx].drv.cmd.ramp := T#84MS;
+  bins[3].bucket.lim[5] := mine.bucket.lim[1] - 1;
+  DB230.cells[sx].drv.cmd.ramp := "StationDb".cells[2].drv.cmd.ramp;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB306
+VAR_INPUT
+  send : BOOL;
+  no : INT;
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  ready : BOOL;
+  crc : WORD;
+END_VAR
+VAR
+  mbx : FB106;
+  rx : UDT15;
+  rc : INT;
+END_VAR
+VAR_TEMP
+  bx : INT;
+  cn : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  bx := LIMIT(MN := 0, IN := no, MX := 8);
+  cn := LIMIT(MN := 0, IN := n, MX := 16);
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  hx := LIMIT(MN := 0, IN := n, MX := 3);
+  nx := LIMIT(MN := 1, IN := no, MX := 8);
+  dx := LIMIT(MN := 1, IN := n, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + n, MX := 6);
+  mbx(send := send, bx := bx, n := cn);
+  ready := mbx.ready;
+  IF send THEN
+    rc := FC172(bx := bx, n := cn, kind := B#16#3);
+  END_IF;
+  crc := FC171(bx := bx, n := cn);
+  rx := DB9.box[bx];
+  rx.hdr.id := crc;
+  DB9.box[nx].data[cn MOD 16] := WORD_TO_BYTE(crc);
+  Mailboxes.comm.rx.data[cn MOD 16] := rx.data[cn MOD 16];
+  DB9.comm.st.errs[hx] := rc;
+  DB9.comm.st.good := ready;
+  IF NOT "StationDb".cells[3].drv.cmd.reset THEN
+    rc := BYTE_TO_INT(DB230.cells[2].drv.sts.cur.qual);
+    DB230.journal.entries[4].lim.hi := DB230.rt[1].par.lim.hi * 2.2;
+  ELSIF DB230.journal.entries[sx].lim.hyst <= 411.6 THEN
+    IF no <> 64 THEN
+      Mailboxes.box[0].hdr.bytes := rx.hdr.bytes + 7;
+    END_IF;
+    DB230.cells[2].drv.cfg.poles := "StationDb".cells[1].id;
+  END_IF;
+  DB230.rt[3].cnt[3] := INT_TO_DINT(DB230.selNo);
+  DB230.cells[1].drv.cmd.reset := TRUE;
+  DB230.cells[2].totals.good := INT_TO_DINT(rx.hdr.bytes);
+  "Mailboxes".comm.st.good := DB230.journal.entries[2].lim.enabled;
+  DB230.cells[2].drv.sts.cur.lim.lo := "StationDb".cells[sx].drv.sts.cur.lim.lo;
+  DB230.rt[3].par.lim.hi := DB230.journal.entries[sx + 1].lim.hi;
+  rc := rc - 1;
+  "Mailboxes".box[0].hdr.bytes := DB9.comm.tx.hdr.bytes;
+  "StationDb".journal.entries[3].who := no;
+  DB230.journal.entries[2].cnt.shf[2].rate := StationDb.cells[sx].drv.sts.speed;
+  IF DB230.cells[3].slots[1].val <= 993.1 THEN
+    StationDb.rt[2].par.lim.lo := "StationDb".journal.entries[0].cnt.shf[1].rate;
+  ELSE
+    DB230.cells[1].totals.good := DB230.journal.entries[0].cnt.shf[0].good;
+    IF ready THEN
+      StationDb.cells[sx].drv.cmd.speedSet := StationDb.cells[1].drv.cfg.ratio;
+      StationDb.cells[2].slots[hx + 1].tag.code := DB9.comm.tx.crc;
+    END_IF;
+  END_IF;
+  ready := TRUE;
+  rx.hdr.bytes := BYTE_TO_INT(DB9.comm.rx.hdr.flags);
+  DB230.cells[1].id := 75;
+  DB230.cells[3].drv.sts.cur.lim.hi := INT_TO_REAL(Mailboxes.box[nx].hdr.bytes);
+  IF DB230.journal.entries[1].cnt.shf[0].rate > 800.3 THEN
+    DB230.cells[1].drv.cfg.ratio := 860.7;
+  END_IF;
+  rx.hdr.bytes := DB9.comm.tx.hdr.bytes;
+  StationDb.cells[sx].drv.cmd.ramp := T#82MS;
+  StationDb.cells[2].slots[1].tag.txt[0] := WORD_TO_BYTE(crc);
+  StationDb.rt[3].cmdWord := rx.hdr.id AND W#16#00FF;
+  "Mailboxes".comm.st.good := ready;
+  Mailboxes.comm.st.good := FALSE;
+  StationDb.cells[3].drv.sts.cur.lim.hyst := "StationDb".rt[sx].par.lim.lo;
+  StationDb.rt[2].dat[0, 3] := B#16#4B;
+  IF "StationDb".cells[3].slots[1].act XOR Mailboxes.comm.st.good THEN
+    DB230.cells[sx].id := WORD_TO_INT(Mailboxes.box[0].crc);
+  END_IF;
+  DB230.journal.entries[1].cnt.total := "StationDb".cells[2].drv.sts.hours;
+  Mailboxes.comm.tx.hdr.id := INT_TO_WORD(DB230.cells[3].id);
+  DB9.comm.st.errs[dx - 1] := n;
+  rx.hdr.id := W#16#AF04;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB307
+VAR_INPUT
+  no : INT;
+  good : BOOL;
+  bad : BOOL;
+END_VAR
+VAR_OUTPUT
+  total : DINT;
+END_VAR
+VAR
+  book : UDT72;
+  line : ARRAY[1..2] OF STRUCT
+    id : INT;
+    caption : STRING[10];
+    lim : UDT1;
+  END_STRUCT;
+END_VAR
+VAR_TEMP
+  r : REAL;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  IF good THEN
+    DB1.prod.shf[hx MOD 3].good := DB1.prod.shf[hx MOD 3].good + 1;
+    book.entries[hx].cnt.shf[0].good := book.entries[hx].cnt.shf[0].good + 1;
+  END_IF;
+  IF bad THEN
+    DB1.prod.shf[hx MOD 3].bad := DB1.prod.shf[hx MOD 3].bad + 1;
+    DB230.journal.entries[hx].cnt.shf[1].bad := DB230.journal.entries[hx].cnt.shf[1].bad + 1;
+  END_IF;
+  r := INT_TO_REAL(sx) * 0.5;
+  DB1.prod.shf[0].rate := DINT_TO_REAL(DB1.prod.shf[0].good) / (DINT_TO_REAL(DB1.prod.shf[0].bad) + 1.0);
+  DB1.prod.total := DB1.prod.shf[0].good + DB1.prod.shf[1].good + DB1.prod.shf[2].good;
+  total := DB1.prod.total;
+  StationDb.journal.wr := LIMIT(MN := 0, IN := StationDb.journal.wr + 1, MX := 4);
+  line[1].id := PlantCfg.lines[1].id;
+  line[2].lim := PlantCfg.lines[2].lim;
+  line[sx MOD 2 + 1].caption := PlantCfg.lines[sx MOD 2 + 1].caption;
+  PlantCfg.lines[2].lim.hi := FC140(raw := DB1.stations[sx].sens[1].ain.raw, lo := 0.0, hi := r);
+  DB60.lines[1].mb.st.errs[hx] := FC142(x := DB60.lines[1].mb.st.errs[hx], lo := 0, hi := 99);
+  DB16.valves[2].alarms[2] := DB1.stations[2].sens[2].ain.scaled <= 167.9;
+  CASE book.entries[3].who OF
+    1:
+      "LineData".stations[sx].seq.cur := DB60.ver + 8;
+    2:
+      r := 787.0;
+    3:
+      DB230.cells[2].drv.sts.cur.lim.enabled := DB60.lines[2].lim.enabled;
+    4:
+      IF no <> 70 THEN
+        book.entries[1].cnt.shf[2].rate := StationDb.cells[1].drv.cfg.tab[sx] * 3.4;
+        CASE StationOne.seq.nxt OF
+          1:
+            DB230.cells[3].chars[0] := DB230.cells[1].chars[8];
+          2:
+            DB60.lines[1].mb.rx.hdr.bytes := BYTE_TO_INT(DB16.sens[8].ain.qual);
+          3:
+            DB16.drv[dx].sts.hours := 39455;
+        END_CASE;
+        book.entries[0].stamp := book.entries[3].stamp;
+      ELSIF DB1.stations[1].drv[1].cfg.tab[0] >= 638.2 THEN
+        "LineData".stations[3].sens[vx].ain.raw := line[2].id;
+        DB230.cells[1].chars[4] := DB230.cells[1].chars[3];
+      ELSIF PlantCfg.lines[2].mb.st.good OR line[2].lim.enabled THEN
+        DB1.stations[2].sens[2].ain.alm.loAlm := TRUE;
+        DB60.lines[2].lim.lo := book.entries[3].lim.hyst;
+      END_IF;
+    5:
+      line[2].lim.enabled := TRUE;
+  END_CASE;
+  book.sum.flags[4] := DB1.stations[2].sens[1].ain.alm.flag[1];
+  book.entries[3].cnt.shf[sx - 1].rate := line[2].lim.hi;
+  IF NOT "StationDb".cells[1].drv.cmd.stop THEN
+    IF "StationDb".cells[3].drv.cmd.stop XOR book.sum.flags[7] THEN
+      StationOne.sens[dx].tag.sub[2] := DB230.rt[2].dat[1, 3];
+      "LineData".stations[2].drv[4].sts.cur.lim.hi := DB1.stations[3].drv[4].sts.cur.lim.lo * 3.2;
+      book.entries[1].who := DB16.no - 1;
+    ELSE
+      LineData.stations[1].sens[4].ain.alm.hiAlm := "StationOne".drv[3].sts.cur.raw < 59;
+    END_IF;
+  END_IF;
+  line[2].lim.hi := INT_TO_REAL(DB1.stations[2].drv[1].cfg.poles);
+  CASE DB60.lines[2].mb.tx.hdr.bytes OF
+    1:
+      "PlantCfg".lines[2].lim.enabled := TRUE;
+      DB16.drv[3].cmd.stop := StationDb.cells[3].id > 45;
+    2:
+      CASE LineData.stations[sx].drv[1].sts.cur.raw OF
+        1:
+          DB16.drv[2].sts.cur.lim.hi := DB60.lines[2].lim.hi + LineData.stations[2].drv[2].cfg.maxSpd;
+        2:
+          DB60.lines[1].lim.lo := DINT_TO_REAL(DB230.cells[1].totals.good);
+          DB1.stations[3].drv[4].sts.cur.lim.hi := r * 2.8;
+        3:
+          line[1].lim.hi := 538.7;
+        4:
+          book.sum.flags[6] := FALSE;
+          DB1.stations[2].drv[4].cmd.ramp := DB230.rt[1].par.tmo;
+        5:
+          DB60.lines[2].mb.rx.hdr.id := DB16.drv[sx + 1].sts.err;
+        6:
+          DB16.drv[sx].sts.err := "LineData".stations[3].drv[2].sts.err;
+          IF LineData.stations[2].seq.cur < 41 THEN
+            line[2].id := DB60.lines[2].mb.st.errs[2];
+            book.entries[0].lim.hi := DB60.lines[2].lim.lo;
+            StationDb.cells[3].drv.sts.running := line[2].lim.enabled;
+          ELSIF NOT line[2].lim.enabled THEN
+            DB230.cells[1].drv.sts.speed := 17.1;
+            CASE book.entries[sx + 1].who OF
+              1:
+                DB16.valves[3].swCnt := StationOne.valves[2].swCnt + 1;
+                DB1.stations[1].drv[1].sts.cur.qual := "LineData".stations[2].sens[1].tag.sub[2];
+              2:
+                book.entries[hx].stamp := WORD_TO_DWORD(DB230.cells[2].slots[4].tag.code);
+              3:
+                DB1.stations[sx].drv[dx].sts.cur.qual := WORD_TO_BYTE(DB16.drv[3].sts.err);
+              4:
+                DB16.sens[hx + 1].ain.qual := "StationDb".cells[2].drv.sts.cur.qual;
+              5:
+                "StationOne".drv[4].sts.cur.alm.flag[1] := FALSE;
+            END_CASE;
+          ELSE
+            DB16.drv[4].cmd.ramp := T#12S;
+          END_IF;
+      END_CASE;
+    3:
+      StationDb.journal.entries[4].lim.hi := DB230.cells[2].drv.cmd.speedSet + DB16.drv[2].sts.cur.lim.lo;
+      line[2].id := 73;
+    4:
+      DB60.lines[2].mb.tx.hdr.bytes := 129;
+      book.entries[0].lim.enabled := DB230.cells[3].drv.sts.cur.raw > 28;
+    5:
+      line[1].id := DB1.tot.bucket.hit[hx + 2] + 2;
+      "StationDb".rt[1].par.lim.hi := r + DB230.journal.entries[1].lim.lo;
+    6:
+      DB230.cells[3].drv.cfg.ratio := DB230.cells[1].drv.cmd.speedSet;
+      "StationOne".sens[8].ain.lim.hi := INT_TO_REAL(book.wr);
+  END_CASE;
+  DB230.rt[2].dat[0, sx] := DB16.sens[8].tag.sub[sx - 1];
+  DB60.lines[1].lim.enabled := line[2].lim.enabled;
+  IF StationDb.cells[1].drv.cmd.start THEN
+    DB1.stations[1].drv[1].sts.cur.raw := BYTE_TO_INT(StationDb.rt[2].dat[0, sx]);
+    book.entries[4].lim.enabled := "LineData".stations[sx].drv[3].cmd.start;
+  ELSE
+    DB230.cells[3].chars[8] := "StationDb".cells[3].chars[nx];
+    DB16.sens[8].ain.lim.enabled := TRUE;
+  END_IF;
+  DB230.journal.entries[4].lim.hi := INT_TO_REAL(StationOne.sens[4].hist[5]);
+  StationOne.drv[4].sts.err := DB230.cells[3].drv.sts.err;
+  DB60.lines[1].lim.lo := INT_TO_REAL(PlantCfg.lines[1].mb.rx.hdr.bytes);
+  line[2].lim.lo := DINT_TO_REAL(DB1.prod.total);
+  DB16.drv[2].sts.cur.raw := no;
+  line[1].lim.enabled := line[1].id <> 28;
+  CASE book.wr OF
+    1:
+      "LineData".stations[3].sens[6].ain.alm.loAlm := "PlantCfg".lines[2].lim.enabled;
+    2:
+      CASE book.entries[0].who OF
+        1:
+          line[1].id := 143;
+          PlantCfg.lines[2].mb.st.errs[sx] := DB1.tot.bucket.lim[dx] - 1;
+        2:
+          line[2].lim.hyst := 28.0;
+        3:
+          "LineData".prod.shf[0].good := book.entries[1].cnt.total + 1;
+        4:
+          IF DB16.sens[7].ain.alm.loAlm THEN
+            DB230.cells[1].drv.sts.hours := 35619;
+          END_IF;
+        5:
+          IF book.wr < 64 THEN
+            line[2].id := BYTE_TO_INT(DB60.lines[1].mb.rx.hdr.flags);
+            line[1].lim.hi := DINT_TO_REAL("StationDb".cells[2].drv.sts.hours);
+          ELSE
+            IF NOT DB16.valves[4].cmd.cls THEN
+              "StationDb".cells[2].drv.sts.ready := book.wr <> 65;
+              line[2].id := line[1].id;
+            END_IF;
+          END_IF;
+      END_CASE;
+      StationDb.cells[sx].dwl[1] := WORD_TO_DWORD(DB230.cells[1].slots[2].tag.code);
+    3:
+      line[1].id := DB60.lines[1].mb.rx.hdr.bytes + 1;
+    4:
+      DB60.lines[1].mb.tx.hdr.bytes := PlantCfg.lines[1].mb.tx.hdr.bytes + 7;
+  END_CASE;
+  CASE line[1].id OF
+    1:
+      LineData.tot.bucket.hit[sx + 1] := BYTE_TO_INT(DB60.lines[2].mb.tx.hdr.kind);
+    2:
+      DB230.selNo := WORD_TO_INT(LineData.stations[sx].drv[2].sts.err);
+      DB16.drv[3].sts.cur.lim.enabled := book.entries[3].lim.enabled;
+    3:
+      IF book.wr > 41 THEN
+        DB16.sens[nx].tag.grp := "LineData".stations[2].drv[2].sts.cur.qual;
+        IF DB60.lines[2].mb.st.errs[sx] = 31 THEN
+          DB16.drv[3].cfg.ratio := INT_TO_REAL(book.wr);
+          book.wr := 149;
+        END_IF;
+      END_IF;
+      book.sum.flags[vx] := DB1.stations[3].seq.nxt < 83;
+    4:
+      StationOne.drv[4].sts.cur.lim.enabled := FALSE;
+  END_CASE;
+  DB16.drv[3].sts.hours := DB230.cells[2].totals.good;
+  IF "StationOne".drv[dx].cfg.poles <> 64 THEN
+    DB230.rt[2].par.gain := 791.4;
+    LineData.stations[sx].drv[dx].sts.cur.lim.hi := 625.2;
+  END_IF;
+  StationOne.seq.cur := line[1].id - 1;
+  DB1.stations[1].drv[4].sts.cur.lim.hyst := line[2].lim.hi;
+  DB16.drv[1].sts.running := DB16.drv[4].cmd.start;
+  line[1].lim.enabled := DB60.lines[1].lim.lo < 104.6;
+  line[1].lim.enabled := DB60.lines[1].lim.hyst < 321.4;
+  DB1.stations[sx].sens[hx + 1].ain.lim.hyst := line[1].lim.hi * 3.7;
+  StationOne.drv[2].sts.cur.scaled := book.entries[dx].lim.lo;
+  line[2].lim.enabled := NOT book.entries[4].lim.enabled;
+  IF DB1.tot.bucket.hit[2] = 49 THEN
+    line[2].id := 127;
+    "StationOne".drv[3].sts.err := DB230.cells[sx].slots[sx + 1].tag.code;
+  ELSIF bad AND StationOne.drv[3].cmd.jog THEN
+    book.sum.flags[7] := DB16.no <= 43;
+    IF NOT DB16.drv[2].sts.fault THEN
+      DB60.lines[2].mb.rx.hdr.id := W#16#8BC6;
+      "StationOne".drv[3].cmd.ramp := DB1.stations[2].valves[2].fbk.travel;
+    END_IF;
+  END_IF;
+  IF "PlantCfg".lines[2].lim.enabled THEN
+    "LineData".stations[1].drv[1].sts.cur.scaled := DB60.lines[1].lim.lo;
+    DB230.cells[2].drv.sts.cur.lim.enabled := NOT bad;
+  ELSIF DB230.cells[3].drv.sts.cur.lim.lo <= 655.6 THEN
+    CASE line[1].id OF
+      1:
+        line[2].lim.hyst := line[1].lim.hi + book.entries[2].lim.lo;
+      2:
+        DB230.journal.entries[4].lim.enabled := DB16.drv[4].cfg.ratio > 579.3;
+      3:
+        CASE DB230.cells[1].slots[4].choice OF
+          1:
+            IF DB60.lines[2].mb.st.good THEN
+              DB1.stations[1].drv[sx + 1].sts.err := DB230.cells[2].slots[1].tag.code;
+              DB1.tot.avg := INT_TO_REAL("StationDb".rt[1].mode);
+              "StationDb".journal.entries[4].lim.lo := 527.9;
+            ELSIF DB230.cells[sx].drv.cmd.jog OR line[2].lim.enabled THEN
+              "LineData".stations[3].seq.inStep := T#87S;
+            END_IF;
+          2:
+            DB1.stations[3].drv[sx].sts.hours := INT_TO_DINT(book.wr);
+          3:
+            "LineData".stations[2].sens[4].ain.lim.enabled := LineData.stations[1].drv[4].sts.fault XOR good;
+            DB230.cells[1].drv.sts.cur.lim.hyst := DB1.stations[sx].drv[1].cfg.maxSpd;
+          4:
+            DB1.stations[3].drv[1].cfg.tab[sx + 2] := "StationDb".cells[1].drv.cfg.ratio;
+          5:
+            IF NOT DB230.cells[1].drv.sts.ready THEN
+              line[2].id := 199;
+            ELSIF DB1.stations[2].drv[2].cmd.reset THEN
+              DB1.prod.total := DWORD_TO_DINT(DB230.cells[sx].dwl[3]);
+            ELSE
+              LineData.stations[1].mode := 31;
+              LineData.tot.bucket.lim[2] := LineData.stations[3].mode + 5;
+            END_IF;
+        END_CASE;
+      4:
+        DB16.valves[5].swCnt := book.entries[0].cnt.shf[sx - 1].bad + 1;
+        DB1.stations[1].sens[4].ain.scaled := INT_TO_REAL(line[2].id);
+      5:
+        DB60.lines[2].lim.hi := DB1.tot.maxv;
+        book.wr := DB1.tot.bucket.hit[2] + 5;
+      6:
+        DB16.drv[3].sts.hours := 75273;
+    END_CASE;
+  ELSIF book.wr >= 66 THEN
+    line[1].lim.enabled := TRUE;
+    StationOne.drv[2].sts.err := INT_TO_WORD(DB60.lines[1].mb.rx.hdr.bytes);
+  ELSIF DB16.valves[6].cmd.opn THEN
+    book.entries[3].cnt.shf[1].rate := line[1].lim.hi;
+  ELSIF DB230.cells[3].drv.sts.cur.lim.lo >= 123.3 THEN
+    DB1.stations[3].seq.inStep := T#46MS;
+    line[1].lim.enabled := "PlantCfg".lines[1].mb.st.good AND "PlantCfg".lines[2].mb.st.good;
+  END_IF;
+  IF LineData.stations[3].sens[3].ain.alm.flag[1] THEN
+    "StationOne".valves[1].swCnt := "StationDb".cells[3].drv.sts.hours;
+  ELSIF book.entries[2].lim.enabled AND bad THEN
+    DB230.cells[3].id := 19;
+  ELSE
+    DB230.cells[sx].drv.sts.speed := DB1.stations[3].sens[8].ain.lim.hyst + line[2].lim.lo;
+    DB230.journal.entries[sx - 1].lim.enabled := FALSE;
+  END_IF;
+  CASE DB16.sens[2].hist[0] OF
+    1:
+      DB16.valves[vx].fbk.openSw := TRUE;
+    2:
+      DB16.drv[sx].cmd.speedSet := 130.1;
+    3:
+      IF good THEN
+        book.entries[sx - 1].lim.enabled := book.wr = 24;
+        CASE DB230.journal.wr OF
+          1:
+            DB230.cells[2].chars[2] := DB230.cells[2].chars[2];
+            IF book.sum.flags[0] THEN
+              "PlantCfg".lines[2].lim.enabled := TRUE;
+              book.entries[4].lim.hyst := 503.2;
+              r := r;
+            ELSIF line[1].id <= 24 THEN
+              "LineData".stations[3].drv[sx + 1].sts.cur.scaled := DB16.drv[3].cmd.speedSet;
+            ELSIF StationOne.drv[2].cmd.reset THEN
+              StationDb.cells[2].drv.sts.fault := StationOne.valves[vx].cmd.opn;
+            ELSIF NOT line[2].lim.enabled THEN
+              LineData.stations[sx].drv[1].sts.err := StationDb.rt[2].cmdWord;
+              StationOne.sens[7].ain.scaled := 146.6;
+            ELSIF NOT DB16.valves[2].fbk.openSw THEN
+              DB1.stations[3].valves[dx].cmd.opn := line[1].id = 78;
+              DB230.cells[2].chars[3] := DB230.cells[2].chars[vx];
+            END_IF;
+          2:
+            DB16.valves[3].fbk.travel := DB16.valves[4].fbk.travel;
+            StationOne.drv[2].cmd.stop := FALSE;
+          3:
+            DB1.prod.shf[2].bad := total;
+          4:
+            book.entries[1].cnt.shf[2].rate := 517.5;
+            IF r > 378.3 THEN
+              DB1.stations[1].sens[3].ain.qual := DB1.stations[sx].sens[dx].tag.grp;
+            END_IF;
+          5:
+            PlantCfg.lines[1].lim.enabled := line[2].lim.enabled;
+            PlantCfg.lines[1].mb.tx.hdr.kind := WORD_TO_BYTE(DB230.cells[sx].drv.sts.err);
+          6:
+            DB16.drv[1].sts.err := StationOne.drv[2].sts.err;
+        END_CASE;
+        StationOne.drv[4].sts.hours := total;
+      END_IF;
+      total := total + 1;
+    4:
+      DB230.rt[3].par.lim.hi := line[2].lim.lo + line[1].lim.lo;
+    5:
+      StationOne.valves[dx + 2].fbk.travel := DB230.rt[2].par.tmo;
+      DB1.stations[2].drv[4].sts.cur.raw := PlantCfg.ver;
+    6:
+      DB1.stations[3].drv[1].cmd.reset := NOT DB16.drv[1].cmd.stop;
+      IF book.wr <= 67 THEN
+        line[1].lim.hyst := DINT_TO_REAL(DB230.cells[sx].drv.sts.hours);
+      END_IF;
+  END_CASE;
+
+END_FUNCTION_BLOCK

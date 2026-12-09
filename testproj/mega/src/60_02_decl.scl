@@ -1,0 +1,195 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// std function rows in this file: B-536 B-556 B-560
+// B-116 B-111 B-113 B-112 B-059 B-060 B-061 B-063 B-064 B-072
+FUNCTION FC200 : VOID
+TITLE = 'declarations of every section'
+// first comment line after the title
+// second comment line
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk200
+VERSION : '0.1'
+// B-065 B-066 B-067 B-068
+CONST
+  nMax := 4;
+  nMask := 16#FF;
+  rRatio := 2.5;
+  tWait := T#5S;
+  sText := 'abc';
+END_CONST
+// B-071
+LABEL
+  Done;
+END_LABEL
+VAR_INPUT
+// B-001 B-002 B-003 B-004 B-005 B-006 B-007 B-008 B-009 B-010 B-011 B-012 B-013 B-015 B-016
+  pB : BOOL; pY : BYTE; pW : WORD; pDw : DWORD; pC : CHAR; pIn : INT; pD : DINT; pR : REAL;
+  pT : TIME; pT5 : S5TIME; pDate : DATE; pTod : TIME_OF_DAY; pDtm : DATE_AND_TIME;
+  pStr : STRING[20]; pStrD : STRING;
+// B-019 B-020 B-039 B-043 B-052 B-053 B-048 B-049 B-050 B-046 B-047
+  pArr : ARRAY[1..4] OF INT; pArr2 : ARRAY[1..2, 1..3] OF REAL;
+  pSt : STRUCT a : INT; b : REAL; END_STRUCT;
+  pUdt : UDT60;
+  pTmr : TIMER; pCnt : COUNTER; pBdb : BLOCK_DB; pAny : ANY; pPtr : POINTER;
+END_VAR
+VAR_OUTPUT
+  qB : BOOL; oI : INT; qR : REAL; oStr : STRING[20]; oArr : ARRAY[1..4] OF INT; oUdt : UDT60;
+END_VAR
+VAR_IN_OUT
+  ioI : INT; ioSt : STRUCT a : INT; b : REAL; END_STRUCT; ioArr : ARRAY[1..4] OF INT;
+END_VAR
+VAR_TEMP
+// B-025 B-070
+  vI : INT;
+  tArr : ARRAY[1..nMax] OF INT;
+  tN : INT;
+  tR : REAL;
+  tT : TIME;
+  tS : STRING[16];
+END_VAR
+BEGIN
+vI := 0;
+// B-070
+FOR tN := 1 TO nMax DO
+  tArr[tN] := tN * nMax;
+END_FOR;
+qB := pB;
+oI := pIn + vI;
+tR := pR * rRatio;
+tT := tWait;
+tS := sText;
+oStr := tS;
+oArr := pArr;
+ioI := nMask;
+IF qB THEN
+  GOTO Done;
+END_IF;
+qR := tR;
+Done: ;
+END_FUNCTION
+
+// B-092 B-093 B-094 B-095 B-096 B-097 B-098 B-099 B-100 B-101
+FUNCTION FC201 : VOID
+TITLE = 'views of data types (AT)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk201
+VERSION : '0.1'
+VAR_INPUT
+  inStr : STRING[24];
+  inStrLen AT inStr : STRUCT mx : BYTE; cur : BYTE; END_STRUCT;
+  inW : WORD;
+  inBits AT inW : ARRAY[0..15] OF BOOL;
+  inArr : ARRAY[0..3] OF BYTE;
+  inSmall AT inArr : ARRAY[0..1] OF BYTE;
+  inR : REAL;
+  inRw AT inR : DWORD;
+END_VAR
+VAR_OUTPUT
+  outD : DWORD;
+  outBytes AT outD : ARRAY[0..3] OF BYTE;
+  outWords AT outD : STRUCT lo : WORD; hi : WORD; END_STRUCT;
+  outLen : INT;
+END_VAR
+VAR_IN_OUT
+  ioW : WORD;
+  ioBits AT ioW : STRUCT b0 : BOOL; b1 : BOOL; rest : BYTE; END_STRUCT;
+END_VAR
+VAR_TEMP
+  vW : WORD;
+  vHalves AT vW : STRUCT hi : BYTE; lo : BYTE; END_STRUCT;
+  tD : DWORD;
+  tB AT tD : ARRAY[0..3] OF BYTE;
+  tR : REAL;
+  tRw AT tR : DWORD;
+  tI : INT;
+END_VAR
+BEGIN
+outLen := WORD_TO_INT(BYTE_TO_WORD(inStrLen.cur));
+IF outLen > 12 THEN
+  outBytes[0] := inArr[0];
+END_IF;
+outWords.lo := inW;
+outWords.hi := ioW;
+IF inBits[3] THEN
+  ioBits.b1 := TRUE;
+END_IF;
+vW := ioW;
+vHalves.hi := inSmall[1];
+tR := inR;
+tRw := inRw;
+tD := tRw;
+tB[0] := vHalves.lo;
+outD := tD;
+tI := 0;
+END_FUNCTION
+
+// B-118 B-062 B-088 B-073 B-074 B-075 B-076 B-077 B-078 B-079 B-080 B-081 B-082 B-083 B-084 B-085 B-086
+// B-630 B-632 B-633 B-634 B-635 B-636 B-637 B-641 B-650 B-655 B-656 B-657 B-658 B-649 B-647 B-659 B-095
+FUNCTION_BLOCK FB200
+TITLE = 'static data with initial values'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk200
+VERSION : '0.1'
+VAR_INPUT
+  inA : INT := 3;
+  inB : BOOL := TRUE;
+  inDb : BLOCK_DB;
+  inTmr : TIMER;
+  inCnt : COUNTER;
+  inAny : ANY;
+  inPtr : POINTER;
+END_VAR
+VAR_OUTPUT
+  outA : REAL := 1.5E3;
+  outS : STRING[10] := 'out';
+END_VAR
+VAR_IN_OUT
+  ioA : INT;
+END_VAR
+VAR
+  sI : INT := -5;
+  sP : INT := +500;
+  sU : INT := 20_000;
+  sBo : BOOL := TRUE;
+  sR : REAL := 1.5E3;
+  sRn : REAL := -2.0E-3;
+  sW : WORD := W#16#BEEF;
+  sBy : BYTE := B#16#7F;
+  sDw : DWORD := DW#16#DEADBEEF;
+  sHex : WORD := 16#1234;
+  sBin : WORD := 2#0000_1010;
+  sOct : WORD := 8#17;
+  sC : CHAR := 'x';
+  sS : STRING[10] := 'abc';
+  sT : TIME := T#1D_2H_3M_4S_5MS;
+  sT5 : S5TIME := T#2S;
+  sT5b : S5TIME := T#1M_30S;
+  sD : DATE := D#2020-02-29;
+  sTod : TIME_OF_DAY := TOD#12:30:15.250;
+  sDt : DATE_AND_TIME := DT#2020-02-29-12:30:15.250;
+  sDtMax : DATE_AND_TIME := DT#2089-12-31-23:59:59.999;
+  sArr : ARRAY[1..3] OF INT := 1, 2, 3;
+  sRep : ARRAY[1..10] OF INT := 10(0);
+  sMix : ARRAY[1..6] OF INT := 2(1), 3, 3(0);
+  sA2 : ARRAY[1..2, 1..3] OF INT := 3(1), 3(2);
+  sSt : STRUCT
+      a : INT := 1;
+      b : STRUCT c : BOOL := TRUE; END_STRUCT;
+    END_STRUCT;
+  sAs : ARRAY[1..2] OF STRUCT x : INT := 5; END_STRUCT;
+  sUdt : UDT60;
+  sUa : ARRAY[1..2] OF UDT60;
+  sV AT sDw : ARRAY[0..3] OF BYTE;
+END_VAR
+BEGIN
+outA := INT_TO_REAL(sI + sP + sU + inA);
+outS := sS;
+IF inB AND sBo THEN
+  ioA := ioA + sSt.a + sAs[1].x + sMix[3];
+END_IF;
+sV[0] := sBy;
+sRep[2] := WORD_TO_INT(sW AND sHex);
+sUdt.cnt := sUa[1].cnt + sA2[2, 3] + sArr[1];
+END_FUNCTION_BLOCK

@@ -1,0 +1,343 @@
+// B-312 B-313 B-314 B-315 B-316 B-317 B-318 B-319 B-320 B-321 B-322 B-323 B-324 B-325 B-326 B-327 B-328 B-329 B-330 B-331 B-332
+FUNCTION FC208 : VOID
+TITLE = 'IF and CASE statements'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk208
+VERSION : '0.1'
+CONST
+  cLow := 10;
+  cHigh := 20;
+END_CONST
+LABEL
+  Lb1, Lb2, Fin;
+END_LABEL
+VAR_INPUT
+  selv : INT;
+  a : BOOL; b : BOOL; c : BOOL;
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  o : INT;
+END_VAR
+VAR_TEMP
+  k : INT;
+END_VAR
+BEGIN
+// B-312 B-317
+IF a THEN
+  o := 1;
+END_IF;
+// B-313
+IF a THEN
+  o := 1;
+ELSE
+  o := 2;
+END_IF;
+// B-314 B-315
+IF a THEN
+  o := 1;
+ELSIF b THEN
+  o := 2;
+ELSIF c THEN
+  o := 3;
+ELSIF a AND b THEN
+  o := 4;
+ELSIF b AND c THEN
+  o := 5;
+ELSIF a AND c THEN
+  o := 6;
+ELSE
+  o := 7;
+END_IF;
+// B-316
+IF a THEN
+  IF b THEN
+    IF c THEN
+      IF n > 1 THEN
+        IF n > 2 THEN
+          IF n > 3 THEN
+            o := n;
+          END_IF;
+        END_IF;
+      END_IF;
+    END_IF;
+  END_IF;
+END_IF;
+// B-318
+IF a THEN
+  ;
+ELSE
+  o := 0;
+END_IF;
+// B-319
+CASE selv OF
+  0 : o := 100;
+  1 : o := 101;
+// B-322
+  2, 4, 6 : o := 102;
+// B-323
+  8..9 : o := 103;
+// B-324
+  21, 25, 31..33 : o := 104;
+// B-325
+  cLow : o := 105;
+// B-326
+  -1 : o := 106;
+  -9..-5 : o := 107;
+// B-330
+  50 :
+    o := 1;
+    o := o + 1;
+  51 : ;
+// B-320
+  ELSE o := 199;
+END_CASE;
+// B-321 B-327
+CASE selv + 1 OF
+  1 : o := 1;
+  2 : o := 2;
+END_CASE;
+// B-328
+CASE selv OF
+  1 :
+    CASE n OF
+      1 : o := 11;
+      2 : o := 12;
+      ELSE o := 13;
+    END_CASE;
+  2 : o := 2;
+END_CASE;
+// B-329
+CASE n OF
+  1 : o := 1;   2 : o := 2;   3 : o := 3;   4 : o := 4;   5 : o := 5;
+  6 : o := 6;   7 : o := 7;   8 : o := 8;   9 : o := 9;   10 : o := 10;
+  11 : o := 11; 12 : o := 12; 13 : o := 13; 14 : o := 14; 15 : o := 15;
+  16 : o := 16; 17 : o := 17; 18 : o := 18; 19 : o := 19; 20 : o := 20;
+  21 : o := 21; 22 : o := 22;
+END_CASE;
+// B-331
+FOR k := 1 TO 5 DO
+  CASE k OF
+    1 : CONTINUE;
+    4 : EXIT;
+    ELSE o := o + k;
+  END_CASE;
+END_FOR;
+// B-332
+CASE selv OF
+  1 : GOTO Lb1;
+  2 : GOTO Lb2;
+  ELSE GOTO Fin;
+END_CASE;
+Lb1: o := 1;
+GOTO Fin;
+Lb2: o := 2;
+Fin: ;
+END_FUNCTION
+
+// B-335 B-336 B-337 B-338 B-339 B-340 B-341 B-342 B-343 B-344 B-345 B-346 B-347
+// B-351 B-352 B-353 B-354 B-355 B-356 B-357 B-358 B-359
+FUNCTION FC209 : VOID
+TITLE = 'loop statements'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk209
+VERSION : '0.1'
+VAR_INPUT
+  lo : INT; hi : INT; stp : INT;
+END_VAR
+VAR_IN_OUT
+  arr : ARRAY[1..10] OF INT;
+END_VAR
+VAR_OUTPUT
+  sum : INT;
+  last : INT;
+END_VAR
+VAR_TEMP
+  i : INT; j : INT; k : INT; d : DINT; done : BOOL; busy : BOOL;
+END_VAR
+BEGIN
+// B-335 B-347
+FOR i := 1 TO 10 DO
+  arr[i] := 0;
+END_FOR;
+// B-336
+FOR i := 0 TO 10 BY 2 DO
+  sum := sum + i;
+END_FOR;
+// B-337
+FOR i := 10 TO 1 BY -1 DO
+  sum := sum + arr[i];
+END_FOR;
+FOR i := 10 TO 2 BY -3 DO
+  sum := sum + i;
+END_FOR;
+// B-338
+FOR i := lo TO hi - 1 DO
+  sum := sum + i;
+END_FOR;
+// B-339
+FOR i := lo TO hi BY stp DO
+  sum := sum + 1;
+END_FOR;
+// B-340
+FOR d := 1 TO 5 DO
+  sum := sum + 1;
+END_FOR;
+// B-345
+last := i;
+// B-346
+FOR i := 1 TO 3 DO
+  ;
+END_FOR;
+// B-341 B-342 B-343 B-344
+FOR i := 1 TO 3 DO
+  FOR j := 1 TO 3 DO
+    FOR k := 1 TO 3 DO
+      IF k = 2 THEN
+        CONTINUE;
+      END_IF;
+      IF j = 3 THEN
+        EXIT;
+      END_IF;
+      sum := sum + 1;
+    END_FOR;
+  END_FOR;
+  IF i = 2 THEN
+    EXIT;
+  END_IF;
+END_FOR;
+// B-351
+i := 0;
+WHILE i < 5 DO
+  i := i + 1;
+END_WHILE;
+// B-352 B-353
+WHILE i < 50 DO
+  j := 0;
+  WHILE j < 3 DO
+    j := j + 1;
+    IF j = 2 THEN
+      CONTINUE;
+    END_IF;
+    sum := sum + j;
+  END_WHILE;
+  i := i + 10;
+  IF i > 30 THEN
+    EXIT;
+  END_IF;
+END_WHILE;
+// B-354
+i := 1;
+WHILE (i < 10) AND (DB200.DW[i] <> 16#FFFF) DO
+  i := i + 1;
+END_WHILE;
+// B-355
+REPEAT
+  i := i - 1;
+UNTIL i <= 0
+END_REPEAT;
+// B-356 B-357
+REPEAT
+  j := 0;
+  REPEAT
+    j := j + 1;
+    IF j = 2 THEN
+      CONTINUE;
+    END_IF;
+  UNTIL j >= 4
+  END_REPEAT;
+  i := i + 1;
+  IF i = 7 THEN
+    EXIT;
+  END_IF;
+UNTIL i > 9
+END_REPEAT;
+// B-358 B-359
+done := FALSE;
+REPEAT
+  FC211(inI := i, outI := j, ioI := k);
+  FOR k := 1 TO 2 DO
+    WHILE busy DO
+      busy := FALSE;
+    END_WHILE;
+  END_FOR;
+  done := j > 3;
+UNTIL done
+END_REPEAT;
+END_FUNCTION
+
+// B-363 B-364 B-365 B-366 B-368 B-369 B-370 B-371 B-372 B-360 B-361 B-362
+// B-373 B-374 B-375 B-376 B-377 B-378 B-661 B-662
+FUNCTION FC210 : VOID
+TITLE = 'GOTO, RETURN, statements and comments'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk210
+VERSION : '0.1'
+LABEL
+  Again, Skip, Leave_Loop_Label_24Chrs, Finish;
+END_LABEL
+VAR_INPUT
+  haltReq : BOOL;   // comment after a declaration
+  lim : INT;
+END_VAR
+VAR_OUTPUT
+  o : INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+  Long_Identifier_Of_24Ch : INT;
+END_VAR
+BEGIN
+// comment line on its own
+(* block comment
+   over two lines *)
+o := 0; (* inline comment *) o := o + 1;
+o := (* in the middle *) o + 1;
+// B-364 B-369
+Again: o := o + 1;
+IF o < lim THEN
+  GOTO Again;
+END_IF;
+// B-365
+IF haltReq THEN
+  GOTO Skip;
+END_IF;
+IF o > 100 THEN
+  GOTO Skip;
+END_IF;
+o := o + 10;
+Skip: o := o + 100;
+// B-366
+FOR i := 1 TO 10 DO
+  IF i = 5 THEN
+    GOTO Leave_Loop_Label_24Chrs;
+  END_IF;
+  o := o + i;
+END_FOR;
+// B-368
+Leave_Loop_Label_24Chrs: ;
+// B-370
+;
+// B-371
+o := o + 1; o := o + 2; o := o + 3;
+// B-372
+Long_Identifier_Of_24Ch := o + o + o + o + o + o + o + o + o + o + o + o + o + o + o + o + o +
+  o + o + o + o + o + o + o + o + o + o + o;
+// B-362
+FOR i := 1 TO 3 DO
+  IF o > 1000 THEN
+    RETURN;
+  END_IF;
+END_FOR;
+// B-360
+IF haltReq THEN
+  RETURN;
+END_IF;
+GOTO Finish;
+Finish: o := o + Long_Identifier_Of_24Ch;
+// B-361
+RETURN;
+END_FUNCTION

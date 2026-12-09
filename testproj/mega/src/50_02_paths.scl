@@ -1,0 +1,135 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='y'; Scl_SetOKFlag:='n'}
+FUNCTION FC150 : REAL
+VAR_INPUT
+  st : INT;
+  dr : INT;
+END_VAR
+VAR_TEMP
+  x : REAL;
+  k : INT;
+  b : BOOL;
+  v : UDT2;
+  flagN : INT;
+END_VAR
+BEGIN
+  x := DB1.stations[1].drv[2].sts.cur.lim.lo;
+  x := x + DB1.stations[st].drv[dr].sts.cur.scaled;
+  x := x + "LineData".stations[st].sens[2 * dr - 1].ain.scaled;
+  x := x + "LineData".stations[2].sens[dr].ain.lim.hi;
+  b := "LineData".stations[2].valves[3].fbk.openSw AND NOT DB1.stations[3].valves[1].fbk.closeSw;
+  k := DB16.seq.hist[dr] + DB16.drv[dr].cfg.poles;
+  x := x + DB2.drives[dr].cfg.tab[k MOD 8];
+  x := x + DB5.rec[-1].steps[3].setPt;
+  x := x + DB5.rec[DB5.active].par.coef[2];
+  x := x + INT_TO_REAL(DB4.sensors[dr + 2].hist[3]);
+  x := x + DB13.grid.temps[2, 3] + DB13.real2[2, 5];
+  IF DB13.flag2[1, k MOD 4] OR DB13.grid.flags[dr - 1, 7] THEN
+    x := x * 2.0;
+  END_IF;
+  v := DB4.sensors[dr].ain;
+  flagN := 0;
+  IF v.alm.flag[2] THEN
+    flagN := flagN + 1;
+  END_IF;
+  IF v.lim.enabled AND b THEN
+    x := x + v.lim.hyst;
+  END_IF;
+  x := x + DINT_TO_REAL(DB13.dint2[-1, 0] + flagN);
+  FC150 := x;
+END_FUNCTION
+
+FUNCTION FC151 : VOID
+VAR_INPUT
+  i : INT;
+  val : REAL;
+  onOff : BOOL;
+END_VAR
+VAR_TEMP
+  k : INT;
+END_VAR
+BEGIN
+  DB1.stations[i].drv[2].cmd.start := onOff;
+  DB1.stations[i].drv[2].sts.cur.scaled := val;
+  DB1.stations[2].drv[i].sts.cur.lim.hi := val * 2.0;
+  DB2.drives[i].cmd.speedSet := val;
+  DB2.drives[i + 1].cfg.tab[2 * i - 1] := val;
+  DB4.sensors[i + 1].hist[2 * i - 1] := 7;
+  DB4.sensors[i].tag.sub[1] := B#16#2A;
+  DB4.sensors[i].tag.id := 100 + i;
+  "LineData".stations[i].valves[2].cmd.opn := onOff;
+  "LineData".stations[3].sens[i].ain.alm.flag[3] := NOT onOff;
+  DB5.rec[0].steps[i].dur := T#10S;
+  DB5.rec[-2].caption := 'Base';
+  DB16.seq.hist[i] := i * 3;
+  DB16.drv[1].sts.err := W#16#0;
+  DB13.grid.temps[i, 2] := val;
+  DB13.flag2[i, 2] := onOff;
+  DB13.dint2[0, 1] := 5;
+  k := DB5.active;
+  DB5.active := k + 1;
+  IF DB5.active > 5 THEN
+    DB5.active := -2;
+  END_IF;
+END_FUNCTION
+
+FUNCTION FC152 : VOID
+VAR_INPUT
+  src : INT;
+  dst : INT;
+END_VAR
+VAR_TEMP
+  tmpCmd : UDT3;
+  hl : ARRAY[0..7] OF INT;
+  lim1 : UDT1;
+END_VAR
+BEGIN
+  DB2.drives[dst] := DB2.drives[src];
+  DB2.drives[1] := DB16.drv[1];
+  tmpCmd := DB2.drives[src].cmd;
+  tmpCmd.start := FALSE;
+  DB2.drives[dst].cmd := tmpCmd;
+  DB4.sensors[dst].ain := DB4.sensors[src].ain;
+  lim1 := DB14.limits[2];
+  lim1.hi := lim1.hi + 1.0;
+  DB14.limits[3] := lim1;
+  hl := DB10.tab;
+  hl[0] := 99;
+  DB10.tab := hl;
+  DB1.stations[2].valves := DB1.stations[1].valves;
+END_FUNCTION
+
+FUNCTION FC153 : INT
+VAR_INPUT
+  n : INT;
+  lim : INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+  j : INT;
+  k : INT;
+  hits : INT;
+END_VAR
+BEGIN
+  hits := 0;
+  FOR i := 1 TO 3 DO
+    FOR j := 1 TO n DO
+      FOR k := 0 TO 7 DO
+        DB1.stations[i].sens[j].hist[k] := j * k + i;
+        IF DB1.stations[i].sens[j].hist[k] > lim THEN
+          hits := hits + 1;
+          EXIT;
+        END_IF;
+      END_FOR;
+    END_FOR;
+  END_FOR;
+  FOR i := 4 TO 1 BY -1 DO
+    FOR k := 7 TO 0 BY -2 DO
+      DB2.drives[i].cfg.tab[k] := INT_TO_REAL(i * k);
+    END_FOR;
+  END_FOR;
+  FOR i := n TO 8 DO
+    DB4.sensors[i].filt := 0.0;
+    DB4.sensors[i].ain.alm.hiAlm := FALSE;
+  END_FOR;
+  FC153 := hits;
+END_FUNCTION

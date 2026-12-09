@@ -1,0 +1,801 @@
+//! The guide's face of the window: the six steps on the left, the card of
+//! the step chosen on the right (docs/DESIGN.md, "Guide (GUI)").
+
+use super::docs::BrowseFor;
+use crate::guide::JobKind;
+use crate::guide::save::{self, PlcFiles};
+use crate::guide::state::{self, Reconstruction};
+use crate::guide::{ShellRequest, Shown, Standing, Step, StepId, first_open, io};
+use crate::summary::{Reading, group_reasons};
+use crate::sys::text::plural;
+use crate::workbench::guide_state::Way;
+use crate::workbench::guide_state::typed_path;
+use crate::workbench::job::Ended;
+use crate::workbench::widgets::{bar, focus_row, heading, label_row, muted, section};
+use crate::workbench::{BlockKey, View, Workbench};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::Input,
+    v_flex,
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use sclbench_cli::project::view::Status;
+use sclbench_db::OriginalKind;
+use std::path::PathBuf;
+
+const STEPPER_WIDTH: f32 = 300.;
+/// Rows of step 3's list at most: the tree of the Workbench has them all.
+const LISTED: usize = 400;
+
+impl Workbench {
+    pub fn render_guide(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let steps = state::steps(&self.guide_facts(cx));
+        let chosen = self.guide.selected.unwrap_or_else(|| first_open(&steps));
+        // read again when another folder is typed: the files shown are
+        // always those of the folder the field names
+        let typed = self.build_dir(cx);
+        let stale = match &self.guide.built {
+            None => true,
+            Some(Ok((dir, _))) => *dir != typed,
+            Some(Err(_)) => false,
+        };
+        if chosen == StepId::Save && stale {
+            self.read_build_dir(cx);
+        }
+        if chosen == StepId::Review {
+            self.refresh_review_if_stale(cx);
+        }
+        if chosen == StepId::Symbols {
+            self.open_symbols_preview(cx);
+        }
+        // step 5 reads the count too: an agent proposing while it is open
+        // brings its rows and numbers up to date without leaving it
+        let polled = match chosen {
+            StepId::Names => self.guide.names.way == Way::Agent,
+            StepId::Review => true,
+            _ => false,
+        };
+        match polled {
+            true => self.start_poll(cx),
+            false => self.guide.names.stop_poll(),
+        }
+        let border = cx.theme().border;
+        let stepper = v_flex()
+            .w(px(STEPPER_WIDTH))
+            .flex_none()
+            .h_full()
+            .p_3()
+            .gap_1()
+            .border_r_1()
+            .border_color(border)
+            .children(
+                steps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, step)| self.step_row(i, step, step.id == chosen, cx)),
+            );
+        let step = steps.iter().find(|s| s.id == chosen).cloned();
+        h_flex().flex_1().min_h_0().child(stepper).child(
+            div()
+                .id("guide-card")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_y_scroll()
+                .p_4()
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .max_w(px(920.))
+                        .when_some(step, |card, step| card.child(self.card(&step, cx))),
+                ),
+        )
+    }
+
+    fn step_row(
+        &self,
+        i: usize,
+        step: &Step,
+        chosen: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        let (word, color) = match step.standing {
+            Standing::Done => ("done", theme.success),
+            Standing::NeedsYou => ("needs you", theme.warning),
+            Standing::Running => ("running", theme.primary),
+            Standing::Blocked => ("blocked", theme.muted_foreground),
+        };
+        let id = step.id;
+        div()
+            .id(("guide-step", i))
+            .p_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(chosen, |row| row.bg(theme.accent))
+            .hover(|row| row.bg(theme.accent))
+            .on_click(cx.listener(move |this, _, window, cx| this.choose_step(id, window, cx)))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(22.))
+                            .h(px(22.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(color)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .child(format!("{}", i + 1)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(step.id.title()))
+                    .child(div().flex_none().text_xs().text_color(color).child(word)),
+            )
+            .child(
+                div()
+                    .pl(px(30.))
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(step.detail.clone()),
+            )
+    }
+}
+
+impl Workbench {
+    pub(super) fn card(&self, step: &Step, cx: &mut Context<Self>) -> AnyElement {
+        let number = StepId::ALL.iter().position(|s| *s == step.id).unwrap_or(0) + 1;
+        let head = v_flex()
+            .gap_1()
+            .child(heading(format!("{number}. {}", step.id.title()), cx))
+            .child(muted(step.detail.clone(), cx));
+        let body = match step.id {
+            StepId::Project => self.project_card(cx),
+            StepId::Symbols => self.symbols_card(cx),
+            StepId::Reconstruction => self.reconstruction_card(cx),
+            StepId::Names => self.names_card(cx),
+            StepId::Review => self.review_card(cx),
+            StepId::Save => self.save_card(cx),
+        };
+        let danger = cx.theme().danger;
+        v_flex()
+            .gap_3()
+            .child(head)
+            .when_some(self.guide.message.clone(), |card, message| {
+                card.child(div().text_sm().text_color(danger).child(message))
+            })
+            .child(body)
+            .into_any_element()
+    }
+
+    fn project_card(&self, cx: &mut Context<Self>) -> Div {
+        let store = self.project.path.clone();
+        let mut file =
+            section("Project file", cx).child(label_row("File", store.display().to_string(), cx));
+        if let Reading::Ready(report) = &self.summary.reading {
+            for original in &report.originals {
+                let what = match original.kind {
+                    OriginalKind::Step7Project => "STEP 7 project",
+                    OriginalKind::Step7Offline => "STEP 7 offline project",
+                    OriginalKind::IoList => "IO list",
+                    OriginalKind::Document => "Document",
+                };
+                file = file.child(label_row(
+                    what,
+                    format!(
+                        "{} ({} files, {:.1} MB, kept {})",
+                        original.imported_from,
+                        original.files,
+                        original.bytes as f64 / 1e6,
+                        original.imported_at
+                    ),
+                    cx,
+                ));
+            }
+        }
+        let mut programs = section("Stations, CPUs and programs", cx);
+        for program in &self.tree.read(cx).info().programs {
+            let place = match &program.placement {
+                Some((station, cpu)) => format!("{station} / {cpu}"),
+                None => "no station".to_owned(),
+            };
+            let blocks = format!("{place}, {}", plural(program.blocks.len(), "block"));
+            programs = programs.child(label_row(&program.name, blocks, cx));
+        }
+        let create = !self.project.keeps_names();
+        v_flex()
+            .gap_3()
+            .child(file)
+            .child(programs)
+            .child(muted(
+                "The original STEP 7 project is never changed: it is kept whole in the project \
+                 file, and names are a layer over it that can be taken back.",
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .when(create, |row| {
+                        row.child(
+                            Button::new("guide-create")
+                                .label("Create project file")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.emit(ShellRequest::Open(this.project.path.clone()))
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("guide-switch")
+                            .label("Open another project...")
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| this.switch_project(cx))),
+                    ),
+            )
+    }
+
+    fn symbols_card(&self, cx: &mut Context<Self>) -> Div {
+        let mut found = section("Found in the project", cx);
+        if let Reading::Ready(report) = &self.summary.reading {
+            found = found.child(label_row("Symbol table", report.symbol_table.line(), cx));
+            for (program, s) in &report.io {
+                found = found.child(label_row(
+                    &format!("IO list ({program})"),
+                    format!(
+                        "{} lists, {} entries: {} accepted, {} proposed",
+                        s.lists, s.entries, s.accepted, s.proposed
+                    ),
+                    cx,
+                ));
+            }
+        }
+        let border = cx.theme().border;
+        let preview = (!self.project.programs.is_empty()).then(|| {
+            div()
+                .h(px(300.))
+                .border_1()
+                .border_color(border)
+                .rounded_md()
+                .overflow_hidden()
+                .child(self.symbols.clone())
+        });
+        v_flex()
+            .gap_3()
+            .child(muted(
+                "Optional. The tags and descriptions of an IO list are proposed as names and \
+                 comments of the symbols at their addresses; nothing is taken until you \
+                 review it (step 5).",
+                cx,
+            ))
+            .child(found)
+            .children(preview)
+            .child(self.template_form(cx))
+            .child(self.io_form(cx))
+            .child(self.docs_form(cx))
+    }
+
+    fn io_form(&self, cx: &mut Context<Self>) -> Div {
+        let running = self.guide.job.as_ref().map(|j| j.kind);
+        let typed = typed_path(&self.guide.io_file, cx);
+        let refusal = typed.as_deref().and_then(io::refusal);
+        let warning = cx.theme().warning;
+        let mut form = section("Read an IO list", cx)
+            .child(muted(
+                ".csv, .tsv or .txt with a header row (address, name, comment), or a STEP 7 \
+                 symbol table export (.sdf). An Excel file: Save As CSV in Excel first.",
+                cx,
+            ))
+            .child(focus_row(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.guide.io_file).small()),
+                    )
+                    .child(
+                        Button::new("guide-io-browse")
+                            .label("Browse...")
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.browse_into(BrowseFor::IoFile, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("guide-io-run")
+                            .label("Read IO list")
+                            .primary()
+                            .small()
+                            .disabled(running.is_some() || typed.is_none() || refusal.is_some())
+                            .on_click(cx.listener(|this, _, window, cx| this.read_io(window, cx))),
+                    ),
+                {
+                    let field = self.guide.io_file.clone();
+                    move |window: &mut Window, cx: &mut App| {
+                        // a click that landed on the field itself already focused it
+                        if !field.read(cx).focus_handle(cx).is_focused(window) {
+                            field.update(cx, |input, cx| input.focus(window, cx));
+                        }
+                    }
+                },
+            ))
+            .when_some(
+                refusal.filter(|_| typed.as_ref().is_some_and(|p| p.extension().is_some())),
+                |form, why| form.child(div().text_sm().text_color(warning).child(why)),
+            );
+        if let Some(program) = self.io_program_name(cx) {
+            form = form.child(muted(format!("into program {program}"), cx));
+        }
+        form = form.children(self.running_row(JobKind::Io, cx));
+        match self.guide.ended_of(JobKind::Io) {
+            Some(end) if end.ok => form.child(self.io_outcome(end, cx)),
+            Some(end) => form.child(self.failure(end, cx)),
+            None => form,
+        }
+    }
+
+    fn io_outcome(&self, end: &Ended, cx: &mut Context<Self>) -> Div {
+        let outcome = io::outcome(&end.output);
+        let mut out = v_flex().gap_1().text_sm();
+        if let Some(summary) = outcome.summary {
+            out = out.child(div().child(summary));
+        }
+        for (words, n) in outcome.counts {
+            out = out.child(label_row(&n.to_string(), words, cx));
+        }
+        if !outcome.problems.is_empty() {
+            out = out.child(muted("Rows to look at:", cx)).child(
+                v_flex()
+                    .font_family("monospace")
+                    .text_xs()
+                    .children(outcome.problems.into_iter().map(|p| div().child(p))),
+            );
+        }
+        if outcome.more_problems > 0 {
+            out = out.child(muted(format!("and {} more", outcome.more_problems), cx));
+        }
+        out
+    }
+
+    fn reconstruction_card(&self, cx: &mut Context<Self>) -> Div {
+        let r = self.reconstruction();
+        let theme = cx.theme();
+        let (ok, warn, gray) = (theme.success, theme.warning, theme.muted_foreground);
+        let total = r.done + r.kept + r.not_yet + r.waiting;
+        let reasons = group_reasons(self.statuses.iter().flatten().filter_map(|s| match s {
+            Some(Status::Unsupported(reason)) => Some(reason.as_str()),
+            _ => None,
+        }));
+        let mut counts = section("Blocks with code (FCs and FBs)", cx)
+            .child(bar(
+                [(r.done, ok), (r.kept, gray), (r.not_yet, warn)],
+                total,
+            ))
+            .child(label_row(&r.done.to_string(), "reconstructed as SCL", cx))
+            .child(label_row(
+                &r.kept.to_string(),
+                "STL, LAD or FBD: kept as they are",
+                cx,
+            ))
+            .child(label_row(
+                &r.not_yet.to_string(),
+                "SCL not reconstructed yet: kept as they are",
+                cx,
+            ));
+        if r.waiting > 0 {
+            counts = counts.child(muted(
+                format!(
+                    "{} still being reconstructed ...",
+                    plural(r.waiting, "block")
+                ),
+                cx,
+            ));
+        }
+        let mut why = section("Why blocks are not reconstructed yet", cx);
+        for (reason, n) in reasons.iter().take(8) {
+            why = why.child(label_row(&format!("{n} \u{00d7}"), reason.clone(), cx));
+        }
+        v_flex()
+            .gap_3()
+            .child(muted(
+                "Runs by itself when the project opens. A block kept as it is goes into STEP 7 \
+                 unchanged, so the project stays complete.",
+                cx,
+            ))
+            .child(counts)
+            .when(!reasons.is_empty(), |card| card.child(why))
+            .child(self.block_list(r, cx))
+    }
+
+    fn block_list(&self, r: Reconstruction, cx: &mut Context<Self>) -> Div {
+        let shown = self.guide.shown;
+        let tab = |id: &'static str, label: String, which: Shown, cx: &mut Context<Self>| {
+            Button::new(id)
+                .label(label)
+                .ghost()
+                .small()
+                .selected(shown == which)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.guide.shown = which;
+                    cx.notify();
+                }))
+        };
+        let wanted = |status: Option<&Status>| {
+            matches!(
+                (shown, status),
+                (Shown::NotYet, Some(Status::Unsupported(_)))
+                    | (Shown::Scl, Some(Status::Lifted(_)))
+                    | (Shown::Kept, Some(Status::Native))
+            )
+        };
+        let info = self.tree.read(cx).info();
+        let rows: Vec<_> = info
+            .programs
+            .iter()
+            .flat_map(|p| p.blocks.iter())
+            .filter(|b| wanted(self.status(b.key)))
+            .map(|b| (b.key, b.name.clone(), b.symbol.clone()))
+            .collect();
+        let more = rows.len().saturating_sub(LISTED);
+        let list = self.block_rows(rows, cx);
+        section("Blocks", cx)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(tab(
+                        "guide-shown-notyet",
+                        format!("Not yet ({})", r.not_yet),
+                        Shown::NotYet,
+                        cx,
+                    ))
+                    .child(tab(
+                        "guide-shown-scl",
+                        format!("As SCL ({})", r.done),
+                        Shown::Scl,
+                        cx,
+                    ))
+                    .child(tab(
+                        "guide-shown-kept",
+                        format!("STL, LAD, FBD ({})", r.kept),
+                        Shown::Kept,
+                        cx,
+                    )),
+            )
+            .child(muted(
+                "A click opens the block with its STL and SCL side by side.",
+                cx,
+            ))
+            .child(
+                div()
+                    .id("guide-blocks")
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .child(v_flex().children(list)),
+            )
+            .when(more > 0, |s| {
+                s.child(muted(
+                    format!("and {more} more: the Workbench's tree lists them all"),
+                    cx,
+                ))
+            })
+    }
+
+    /// The first `LISTED` of `rows` (key, name, symbol), each opening its
+    /// block side by side.
+    fn block_rows(
+        &self,
+        rows: Vec<(BlockKey, String, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let theme = cx.theme().clone();
+        let list = rows
+            .into_iter()
+            .take(LISTED)
+            .enumerate()
+            .map(|(i, (key, name, symbol))| {
+                let reason = match self.status(key) {
+                    Some(Status::Unsupported(reason)) => reason.clone(),
+                    _ => String::new(),
+                };
+                h_flex()
+                    .id(("guide-block", i))
+                    .px_2()
+                    .gap_3()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|row| row.bg(theme.accent))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_side_by_side(key, window, cx)
+                    }))
+                    .child(div().w(px(70.)).flex_none().child(name))
+                    .child(
+                        div()
+                            .w(px(180.))
+                            .flex_none()
+                            .truncate()
+                            .child(symbol.unwrap_or_default()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(reason),
+                    )
+            });
+        list.collect()
+    }
+}
+
+impl Workbench {
+    fn save_card(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap_3()
+            .child(muted(
+                "Writes what your own STEP 7 needs: the new symbol table (Symbols.sdf, to import \
+                 over the old one), the sources to compile (SCL, DB and UDT sources) and \
+                 order.txt, the order to compile them in. No VM and no connection to STEP 7 is \
+                 needed.",
+                cx,
+            ))
+            .child(self.build_form(cx))
+            .children(self.built_files(cx))
+            .child(self.report_form(cx))
+            .child(self.advanced(cx))
+    }
+
+    /// The build writes accepted names only: proposals still waiting would
+    /// otherwise be missed without a word.
+    fn waiting_note(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let waiting = self.guide_facts(cx).names.map_or(0, |n| n.proposed);
+        (waiting > 0).then(|| {
+            muted(
+                format!(
+                    "Only accepted names are written: {} still wait (step 5).",
+                    plural(waiting, "proposal")
+                ),
+                cx,
+            )
+        })
+    }
+
+    fn build_form(&self, cx: &mut Context<Self>) -> Div {
+        let busy = self.guide.job.is_some();
+        let waiting = self.reconstruction().waiting > 0;
+        let dir = self.build_dir(cx);
+        let mut form = section("Sources for STEP 7", cx)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.guide.build_dir).small()),
+                    )
+                    .child(
+                        Button::new("guide-build-browse")
+                            .label("Browse...")
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.browse_into(BrowseFor::BuildDir, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("guide-build")
+                            .label("Write sources")
+                            .primary()
+                            .small()
+                            .disabled(busy || waiting || !self.project.keeps_names())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let dir = this.build_dir(cx);
+                                let args = save::build_args(&this.project.path, &dir);
+                                this.start_job(JobKind::Build, args, window, cx);
+                            })),
+                    ),
+            )
+            .child(muted(format!("into {}", dir.display()), cx))
+            .children(self.waiting_note(cx))
+            .children(self.running_row(JobKind::Build, cx));
+        if let Some(end) = self.guide.ended_of(JobKind::Build).filter(|e| !e.ok) {
+            form = form.child(self.failure(end, cx));
+        }
+        form
+    }
+
+    fn built_files(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let built = self.guide.built.as_ref()?;
+        let (dir, plcs) = match built {
+            Ok((dir, plcs)) if !plcs.is_empty() => (dir.clone(), plcs),
+            Ok(_) => return None,
+            Err(error) => {
+                return Some(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(error.clone()),
+                );
+            }
+        };
+        // files a build left earlier in a folder this project file never
+        // built into are not "written" by it
+        let title = match self.built_here(cx)
+            || self.guide.ended_of(JobKind::Build).is_some_and(|e| e.ok)
+        {
+            true => "Written",
+            false => "Already there",
+        };
+        let mut out = section(title, cx)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .child(dir.display().to_string()),
+                    )
+                    .child(self.open_button("guide-open-build", "Open folder", dir.clone(), cx)),
+            )
+            .children(self.open_note(&["guide-open-build"], cx));
+        for plc in plcs {
+            out = out.child(self.plc_files(plc, cx));
+        }
+        Some(out)
+    }
+
+    fn plc_files(&self, plc: &PlcFiles, cx: &mut Context<Self>) -> Div {
+        let name = plc
+            .dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let o = &plc.order;
+        let symbols = match plc.symbols {
+            true => "Symbols.sdf, the new symbol table",
+            false => "none written",
+        };
+        let steps = save::steps(plc).into_iter().enumerate().map(|(i, step)| {
+            h_flex()
+                .gap_2()
+                .text_sm()
+                .child(div().w(px(18.)).flex_none().child(format!("{}.", i + 1)))
+                .child(div().flex_1().min_w_0().child(step))
+        });
+        v_flex()
+            .gap_1()
+            .pt_2()
+            .child(div().text_sm().child(format!("Folder {name}")))
+            .child(label_row("Symbols", symbols, cx))
+            .child(label_row(
+                "Sources",
+                format!(
+                    "{} SCL (FCs and FBs), {} DB and UDT sources",
+                    plc.scl, plc.awl
+                ),
+                cx,
+            ))
+            .child(label_row(
+                "order.txt",
+                format!(
+                    "{} to compile, {} copy, {} generate, {} library",
+                    o.compile, o.copy, o.generate, o.library
+                ),
+                cx,
+            ))
+            .child(div().pt_1().text_sm().child("In SIMATIC Manager:"))
+            .children(steps)
+    }
+
+    fn report_form(&self, cx: &mut Context<Self>) -> Div {
+        let busy = self.guide.job.is_some();
+        let file = typed_path(&self.guide.report_file, cx)
+            .unwrap_or_else(|| save::report_file(&self.project.path));
+        let mut form = section("HTML report", cx)
+            .child(muted(
+                "One self-contained file to show colleagues: the summary, every block with \
+                 its STL and SCL, the names.",
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.guide.report_file).small()),
+                    )
+                    .child(
+                        Button::new("guide-report")
+                            .label("Save HTML report")
+                            .small()
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let file = typed_path(&this.guide.report_file, cx)
+                                    .unwrap_or_else(|| save::report_file(&this.project.path));
+                                let args = save::report_args(&this.project.path, &file);
+                                this.start_job(JobKind::Report, args, window, cx);
+                            })),
+                    ),
+            )
+            .child(muted(format!("to {}", file.display()), cx))
+            .children(self.running_row(JobKind::Report, cx));
+        match self.guide.ended_of(JobKind::Report) {
+            Some(end) if end.ok => {
+                let folder = file.parent().map(PathBuf::from).unwrap_or_default();
+                form = form
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_sm()
+                            .child(format!("written: {}", file.display()))
+                            .child(self.open_button(
+                                "guide-open-report",
+                                "Open report",
+                                file.clone(),
+                                cx,
+                            ))
+                            .child(self.open_button(
+                                "guide-open-report-dir",
+                                "Open folder",
+                                folder,
+                                cx,
+                            )),
+                    )
+                    .children(self.open_note(&["guide-open-report", "guide-open-report-dir"], cx));
+            }
+            Some(end) => form = form.child(self.failure(end, cx)),
+            None => {}
+        }
+        form
+    }
+
+    fn advanced(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.guide.advanced;
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex().child(
+                    Button::new("guide-advanced")
+                        .label(match open {
+                            true => "Advanced: verify in a VM \u{25be}",
+                            false => "Advanced: verify in a VM \u{25b8}",
+                        })
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.guide.advanced = !this.guide.advanced;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .when(open, |col| {
+                col.child(muted(
+                    "With a STEP 7 virtual machine set up: import the sources into a copy of \
+                     the project, compare every block with the original and run both in PLCSIM.",
+                    cx,
+                ))
+                .child(
+                    h_flex().child(
+                        Button::new("guide-chain")
+                            .label("Open the VM verification")
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_in_workbench(View::Pipeline, window, cx)
+                            })),
+                    ),
+                )
+            })
+    }
+}

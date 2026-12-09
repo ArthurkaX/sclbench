@@ -1,0 +1,922 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC306 : INT
+VAR_INPUT
+  mode : INT;
+  lvl : REAL;
+END_VAR
+VAR_IN_OUT
+  cell : UDT71;
+END_VAR
+VAR_TEMP
+  r : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := mode, MX := 3);
+  dx := LIMIT(MN := 1, IN := mode + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := mode + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := mode * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := mode - 1, MX := 3);
+  r := 0;
+  IF cell.slots[sx].choice = 1 THEN
+    DB2.drives[10].sts.cur.qual := B#16#CC;
+    cell.drv.sts.hours := LineData.prod.shf[0].bad + 1;
+  ELSIF cell.slots[sx].choice = 2 THEN
+    IF cell.drv.cmd.speedSet <= 8.2 THEN
+      IF cell.drv.cfg.poles > 33 THEN
+        "PlantCfg".lines[2].mb.tx.hdr.flags := INT_TO_BYTE(DB1.stations[sx].sens[7].hist[2]);
+      END_IF;
+      cell.drv.sts.cur.qual := INT_TO_BYTE(r);
+      cell.slots[sx + 1].choice := DB2.count;
+    END_IF;
+  ELSIF cell.slots[sx].choice = 3 THEN
+    DB60.lines[1].mb.rx.data[vx - 1] := B#16#7E;
+    cell.drv.cmd.ramp := T#45MS;
+  END_IF;
+  r := r + 1;
+  IF cell.id = 11 THEN
+    CASE DriveTable.drives[5].sts.cur.raw OF
+      1:
+        "PlantCfg".lines[2].lim.hi := DINT_TO_REAL(cell.totals.good);
+      2:
+        LineData.stations[sx].drv[3].cmd.speedSet := cell.totals.rate + DB60.lines[2].lim.lo;
+        DB2.drives[sx].cfg.poles := BYTE_TO_INT(DB60.lines[2].mb.tx.hdr.flags);
+      3:
+        IF cell.drv.cmd.start THEN
+          DB1.stations[3].drv[3].sts.running := FALSE;
+        END_IF;
+        PlantCfg.lines[2].mb.rx.hdr.flags := WORD_TO_BYTE(cell.drv.sts.err);
+    END_CASE;
+    DB1.tot.maxv := INT_TO_REAL(DB2.drives[15].cfg.poles);
+  ELSIF cell.id = 12 THEN
+    DB1.stations[2].drv[4].cfg.poles := LineData.tot.bucket.hit[2] + 4;
+    CASE cell.slots[4].choice OF
+      1:
+        DB60.lines[1].mb.rx.data[13] := INT_TO_BYTE(DB60.ver);
+        DB1.stations[sx].drv[4].sts.fault := cell.drv.sts.cur.lim.hyst >= 73.4;
+      2:
+        DB1.stations[2].drv[2].sts.cur.lim.hi := "PlantCfg".lines[1].lim.hyst;
+      3:
+        DB60.lines[1].mb.st.good := NOT DB1.stations[sx].drv[sx].sts.cur.alm.flag[3];
+      4:
+        IF DB60.lines[2].mb.st.good THEN
+          "PlantCfg".lines[2].lim.lo := "PlantCfg".lines[2].lim.lo;
+        END_IF;
+        DB60.lines[1].mb.st.errs[2] := cell.slots[3].choice + 2;
+      5:
+        DB1.stations[1].seq.nxt := mode + 8;
+        PlantCfg.lines[1].lim.enabled := DB2.drives[nx].sts.cur.raw > 27;
+    END_CASE;
+  ELSIF cell.id = 13 THEN
+    IF DB2.count <> 63 THEN
+      CASE mode OF
+        1:
+          "LineData".stations[3].sens[vx + 2].ain.alm.flag[3] := NOT DB2.drives[16].cmd.reset;
+        2:
+          DriveTable.drives[16].sts.cur.qual := B#16#2B;
+        3:
+          CASE DriveTable.drives[16].cfg.poles OF
+            1:
+              PlantCfg.lines[2].mb.tx.hdr.bytes := DB1.stations[2].no + 3;
+              cell.chars[3] := cell.chars[0];
+            2:
+              cell.drv.sts.cur.raw := "DriveTable".drives[11].sts.cur.raw + 7;
+              "LineData".stations[1].sens[6].ain.lim.hi := DB60.lines[2].lim.hi;
+            3:
+              DB1.stations[sx].drv[3].cmd.reset := TRUE;
+            4:
+              DB1.stations[2].drv[2].sts.cur.raw := BYTE_TO_INT(PlantCfg.lines[1].mb.rx.hdr.kind);
+              DB2.drives[1].sts.cur.raw := DB2.drives[9].cfg.poles + 3;
+            5:
+              cell.totals.bad := DB1.stations[2].drv[sx].sts.hours;
+            6:
+              DB60.lines[1].lim.enabled := cell.drv.cmd.jog;
+              DriveTable.drives[8].sts.cur.alm.hiAlm := DB60.lines[2].mb.rx.hdr.bytes <> 87;
+          END_CASE;
+        4:
+          LineData.stations[2].drv[4].sts.cur.lim.hyst := "DriveTable".drives[11].sts.cur.lim.hi * 0.8;
+        5:
+          DB60.lines[1].lim.hi := DINT_TO_REAL("LineData".stations[1].drv[1].sts.hours);
+          PlantCfg.lines[1].lim.enabled := FALSE;
+        6:
+          DB1.prod.shf[1].good := INT_TO_DINT(PlantCfg.lines[1].mb.tx.hdr.bytes);
+      END_CASE;
+      DB2.drives[10].cfg.poles := BYTE_TO_INT("DriveTable".drives[13].sts.cur.qual);
+      CASE "PlantCfg".lines[2].mb.rx.hdr.bytes OF
+        1:
+          r := 116;
+        2:
+          "DriveTable".drives[11].sts.ready := cell.id = 86;
+        3:
+          DB2.drives[13].cmd.ramp := cell.drv.cmd.ramp;
+        4:
+          IF "PlantCfg".lines[2].lim.enabled THEN
+            DB1.tot.avg := DB60.lines[2].lim.lo;
+          END_IF;
+      END_CASE;
+    ELSIF DB2.drives[sx].cmd.stop THEN
+      cell.drv.sts.cur.alm.hiAlm := TRUE;
+      IF DB1.stations[sx].drv[1].cmd.jog THEN
+        cell.chars[9] := '7';
+      ELSIF DB1.stations[1].no > 57 THEN
+        DB60.lines[2].lim.hyst := "DriveTable".drives[4].sts.cur.scaled + DB60.lines[2].lim.hyst;
+      ELSIF NOT DriveTable.drives[3].sts.cur.alm.loAlm THEN
+        DB60.lines[1].lim.hi := DB1.tot.avg + cell.drv.cfg.ratio;
+        DB2.drives[5].cfg.maxSpd := INT_TO_REAL(DriveTable.drives[6].sts.cur.raw);
+      ELSIF NOT cell.drv.sts.running THEN
+        DB1.stations[2].drv[2].cmd.ramp := T#28S;
+      ELSIF NOT DB60.lines[1].lim.enabled THEN
+        IF DB60.lines[1].mb.tx.hdr.bytes = 53 THEN
+          "DriveTable".drives[14].sts.cur.lim.lo := INT_TO_REAL(DB1.stations[1].sens[3].ain.raw);
+        ELSE
+          DB60.lines[1].mb.rx.crc := "DriveTable".drives[16].sts.err AND W#16#00FF;
+        END_IF;
+      ELSE
+        cell.drv.sts.cur.alm.loAlm := TRUE;
+        DB1.stations[3].drv[4].sts.cur.lim.hi := DB60.lines[1].lim.hyst + DB2.drives[13].cfg.tab[2];
+      END_IF;
+    ELSIF cell.totals.rate < 336.2 THEN
+      DB1.id := mode;
+      IF LineData.tot.bucket.hit[2] = 0 THEN
+        IF NOT DB2.drives[10].sts.cur.alm.hiAlm THEN
+          "PlantCfg".lines[2].mb.st.errs[0] := WORD_TO_INT("LineData".stations[3].drv[4].sts.err);
+        END_IF;
+        IF cell.id > 68 THEN
+          DB1.prod.shf[0].bad := INT_TO_DINT(cell.slots[sx + 1].choice);
+          DB2.drives[3].cmd.speedSet := DB60.lines[1].lim.hi * 1.6;
+        ELSE
+          cell.drv.sts.hours := LineData.prod.total;
+        END_IF;
+        DriveTable.drives[sx].cfg.ratio := INT_TO_REAL(DriveTable.drives[7].cfg.poles);
+      END_IF;
+    ELSIF DB2.drives[hx + 2].sts.cur.raw <= 69 THEN
+      cell.drv.cmd.ramp := DB1.stations[3].drv[sx].cmd.ramp;
+    END_IF;
+    DB60.lines[2].mb.rx.crc := cell.slots[2].tag.code;
+  ELSIF cell.id = 14 THEN
+    DB2.drives[vx].cmd.start := DB1.stations[2].sens[nx].ain.alm.flag[hx];
+  END_IF;
+  r := r + 2;
+  IF cell.slots[sx].choice = 21 THEN
+    PlantCfg.lines[2].lim.hyst := INT_TO_REAL(DB1.stations[sx].sens[3].ain.raw);
+    IF DB60.lines[1].lim.hi > 584.8 THEN
+      IF "DriveTable".drives[3].sts.cur.lim.hyst > 703.9 THEN
+        cell.drv.cfg.ratio := cell.totals.rate;
+      END_IF;
+    END_IF;
+  ELSIF cell.slots[sx].choice = 22 THEN
+    DB60.lines[2].lim.hyst := cell.drv.cmd.speedSet;
+    DB1.stations[3].drv[4].sts.speed := 439.2;
+  ELSIF cell.slots[sx].choice = 23 THEN
+    DB2.drives[1].sts.err := W#16#CB31;
+    LineData.stations[3].drv[1].sts.cur.qual := DB60.lines[2].mb.tx.hdr.flags;
+  ELSIF cell.slots[sx].choice = 24 THEN
+    DB2.drives[4].sts.cur.scaled := INT_TO_REAL(cell.slots[sx].choice);
+    cell.dwl[2] := cell.dwl[dx - 1];
+  ELSIF cell.slots[sx].choice = 25 THEN
+    DB60.lines[1].mb.tx.hdr.flags := INT_TO_BYTE(LineData.stations[2].seq.nxt);
+  END_IF;
+  r := r + 3;
+  IF DB2.drives[dx].cfg.poles = 31 THEN
+    DriveTable.drives[8].sts.cur.lim.hyst := INT_TO_REAL(DB2.drives[7].sts.cur.raw);
+    cell.drv.cfg.poles := WORD_TO_INT("DriveTable".drives[5].sts.err);
+  ELSIF DB2.drives[dx].cfg.poles = 32 THEN
+    CASE DB60.lines[2].mb.rx.hdr.bytes OF
+      1:
+        DB2.drives[dx].sts.cur.alm.hiAlm := NOT LineData.stations[2].valves[4].fbk.closeSw;
+      2:
+        DB60.lines[1].mb.st.good := FALSE;
+      3:
+        DB60.lines[1].id := DB1.tot.bucket.hit[1];
+      4:
+        IF "LineData".stations[1].drv[3].sts.cur.alm.flag[1] THEN
+          DB60.lines[2].mb.tx.crc := "DriveTable".drives[3].sts.err;
+          DB60.lines[2].mb.st.good := FALSE;
+        END_IF;
+      5:
+        LineData.stations[1].drv[2].sts.cur.lim.enabled := NOT DB60.lines[2].mb.st.good;
+      6:
+        DriveTable.drives[2].cmd.start := cell.drv.sts.cur.raw > 89;
+        DriveTable.drives[10].sts.cur.raw := cell.drv.sts.cur.raw + 8;
+    END_CASE;
+    cell.drv.cfg.maxSpd := 228.6;
+  ELSIF DB2.drives[dx].cfg.poles = 33 THEN
+    cell.slots[sx].choice := WORD_TO_INT(cell.slots[4].tag.code);
+  ELSIF DB2.drives[dx].cfg.poles = 34 THEN
+    cell.drv.cmd.start := TRUE;
+  ELSIF DB2.drives[dx].cfg.poles = 35 THEN
+    IF cell.drv.sts.cur.scaled >= 543.0 THEN
+      cell.totals.rate := "PlantCfg".lines[2].lim.hi;
+      cell.drv.sts.running := "DriveTable".drives[2].sts.cur.lim.hi > 62.8;
+    END_IF;
+  ELSIF DB2.drives[dx].cfg.poles = 36 THEN
+    cell.drv.sts.cur.lim.enabled := cell.drv.cmd.stop;
+  ELSIF DB2.drives[dx].cfg.poles = 37 THEN
+    DB1.stations[1].sens[6].ain.alm.flag[0] := cell.drv.cfg.maxSpd >= 914.9;
+  END_IF;
+  r := r + 4;
+  IF cell.id = 41 THEN
+    cell.chars[6] := 'x';
+    cell.totals.bad := 95155;
+  ELSIF cell.id = 42 THEN
+    IF lvl <= 308.0 THEN
+      IF "DriveTable".drives[nx].sts.cur.alm.flag[1] THEN
+        cell.drv.sts.fault := cell.drv.sts.ready;
+      END_IF;
+      IF mode <= 79 THEN
+        DB2.drives[6].sts.fault := "DriveTable".drives[11].cfg.poles >= 21;
+        cell.drv.sts.fault := "DriveTable".count > 94;
+      ELSIF "LineData".stations[3].drv[dx].sts.fault THEN
+        IF DB1.stations[1].sens[5].ain.lim.lo > 683.7 THEN
+          "DriveTable".drives[7].cmd.start := "LineData".stations[1].drv[4].cmd.reset AND "LineData".stations[sx].enabled;
+        ELSIF DB1.stations[3].drv[4].sts.running THEN
+          "DriveTable".drives[nx].cfg.ratio := 652.3;
+          DriveTable.drives[15].sts.cur.lim.hyst := cell.drv.cfg.tab[7] + lvl;
+        ELSIF NOT DB60.lines[2].lim.enabled THEN
+          cell.drv.cfg.poles := DB60.lines[1].mb.rx.hdr.bytes;
+        ELSIF LineData.stations[1].drv[1].cmd.stop THEN
+          "PlantCfg".lines[1].lim.hi := cell.drv.cmd.speedSet;
+        ELSIF NOT "LineData".stations[1].valves[6].cmd.cls THEN
+          cell.drv.cmd.speedSet := DB60.lines[2].lim.lo;
+          PlantCfg.lines[2].lim.hi := 550.5;
+        END_IF;
+        "LineData".tot.avg := 65.2;
+      ELSIF PlantCfg.lines[2].lim.enabled THEN
+        DB2.drives[4].sts.cur.scaled := 937.1;
+      ELSIF cell.drv.sts.cur.raw >= 17 THEN
+        "PlantCfg".lines[2].lim.enabled := "PlantCfg".lines[1].lim.hyst <= 174.5;
+      END_IF;
+      IF NOT cell.drv.sts.running THEN
+        IF mode > 46 THEN
+          PlantCfg.lines[1].mb.tx.hdr.bytes := 15;
+          DB2.count := BYTE_TO_INT(DriveTable.drives[hx + 2].sts.cur.qual);
+        END_IF;
+      ELSIF DB1.stations[1].sens[4].ain.alm.loAlm THEN
+        LineData.stations[1].no := DB60.ver - 1;
+      ELSE
+        DB2.drives[9].sts.cur.alm.hiAlm := FALSE;
+      END_IF;
+    END_IF;
+    DB1.stations[2].drv[4].cfg.poles := DB1.stations[3].seq.nxt;
+  ELSIF cell.id = 43 THEN
+    DB1.stations[2].drv[1].sts.cur.scaled := 495.1;
+  ELSIF cell.id = 44 THEN
+    IF cell.drv.cmd.start THEN
+      DB60.lines[2].id := DB60.lines[2].mb.st.errs[1];
+      "DriveTable".drives[12].sts.cur.lim.hi := DB60.lines[1].lim.lo + LineData.stations[1].drv[sx + 1].sts.cur.scaled;
+    ELSIF "LineData".stations[1].sens[7].ain.alm.hiAlm XOR DB60.lines[1].lim.enabled THEN
+      cell.drv.cmd.speedSet := INT_TO_REAL(DB60.lines[1].mb.tx.hdr.bytes);
+    ELSIF NOT cell.drv.sts.running THEN
+      cell.drv.cfg.tab[dx] := cell.drv.sts.cur.scaled;
+    END_IF;
+    DB1.stations[3].valves[2].fbk.openSw := NOT DB60.lines[1].lim.enabled;
+  ELSIF cell.id = 45 THEN
+    "PlantCfg".lines[2].mb.st.good := TRUE;
+    cell.totals.rate := 524.6;
+  ELSIF cell.id = 46 THEN
+    cell.drv.sts.cur.scaled := "PlantCfg".lines[1].lim.hi;
+  ELSIF cell.id = 47 THEN
+    cell.totals.rate := DB60.lines[1].lim.hyst;
+  ELSIF cell.id = 48 THEN
+    DB1.stations[1].valves[5].alarms[1] := DB2.drives[vx].cmd.jog OR "PlantCfg".lines[1].lim.enabled;
+    DB60.lines[1].lim.hi := DINT_TO_REAL(DB1.stations[3].drv[3].sts.hours);
+  END_IF;
+  r := r + 5;
+  IF DB2.drives[dx].cfg.poles = 51 THEN
+    IF DB2.drives[2].sts.cur.alm.loAlm OR cell.drv.sts.ready THEN
+      DB60.lines[2].lim.hi := "PlantCfg".lines[1].lim.hi;
+      IF r <= 20 THEN
+        DB60.lines[2].lim.enabled := FALSE;
+        cell.drv.sts.cur.lim.hyst := PlantCfg.lines[1].lim.hi * 3.1;
+      ELSIF DB2.drives[14].sts.cur.raw >= 99 THEN
+        DB2.drives[13].sts.cur.scaled := 506.4;
+        cell.drv.sts.running := "PlantCfg".lines[1].mb.rx.hdr.bytes = 72;
+      ELSIF NOT "PlantCfg".lines[1].lim.enabled THEN
+        "LineData".stations[3].drv[4].cmd.speedSet := INT_TO_REAL(cell.id);
+        PlantCfg.lines[1].lim.enabled := DB2.drives[14].sts.cur.alm.flag[3];
+      END_IF;
+    END_IF;
+    "LineData".stations[sx].drv[1].sts.err := BYTE_TO_WORD(DB1.stations[3].sens[sx].tag.sub[sx - 1]);
+  ELSIF DB2.drives[dx].cfg.poles = 52 THEN
+    IF mode < 39 THEN
+      cell.drv.sts.cur.alm.hiAlm := DB60.lines[2].lim.hi < 434.3;
+    ELSIF cell.drv.cmd.start OR "DriveTable".drives[11].sts.fault THEN
+      DriveTable.drives[5].sts.err := DB60.lines[1].mb.rx.hdr.id AND W#16#00FF;
+      "LineData".stations[3].seq.nxt := DB60.lines[2].mb.rx.hdr.bytes;
+    ELSIF NOT PlantCfg.lines[1].lim.enabled THEN
+      "DriveTable".drives[5].sts.cur.alm.loAlm := FALSE;
+    ELSIF DB1.stations[3].drv[3].sts.cur.lim.hi >= 899.5 THEN
+      IF cell.drv.sts.running THEN
+        LineData.prod.shf[sx - 1].rate := DINT_TO_REAL(cell.totals.good);
+        CASE DB2.drives[9].sts.cur.raw OF
+          1:
+            cell.drv.cfg.poles := DB1.stations[2].sens[4].hist[4] - 1;
+            DB1.id := DB60.lines[2].mb.rx.hdr.bytes;
+          2:
+            DB2.drives[1].sts.cur.lim.enabled := FALSE;
+          3:
+            DB60.lines[1].lim.hyst := DB60.lines[2].lim.lo + cell.drv.cmd.speedSet;
+            "DriveTable".count := 114;
+          4:
+            "PlantCfg".lines[2].lim.lo := DINT_TO_REAL(DB2.drives[nx].sts.hours);
+            "PlantCfg".lines[2].lim.hyst := 58.6;
+          5:
+            DB1.tot.avg := cell.drv.sts.cur.lim.hyst + cell.totals.rate;
+        END_CASE;
+        "DriveTable".drives[14].sts.hours := cell.totals.good + 1;
+      ELSE
+        DB2.drives[3].sts.cur.lim.enabled := FALSE;
+      END_IF;
+    END_IF;
+  ELSIF DB2.drives[dx].cfg.poles = 53 THEN
+    r := DB60.lines[2].mb.st.errs[sx - 1] - 1;
+  END_IF;
+  r := r + 6;
+  IF DB2.drives[dx].cfg.poles = 61 THEN
+    PlantCfg.lines[1].lim.enabled := "LineData".stations[3].drv[3].cmd.stop;
+    DB1.stations[3].mode := DB60.lines[2].id;
+  ELSIF DB2.drives[dx].cfg.poles = 62 THEN
+    DB1.stations[3].drv[2].sts.err := DB2.drives[9].sts.err AND W#16#00FF;
+    "LineData".tot.bucket.hit[3] := 169;
+  ELSIF DB2.drives[dx].cfg.poles = 63 THEN
+    cell.drv.cmd.ramp := DB2.drives[5].cmd.ramp;
+  ELSIF DB2.drives[dx].cfg.poles = 64 THEN
+    "LineData".stations[2].sens[7].tag.sub[0] := DB1.stations[3].sens[vx].ain.qual;
+    cell.drv.sts.cur.lim.enabled := DB60.lines[1].mb.st.good;
+  END_IF;
+  r := r + 7;
+  IF DB1.stations[sx].mode = 71 THEN
+    cell.chars[sx + 1] := cell.chars[1];
+    DB60.lines[1].mb.st.good := "PlantCfg".lines[1].mb.st.good;
+  ELSIF DB1.stations[sx].mode = 72 THEN
+    IF DB2.drives[dx].cmd.reset THEN
+      DB1.stations[sx].valves[1].swCnt := cell.drv.sts.hours + 1;
+      DB60.lines[1].lim.hyst := lvl;
+      LineData.prod.shf[2].bad := DB2.drives[3].sts.hours + 1;
+    END_IF;
+  ELSIF DB1.stations[sx].mode = 73 THEN
+    DB60.lines[1].lim.hyst := 150.0;
+    "LineData".stations[sx].drv[4].sts.cur.alm.loAlm := "DriveTable".drives[3].sts.cur.alm.loAlm;
+  ELSIF DB1.stations[sx].mode = 74 THEN
+    CASE r OF
+      1:
+        DriveTable.drives[14].cfg.ratio := DB1.tot.minv * 1.4;
+        DB1.stations[1].mode := PlantCfg.lines[1].id;
+      2:
+        LineData.stations[sx].drv[sx].sts.cur.alm.hiAlm := FALSE;
+      3:
+        DriveTable.count := DB60.lines[2].mb.rx.hdr.bytes + 6;
+    END_CASE;
+    DB2.drives[4].sts.hours := INT_TO_DINT("DriveTable".drives[9].sts.cur.raw);
+  ELSIF DB1.stations[sx].mode = 75 THEN
+    LineData.prod.total := cell.drv.sts.hours + 1;
+  ELSIF DB1.stations[sx].mode = 76 THEN
+    cell.dwl[3] := cell.dwl[2];
+    cell.slots[dx].choice := r + 8;
+  ELSIF DB1.stations[sx].mode = 77 THEN
+    "PlantCfg".lines[1].mb.st.errs[3] := r - 1;
+    PlantCfg.lines[1].mb.tx.data[14] := INT_TO_BYTE(mode);
+  ELSIF DB1.stations[sx].mode = 78 THEN
+    DB60.lines[2].lim.hi := cell.drv.cmd.speedSet * 0.1;
+  ELSIF DB1.stations[sx].mode = 79 THEN
+    DB2.count := DB60.lines[1].id;
+  END_IF;
+  r := r + 8;
+  FC306 := r;
+
+END_FUNCTION
+
+FUNCTION FC307 : INT
+VAR_INPUT
+  mode : INT;
+  lvl : REAL;
+END_VAR
+VAR_IN_OUT
+  cell : UDT71;
+END_VAR
+VAR_TEMP
+  r : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := mode, MX := 3);
+  dx := LIMIT(MN := 1, IN := mode + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := mode + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := mode * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := mode - 1, MX := 3);
+  r := 0;
+  IF cell.id = 1 THEN
+    cell.chars[8] := 'x';
+    DB60.lines[1].lim.hyst := INT_TO_REAL(mode);
+  ELSIF cell.id = 2 THEN
+    IF "LineData".stations[sx].sens[4].ain.alm.flag[dx - 1] AND cell.drv.sts.cur.alm.loAlm THEN
+      LineData.stations[3].drv[4].cfg.maxSpd := PlantCfg.lines[2].lim.hi;
+      r := BYTE_TO_INT(DB2.drives[5].sts.cur.qual);
+      IF DB2.drives[2].sts.cur.alm.loAlm OR LineData.stations[3].valves[3].fbk.closeSw THEN
+        DB1.stations[3].mode := WORD_TO_INT(cell.slots[2].tag.code);
+      ELSIF DB1.stations[1].sens[8].hist[7] = 7 THEN
+        IF PlantCfg.lines[1].lim.enabled OR cell.drv.cmd.start THEN
+          DB1.stations[1].sens[2].ain.lim.lo := DB1.tot.maxv + cell.drv.sts.cur.scaled;
+          cell.drv.cfg.tab[3] := lvl * 2.4;
+          DB1.stations[1].drv[hx + 1].sts.err := W#16#2AC3;
+        ELSIF r < 41 THEN
+          DB2.drives[nx].cmd.start := TRUE;
+          cell.drv.cmd.stop := NOT "LineData".stations[2].drv[sx + 1].sts.cur.lim.enabled;
+        ELSIF mode < 24 THEN
+          cell.drv.sts.cur.scaled := 548.3;
+        ELSE
+          DB2.drives[11].cmd.stop := TRUE;
+        END_IF;
+      ELSIF mode > 19 THEN
+        DB1.tot.cnt[8] := "DriveTable".drives[6].sts.hours;
+        cell.totals.bad := DWORD_TO_DINT(cell.dwl[0]);
+      ELSIF "PlantCfg".lines[1].lim.hi <= 769.9 THEN
+        DB1.tot.bucket.hit[2] := BYTE_TO_INT(PlantCfg.lines[1].mb.rx.data[9]);
+        DB2.drives[10].cmd.speedSet := DriveTable.drives[4].sts.cur.lim.hyst * 1.6;
+      ELSIF cell.drv.sts.speed >= 763.7 THEN
+        DB60.lines[1].mb.rx.data[11] := B#16#6D;
+      END_IF;
+    END_IF;
+  ELSIF cell.id = 3 THEN
+    DB1.stations[3].drv[2].sts.ready := mode > 83;
+  ELSE
+    cell.totals.rate := DB60.lines[1].lim.lo;
+    DB60.lines[2].mb.st.good := DB1.stations[3].drv[sx].cfg.ratio < 152.9;
+  END_IF;
+  r := r + 1;
+  IF cell.slots[sx].choice = 11 THEN
+    CASE DB60.lines[1].mb.rx.hdr.bytes OF
+      1:
+        CASE LineData.stations[sx].sens[7].ain.raw OF
+          1:
+            IF DB60.lines[1].lim.enabled XOR DB1.stations[1].valves[6].fbk.openSw THEN
+              cell.drv.cmd.stop := cell.slots[4].choice <= 70;
+              DB1.stations[1].drv[3].cfg.ratio := DB1.stations[3].sens[8].ain.lim.hi * 1.7;
+            ELSIF DB1.stations[3].no >= 21 THEN
+              "DriveTable".drives[13].cfg.tab[4] := 924.4;
+              DB2.drives[13].cfg.ratio := INT_TO_REAL(r);
+            ELSIF DB2.drives[16].cfg.poles <> 99 THEN
+              LineData.stations[1].drv[4].sts.err := INT_TO_WORD(DriveTable.drives[7].cfg.poles);
+              "LineData".stations[2].drv[2].sts.ready := cell.drv.sts.cur.alm.loAlm XOR "LineData".stations[1].drv[1].sts.running;
+            END_IF;
+          2:
+            CASE cell.drv.sts.cur.raw OF
+              1:
+                "PlantCfg".lines[2].lim.hyst := 160.4;
+                "LineData".stations[1].valves[vx].cmd.opn := DB60.lines[1].lim.enabled;
+              2:
+                r := LineData.tot.bucket.lim[1] + 8;
+              3:
+                cell.id := DB2.count + 5;
+                "PlantCfg".lines[1].mb.rx.hdr.bytes := BYTE_TO_INT(cell.drv.sts.cur.qual);
+              4:
+                DB60.lines[1].mb.st.good := FALSE;
+                DB2.drives[4].sts.hours := 19733;
+            END_CASE;
+          3:
+            DB60.lines[1].mb.st.good := FALSE;
+            CASE DB1.stations[1].seq.hist[4] OF
+              1:
+                DB60.lines[1].mb.st.good := TRUE;
+                DB2.drives[1].sts.cur.qual := INT_TO_BYTE(DB60.lines[2].mb.st.errs[dx - 1]);
+              2:
+                cell.drv.cmd.ramp := cell.drv.cmd.ramp;
+                "PlantCfg".lines[1].lim.enabled := cell.drv.cmd.reset;
+              3:
+                cell.drv.cfg.poles := cell.drv.cfg.poles;
+                "LineData".stations[1].sens[3].ain.lim.hi := lvl * 2.4;
+            END_CASE;
+        END_CASE;
+      2:
+        DB60.lines[2].mb.st.good := DB2.drives[dx + 1].cfg.poles < 36;
+        cell.totals.good := DWORD_TO_DINT(cell.dwl[0]);
+      3:
+        DB60.lines[1].mb.rx.data[5] := WORD_TO_BYTE(cell.slots[4].tag.code);
+        DB1.stations[2].seq.nxt := BYTE_TO_INT(PlantCfg.lines[1].mb.tx.data[5]);
+      4:
+        IF DB60.ver <> 11 THEN
+          cell.slots[dx].choice := "LineData".stations[3].seq.cur;
+          IF DB1.stations[3].no <= 5 THEN
+            cell.slots[1].tag.code := BYTE_TO_WORD(cell.slots[dx].tag.txt[3]);
+          ELSIF cell.id <= 48 THEN
+            LineData.stations[3].drv[4].sts.cur.scaled := DB60.lines[1].lim.hyst * 2.0;
+          END_IF;
+          DB2.drives[5].sts.cur.qual := B#16#36;
+        END_IF;
+      5:
+        "DriveTable".drives[1].cfg.poles := BYTE_TO_INT(DB60.lines[1].mb.tx.data[14]);
+        DB1.tot.bucket.hit[1] := DB60.lines[2].id;
+      6:
+        PlantCfg.lines[1].mb.rx.crc := cell.drv.sts.err;
+        cell.id := 137;
+    END_CASE;
+    cell.drv.sts.err := cell.slots[4].tag.code AND W#16#00FF;
+  ELSIF cell.slots[sx].choice = 12 THEN
+    DB1.stations[2].drv[4].sts.cur.raw := DB2.count;
+  ELSIF cell.slots[sx].choice = 13 THEN
+    "LineData".stations[2].drv[2].cfg.ratio := "LineData".stations[sx].drv[sx].cfg.maxSpd + DB1.stations[1].drv[sx + 1].sts.cur.lim.hi;
+  ELSIF cell.slots[sx].choice = 14 THEN
+    DriveTable.drives[15].sts.hours := cell.totals.bad;
+  ELSE
+    cell.totals.bad := cell.totals.bad + 1;
+    "DriveTable".drives[5].cfg.maxSpd := DB60.lines[1].lim.lo + DB60.lines[2].lim.lo;
+  END_IF;
+  r := r + 2;
+  IF mode = 21 THEN
+    IF DriveTable.count = 51 THEN
+      "LineData".stations[2].sens[5].tag.id := LineData.stations[2].sens[nx].tag.id;
+      IF cell.drv.cmd.stop THEN
+        IF cell.drv.sts.speed > 800.3 THEN
+          cell.drv.sts.err := "DriveTable".drives[4].sts.err AND W#16#00FF;
+          cell.chars[7] := '7';
+        END_IF;
+        cell.chars[nx] := 'A';
+        "LineData".stations[2].drv[sx].sts.cur.alm.flag[0] := DB60.lines[2].lim.hyst >= 184.3;
+      ELSE
+        "PlantCfg".ver := 150;
+      END_IF;
+    ELSIF LineData.stations[1].drv[hx + 1].cmd.reset THEN
+      DB60.lines[1].lim.lo := 556.0;
+    END_IF;
+    DB2.drives[vx].sts.err := INT_TO_WORD(DB1.stations[1].sens[5].ain.raw);
+  ELSIF mode = 22 THEN
+    DB2.drives[16].cmd.stop := DB1.stations[1].valves[3].cmd.opn;
+    DB2.drives[2].sts.cur.raw := DB1.id;
+  ELSIF mode = 23 THEN
+    DB1.stations[2].sens[6].ain.qual := WORD_TO_BYTE("PlantCfg".lines[1].mb.rx.crc);
+  ELSIF mode = 24 THEN
+    CASE DB2.drives[2].sts.cur.raw OF
+      1:
+        "LineData".stations[3].valves[vx].fbk.closeSw := FALSE;
+      2:
+        r := DB1.stations[1].drv[2].cfg.poles + 5;
+      3:
+        PlantCfg.lines[1].mb.st.good := DB1.stations[3].sens[8].ain.lim.enabled;
+    END_CASE;
+  ELSIF mode = 25 THEN
+    DB2.drives[1].sts.speed := "PlantCfg".lines[1].lim.hi;
+    cell.drv.sts.speed := DB1.stations[sx].drv[sx].cmd.speedSet + cell.drv.sts.cur.lim.lo;
+  ELSIF mode = 26 THEN
+    IF DB1.stations[3].sens[8].tag.id <= 15 THEN
+      DB2.drives[1].cfg.poles := BYTE_TO_INT(cell.drv.sts.cur.qual);
+      DB2.drives[11].cfg.poles := WORD_TO_INT("PlantCfg".lines[1].mb.tx.crc);
+    END_IF;
+    cell.drv.cfg.ratio := 507.4;
+  ELSIF mode = 27 THEN
+    IF NOT PlantCfg.lines[1].mb.st.good THEN
+      DB1.stations[2].valves[sx].fbk.openSw := DB1.stations[2].drv[1].cmd.start;
+      DB2.count := DB1.id;
+      cell.dwl[3] := cell.dwl[sx - 1];
+    END_IF;
+  ELSE
+    IF cell.drv.cmd.jog THEN
+      cell.drv.cmd.reset := cell.id < 49;
+      r := 118;
+    END_IF;
+    PlantCfg.lines[1].mb.tx.hdr.bytes := cell.drv.sts.cur.raw;
+  END_IF;
+  r := r + 3;
+  IF cell.drv.cfg.poles = 31 THEN
+    IF NOT DB1.stations[2].valves[sx].alarms[3] THEN
+      IF "LineData".stations[1].drv[4].sts.running AND DriveTable.drives[dx + 2].sts.running THEN
+        DB1.stations[2].drv[4].sts.cur.alm.loAlm := cell.id < 29;
+        r := 77;
+      ELSIF DB60.lines[2].lim.enabled THEN
+        IF DB1.stations[1].drv[2].cmd.jog THEN
+          r := DB1.stations[1].sens[nx].ain.raw;
+          "PlantCfg".lines[2].lim.hi := DriveTable.drives[9].sts.cur.lim.hyst * 0.3;
+          "PlantCfg".lines[2].lim.hi := "PlantCfg".lines[1].lim.lo + cell.drv.sts.cur.lim.hi;
+        ELSE
+          PlantCfg.lines[1].lim.lo := INT_TO_REAL(cell.slots[4].choice);
+        END_IF;
+        DB60.lines[2].mb.st.good := DB2.count >= 45;
+      ELSIF DB1.stations[1].drv[3].sts.cur.lim.enabled THEN
+        cell.slots[3].choice := 3;
+      END_IF;
+      IF DB60.lines[1].lim.hi > 762.1 THEN
+        "LineData".tot.bucket.lim[1] := LineData.stations[2].seq.hist[4];
+        IF DB60.lines[1].mb.st.good THEN
+          DB60.lines[1].lim.hyst := 350.2;
+          DriveTable.drives[6].cmd.ramp := T#90MS;
+        END_IF;
+        DB1.tot.bucket.lim[dx + 1] := mode;
+      END_IF;
+    ELSE
+      CASE DB2.drives[dx].sts.cur.raw OF
+        1:
+          DB1.prod.total := cell.drv.sts.hours + 1;
+          DB1.prod.total := DB2.drives[7].sts.hours;
+        2:
+          cell.drv.sts.cur.lim.lo := DB60.lines[2].lim.hi + DB60.lines[1].lim.hyst;
+        3:
+          DB2.drives[13].sts.cur.lim.lo := cell.drv.sts.cur.scaled * 2.2;
+          cell.dwl[2] := DW#16#008CBCA8;
+        4:
+          IF DB60.lines[2].mb.tx.hdr.bytes = 7 THEN
+            cell.drv.cmd.ramp := "LineData".stations[2].drv[3].cmd.ramp;
+            PlantCfg.lines[1].mb.st.good := cell.id >= 20;
+          END_IF;
+        5:
+          DB2.drives[2].sts.cur.scaled := 810.2;
+          LineData.stations[3].sens[2].ain.lim.hyst := 200.7;
+        6:
+          IF NOT cell.drv.sts.running THEN
+            DB2.drives[14].cfg.poles := 151;
+          ELSIF DriveTable.drives[vx].sts.cur.raw = 55 THEN
+            cell.drv.sts.cur.scaled := cell.drv.sts.speed + PlantCfg.lines[2].lim.hi;
+          ELSIF DB2.count >= 90 THEN
+            cell.drv.sts.cur.raw := DB60.lines[1].mb.st.errs[hx] + 2;
+          END_IF;
+          IF cell.drv.sts.cur.alm.loAlm THEN
+            DB2.drives[vx].sts.ready := DB1.stations[3].sens[3].ain.alm.loAlm;
+          END_IF;
+      END_CASE;
+      "DriveTable".drives[8].sts.hours := 77382;
+    END_IF;
+    "DriveTable".drives[hx + 1].sts.hours := 65925;
+  ELSIF cell.drv.cfg.poles = 32 THEN
+    DB1.tot.bucket.hit[5] := DB1.stations[sx].seq.hist[3] + 2;
+    DB60.lines[2].lim.enabled := NOT "DriveTable".drives[11].sts.cur.alm.loAlm;
+  ELSIF cell.drv.cfg.poles = 33 THEN
+    CASE DB1.stations[2].sens[4].ain.raw OF
+      1:
+        cell.drv.sts.running := TRUE;
+        LineData.stations[2].drv[2].sts.cur.lim.hi := "LineData".tot.minv * 3.2;
+      2:
+        DB2.drives[4].sts.hours := DWORD_TO_DINT(cell.dwl[2]);
+      3:
+        LineData.stations[3].sens[vx + 1].filt := "PlantCfg".lines[2].lim.hi;
+      4:
+        "DriveTable".drives[14].sts.cur.raw := DriveTable.drives[nx + 1].sts.cur.raw + 4;
+        "PlantCfg".lines[2].lim.hyst := DB2.drives[12].sts.speed + "PlantCfg".lines[1].lim.lo;
+    END_CASE;
+  ELSIF cell.drv.cfg.poles = 34 THEN
+    DB60.lines[2].mb.tx.hdr.id := BYTE_TO_WORD(DB60.lines[2].mb.rx.hdr.flags);
+  ELSIF cell.drv.cfg.poles = 35 THEN
+    DB1.prod.shf[0].rate := INT_TO_REAL("LineData".stations[1].seq.hist[5]);
+    cell.dwl[2] := cell.dwl[0];
+  ELSIF cell.drv.cfg.poles = 36 THEN
+    "LineData".stations[2].drv[hx + 1].sts.running := FALSE;
+    r := DB2.drives[sx + 1].cfg.poles;
+  ELSIF cell.drv.cfg.poles = 37 THEN
+    cell.drv.sts.cur.lim.lo := DB60.lines[1].lim.lo + "DriveTable".drives[12].cfg.maxSpd;
+    DB2.drives[8].cmd.stop := DB2.drives[hx + 1].cfg.poles < 99;
+  ELSIF cell.drv.cfg.poles = 38 THEN
+    cell.drv.sts.cur.raw := DB60.ver;
+    CASE DB1.stations[1].seq.nxt OF
+      1:
+        IF NOT cell.drv.sts.cur.alm.hiAlm THEN
+          IF PlantCfg.lines[2].lim.enabled THEN
+            cell.drv.sts.cur.alm.loAlm := cell.slots[2].choice > 5;
+            DB60.lines[1].mb.st.errs[2] := BYTE_TO_INT(PlantCfg.lines[2].mb.rx.data[8]);
+            DB1.stations[3].drv[sx + 1].sts.err := "DriveTable".drives[10].sts.err;
+          END_IF;
+          IF DB1.stations[3].drv[3].cmd.jog THEN
+            DB1.prod.shf[0].good := cell.totals.bad;
+            DB60.lines[2].lim.hyst := DB2.drives[4].cfg.maxSpd + DB2.drives[sx + 1].cfg.tab[hx];
+            r := WORD_TO_INT(cell.slots[2].tag.code);
+          END_IF;
+          "PlantCfg".lines[1].lim.hyst := PlantCfg.lines[2].lim.lo + cell.drv.cfg.ratio;
+        END_IF;
+      2:
+        DriveTable.drives[4].sts.hours := DB1.prod.total;
+        DB1.stations[1].mode := 65;
+      3:
+        DB1.stations[2].drv[3].cfg.maxSpd := cell.drv.sts.cur.lim.hi + DriveTable.drives[5].cfg.tab[hx];
+      4:
+        DB1.stations[1].drv[3].sts.cur.alm.flag[3] := DB2.drives[12].cfg.poles < 8;
+        DB1.stations[2].drv[2].cmd.jog := TRUE;
+      5:
+        cell.drv.sts.cur.alm.flag[1] := cell.drv.sts.running;
+        cell.totals.good := cell.drv.sts.hours;
+    END_CASE;
+  ELSIF cell.drv.cfg.poles = 39 THEN
+    DB1.tot.cnt[nx + 1] := DWORD_TO_DINT(cell.dwl[0]);
+  ELSE
+    IF DriveTable.drives[15].cfg.poles >= 5 THEN
+      DB1.stations[3].sens[sx + 1].ain.alm.hiAlm := DB60.lines[1].mb.st.good;
+      DB2.drives[nx].sts.running := "PlantCfg".lines[1].mb.st.good AND DB2.drives[3].sts.fault;
+    ELSE
+      DB60.lines[2].mb.st.good := TRUE;
+    END_IF;
+    "DriveTable".drives[11].sts.cur.lim.enabled := DB2.drives[12].sts.cur.alm.hiAlm OR PlantCfg.lines[1].lim.enabled;
+  END_IF;
+  r := r + 4;
+  IF DB2.drives[dx].cfg.poles = 41 THEN
+    cell.slots[1].tag.txt[sx - 1] := INT_TO_BYTE(mode);
+    cell.chars[4] := 'B';
+  ELSIF DB2.drives[dx].cfg.poles = 42 THEN
+    IF DriveTable.drives[8].cmd.speedSet > 342.4 THEN
+      PlantCfg.lines[1].lim.hi := DINT_TO_REAL(cell.totals.bad);
+      DB2.drives[8].sts.cur.qual := cell.drv.sts.cur.qual;
+    ELSIF DB2.drives[vx + 1].sts.cur.alm.loAlm THEN
+      IF DB1.stations[2].valves[6].fbk.closeSw THEN
+        cell.chars[1] := 'x';
+      END_IF;
+      IF DB2.drives[5].sts.fault THEN
+        CASE "PlantCfg".lines[1].mb.rx.hdr.bytes OF
+          1:
+            DB60.lines[2].lim.hyst := "PlantCfg".lines[2].lim.lo + DB1.stations[2].drv[3].cmd.speedSet;
+          2:
+            "PlantCfg".lines[2].lim.enabled := DB2.drives[3].cmd.start;
+          3:
+            DB60.lines[1].mb.st.good := NOT DB60.lines[2].mb.st.good;
+            cell.drv.cfg.poles := DB2.drives[5].sts.cur.raw;
+        END_CASE;
+      END_IF;
+    END_IF;
+  ELSIF DB2.drives[dx].cfg.poles = 43 THEN
+    CASE DB1.stations[1].drv[4].cfg.poles OF
+      1:
+        "PlantCfg".lines[2].lim.lo := INT_TO_REAL(DB60.lines[2].mb.st.errs[sx]);
+        DB1.stations[2].sens[vx + 1].ain.raw := DriveTable.drives[nx].sts.cur.raw + 4;
+      2:
+        cell.slots[1].choice := 142;
+      3:
+        cell.drv.sts.cur.lim.lo := DINT_TO_REAL(cell.totals.good);
+      4:
+        "LineData".tot.cnt[5] := DB2.drives[14].sts.hours;
+        CASE mode OF
+          1:
+            DB60.lines[2].mb.tx.hdr.id := W#16#6072;
+          2:
+            PlantCfg.lines[2].lim.hyst := INT_TO_REAL(LineData.stations[3].sens[5].ain.raw);
+          3:
+            "DriveTable".drives[sx + 1].sts.cur.raw := BYTE_TO_INT(DriveTable.drives[3].sts.cur.qual);
+        END_CASE;
+    END_CASE;
+  ELSE
+    DB60.lines[1].lim.hyst := cell.drv.cmd.speedSet + DB2.drives[dx].cmd.speedSet;
+    cell.slots[2].act := lvl <= 146.8;
+  END_IF;
+  r := r + 5;
+  IF cell.id = 51 THEN
+    DriveTable.drives[5].sts.hours := cell.totals.bad;
+    IF r > 56 THEN
+      cell.dwl[sx] := cell.dwl[1];
+    END_IF;
+  ELSIF cell.id = 52 THEN
+    DB1.tot.minv := DINT_TO_REAL(DriveTable.drives[dx].sts.hours);
+  ELSIF cell.id = 53 THEN
+    DB60.lines[1].mb.st.good := NOT DB1.stations[2].drv[dx].sts.fault;
+  ELSIF cell.id = 54 THEN
+    DriveTable.drives[sx + 1].cfg.tab[0] := cell.drv.cfg.maxSpd;
+    DB60.lines[1].mb.tx.hdr.id := cell.slots[1].tag.code AND W#16#00FF;
+  ELSE
+    cell.drv.cmd.ramp := DB2.drives[4].cmd.ramp;
+    DB2.drives[nx].cmd.start := NOT PlantCfg.lines[1].mb.st.good;
+  END_IF;
+  r := r + 6;
+  IF mode = 61 THEN
+    DB1.stations[1].drv[2].cfg.ratio := DB60.lines[1].lim.hi;
+    CASE DB2.drives[7].cfg.poles OF
+      1:
+        DB60.lines[2].lim.enabled := DriveTable.drives[15].sts.cur.raw = 4;
+      2:
+        DB60.lines[2].lim.enabled := cell.drv.cmd.start;
+      3:
+        LineData.stations[1].drv[dx].sts.running := "LineData".stations[2].drv[4].sts.fault;
+        cell.drv.cmd.jog := lvl < 809.6;
+      4:
+        IF cell.drv.sts.cur.lim.enabled THEN
+          DB1.stations[sx].valves[6].cmd.cls := FALSE;
+          DriveTable.drives[13].cfg.poles := 84;
+        END_IF;
+      5:
+        cell.drv.cfg.ratio := INT_TO_REAL(DB1.stations[2].sens[1].tag.id);
+    END_CASE;
+  ELSIF mode = 62 THEN
+    LineData.stations[3].valves[4].fbk.travel := DB2.drives[15].cmd.ramp;
+  ELSIF mode = 63 THEN
+    cell.id := LineData.stations[sx].drv[1].cfg.poles;
+    LineData.stations[1].enabled := FALSE;
+  ELSIF mode = 64 THEN
+    IF NOT DB2.drives[5].sts.cur.lim.enabled THEN
+      CASE PlantCfg.lines[2].mb.st.errs[dx - 1] OF
+        1:
+          cell.drv.cmd.stop := cell.slots[3].choice < 42;
+          IF cell.drv.sts.cur.lim.hi <= 854.2 THEN
+            LineData.stations[2].drv[1].sts.cur.lim.enabled := TRUE;
+            "LineData".stations[1].sens[vx].ain.alm.hiAlm := DB2.drives[14].sts.cur.alm.hiAlm;
+          ELSIF cell.drv.sts.running AND cell.drv.sts.cur.alm.loAlm THEN
+            DB2.drives[15].sts.cur.alm.loAlm := cell.slots[sx].val < 349.7;
+          END_IF;
+        2:
+          IF DB1.stations[2].drv[2].cmd.reset THEN
+            DB2.drives[16].cmd.stop := cell.drv.sts.running;
+          ELSIF DB1.stations[2].sens[5].hist[dx] = 11 THEN
+            DB60.lines[1].mb.rx.hdr.bytes := "LineData".stations[1].seq.hist[vx] + 8;
+            cell.totals.good := DB1.prod.shf[1].bad;
+          ELSIF DB1.stations[2].sens[6].filt <= 603.3 THEN
+            cell.chars[9] := '7';
+          END_IF;
+          cell.slots[1].tag.txt[0] := INT_TO_BYTE(DB1.stations[3].drv[2].sts.cur.raw);
+        3:
+          "DriveTable".count := 25;
+          "DriveTable".drives[dx].sts.fault := "PlantCfg".lines[1].lim.lo >= 871.0;
+        4:
+          DB60.lines[2].lim.lo := INT_TO_REAL(cell.drv.cfg.poles);
+        5:
+          DB60.ver := WORD_TO_INT(DB60.lines[2].mb.tx.crc);
+      END_CASE;
+      "PlantCfg".lines[2].lim.enabled := cell.drv.cmd.reset AND DB2.drives[1].sts.fault;
+    ELSIF DB2.drives[14].cfg.poles < 11 THEN
+      cell.slots[2].choice := BYTE_TO_INT(DB60.lines[2].mb.tx.hdr.kind);
+      CASE cell.id OF
+        1:
+          IF PlantCfg.lines[1].mb.tx.hdr.bytes < 90 THEN
+            PlantCfg.lines[1].lim.lo := DB1.stations[3].drv[dx].cfg.tab[sx + 2];
+            DB2.drives[nx].cfg.poles := LineData.stations[3].seq.cur;
+            cell.drv.sts.cur.lim.hi := DB2.drives[14].cfg.maxSpd;
+          END_IF;
+          "PlantCfg".lines[1].lim.lo := INT_TO_REAL(mode);
+        2:
+          IF PlantCfg.lines[1].mb.st.good THEN
+            cell.dwl[0] := DINT_TO_DWORD(cell.totals.good);
+          ELSIF DriveTable.drives[11].sts.ready OR cell.slots[3].act THEN
+            DB1.stations[1].drv[dx].sts.ready := NOT DB1.stations[1].valves[dx + 2].cmd.opn;
+          ELSIF DB2.drives[6].sts.cur.scaled >= 924.1 THEN
+            DB1.prod.shf[1].bad := cell.totals.good;
+          ELSIF "PlantCfg".lines[1].mb.tx.hdr.bytes >= 72 THEN
+            cell.drv.sts.cur.raw := DB60.lines[2].id + 7;
+          END_IF;
+          cell.drv.sts.cur.raw := BYTE_TO_INT(LineData.stations[sx].sens[3].ain.qual);
+        3:
+          r := BYTE_TO_INT(cell.slots[1].tag.txt[0]);
+          cell.slots[2].tag.txt[hx] := DB2.drives[11].sts.cur.qual;
+      END_CASE;
+    ELSIF DB60.ver = 73 THEN
+      DB1.stations[1].sens[5].ain.qual := INT_TO_BYTE(mode);
+      LineData.stations[sx].sens[2].ain.lim.enabled := cell.drv.sts.cur.alm.hiAlm OR DB2.drives[3].sts.cur.alm.loAlm;
+    ELSIF "PlantCfg".lines[1].lim.enabled THEN
+      cell.drv.sts.cur.scaled := INT_TO_REAL(DB60.lines[2].mb.tx.hdr.bytes);
+    ELSIF cell.id >= 22 THEN
+      DB2.drives[9].sts.hours := LineData.stations[1].valves[1].swCnt;
+    END_IF;
+    IF DB60.lines[2].mb.st.good AND DB2.drives[16].cmd.jog THEN
+      CASE cell.drv.cfg.poles OF
+        1:
+          DB60.lines[2].mb.st.good := NOT cell.drv.sts.cur.alm.flag[3];
+          IF cell.drv.sts.ready THEN
+            DB60.lines[2].lim.hi := INT_TO_REAL("PlantCfg".lines[2].mb.st.errs[1]);
+            DB60.lines[1].mb.tx.hdr.id := BYTE_TO_WORD(DB1.stations[3].sens[6].ain.qual);
+          END_IF;
+        2:
+          DB2.count := r + 4;
+        3:
+          cell.dwl[3] := WORD_TO_DWORD(DB2.drives[1].sts.err);
+        4:
+          cell.totals.rate := INT_TO_REAL(LineData.stations[3].sens[vx + 1].hist[3]);
+          PlantCfg.lines[1].lim.enabled := cell.drv.sts.cur.raw < 27;
+      END_CASE;
+      r := DB2.drives[vx].cfg.poles;
+      IF DB1.stations[sx].sens[5].ain.alm.hiAlm THEN
+        IF cell.drv.cmd.start THEN
+          DB60.lines[2].mb.tx.hdr.bytes := 38;
+          cell.dwl[dx - 1] := DINT_TO_DWORD(DB1.stations[2].drv[sx].sts.hours);
+        ELSE
+          DriveTable.drives[10].cmd.stop := NOT DB2.drives[1].sts.fault;
+        END_IF;
+        IF cell.drv.cmd.start THEN
+          DB60.lines[2].mb.st.good := cell.slots[2].val >= 459.0;
+        ELSIF PlantCfg.lines[2].lim.enabled THEN
+          cell.drv.sts.hours := DB2.drives[nx].sts.hours;
+        END_IF;
+        cell.slots[dx].choice := DB2.count;
+      END_IF;
+    END_IF;
+  ELSIF mode = 65 THEN
+    DB60.lines[2].lim.lo := DB1.stations[2].drv[dx].sts.cur.lim.hyst * 4.0;
+  ELSIF mode = 66 THEN
+    IF NOT DB1.stations[3].enabled THEN
+      LineData.stations[3].drv[1].sts.hours := "LineData".tot.cnt[8];
+    END_IF;
+    cell.dwl[dx - 1] := DINT_TO_DWORD(DB1.prod.shf[2].good);
+  ELSIF mode = 67 THEN
+    DB2.drives[11].sts.ready := NOT DB2.drives[sx].sts.running;
+  ELSE
+    IF DB1.stations[1].sens[vx].ain.alm.flag[0] AND DB2.drives[11].sts.ready THEN
+      PlantCfg.lines[2].lim.enabled := TRUE;
+    END_IF;
+    cell.slots[3].tag.code := W#16#E3AA;
+  END_IF;
+  r := r + 7;
+  IF cell.drv.cfg.poles = 71 THEN
+    "PlantCfg".lines[2].lim.enabled := FALSE;
+    DB60.lines[1].id := DB60.lines[2].id + 5;
+  ELSE
+    DB60.lines[2].lim.enabled := DB60.lines[1].mb.st.good;
+    PlantCfg.lines[2].mb.st.errs[hx] := 122;
+  END_IF;
+  r := r + 8;
+  FC307 := r;
+
+END_FUNCTION

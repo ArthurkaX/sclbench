@@ -1,0 +1,24 @@
+// B-268 B-269: DATE_AND_TIME plus/minus TIME as operators, alone in a file (mega9 failed without a line)
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC296 : VOID
+TITLE = 'DT operators into temps (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk296
+VERSION : '0.1'
+VAR_INPUT
+  t : TIME;
+END_VAR
+VAR_OUTPUT
+  oT : TIME;
+END_VAR
+VAR_TEMP
+  a : DATE_AND_TIME;
+  b : DATE_AND_TIME;
+END_VAR
+BEGIN
+a := DT#2020-01-01-12:00:00;
+b := a + t;
+a := b - t;
+oT := t;
+END_FUNCTION

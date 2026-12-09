@@ -1,0 +1,232 @@
+// std function rows in this file: B-504 B-505 B-506 B-536 B-538 B-551 B-552
+// B-135 B-136 B-137 B-138 B-139 B-140 B-141 B-142 B-143 B-144 B-145 B-146 B-147 B-148 B-149 B-150 B-151 B-152 B-279
+FUNCTION FC202 : VOID
+TITLE = 'absolute addressing of the I/O areas, memory and DB'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk202
+VERSION : '0.1'
+VAR_TEMP
+  tb : BOOL; ty : BYTE; tw : WORD; td : DWORD; ti : INT;
+END_VAR
+BEGIN
+// B-135 B-136 B-137 B-138
+tb := I40.0;
+ty := IB41;
+tw := IW42;
+td := ID44;
+// B-139 B-140 B-141 B-142
+Q40.0 := tb;
+QB41 := ty;
+QW42 := tw;
+QD44 := td;
+// B-143 B-144 B-145 B-146 B-279 B-257
+M300.0 := tb;
+M300.1 := NOT M300.0;
+MB301 := ty;
+MW302 := tw;
+MD304 := td;
+MW314 := SHL(IN := MW312, N := 2);
+MW330 := MW332 AND tw;
+// B-147 B-148 B-149
+ty := PIB320;
+tw := PIW320;
+td := PID320;
+// B-150 B-151 B-152
+PQB292 := ty;
+PQW294 := tw;
+PQD296 := td;
+// B-153 B-154 B-155 B-156
+tb := DB200.DBX2.0;
+ty := DB200.DBB4;
+tw := DB200.DBW4;
+td := DB200.DBD8;
+DB200.DBX2.1 := tb;
+DB200.DBB5 := ty;
+DB200.DBW6 := tw;
+DB200.DBD8 := td;
+// B-157 B-158 B-159 B-160
+tb := DB200.DX2.0;
+ty := DB200.DB4;
+tw := DB200.DW4;
+td := DB200.DD8;
+DB200.DX2.2 := tb;
+DB200.DB5 := ty;
+DB200.DW6 := tw;
+DB200.DD8 := td;
+// B-162 B-201
+ti := DB200.cnt;
+DB200.cnt := ti + 1;
+tb := DB200.flag;
+// B-163 B-211 B-210
+ti := DB200.st.arr[2].v;
+DB200.st.arr[ti].v := 3;
+// B-215
+tw := DB201.sub.hi;
+ti := DB201.arr[2];
+END_FUNCTION
+
+// B-348
+FUNCTION FC203 : VOID
+TITLE = 'indirect addressing'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk203
+VERSION : '0.1'
+VAR_INPUT
+  data : BLOCK_DB;
+  dbNo : WORD;
+  dbNoI : INT;
+  i : INT;
+  j : INT;
+END_VAR
+VAR_TEMP
+  k : INT;
+  n : INT;
+  tb : BOOL; ty : BYTE; tw : WORD; td : DWORD;
+END_VAR
+BEGIN
+// B-165 B-348
+k := 360;
+FOR n := 320 TO 334 BY 2 DO
+  MW[k] := PIW[n];
+  k := k + 2;
+END_FOR;
+// B-164 B-166 B-175
+MB[i] := ty;
+MD[i] := td;
+MW[2 * i + 4] := tw;
+// B-167
+M[i, j] := TRUE;
+// B-168
+tb := I[i, j];
+// B-169
+Q[i, j] := tb;
+// B-170
+ty := IB[i];
+tw := IW[i];
+td := ID[i];
+// B-171
+QB[i] := ty;
+QW[i] := tw;
+QD[i] := td;
+// B-172 B-173
+tw := PIW[i];
+ty := PIB[i];
+td := PID[i];
+// B-174
+PQB[i] := ty;
+PQW[i] := tw;
+PQD[i] := td;
+// B-176
+tb := DB200.DX[i, j];
+// B-177
+tw := DB200.DW[i];
+// B-178
+ty := DB200.DB[i];
+// B-179
+td := DB200.DD[i];
+// B-180
+DB200.DW[i] := tw;
+DB200.DX[i, j] := tb;
+// B-181
+tb := data.DX[i, j];
+// B-182
+tw := data.DW[i];
+// B-183
+ty := data.DB[i];
+td := data.DD[i];
+// B-184
+tw := data.DW0;
+tb := data.DX2.0;
+data.DW[i] := tw;
+// B-185
+tb := WORD_TO_BLOCK_DB(dbNo).DX[i, j];
+// B-186
+tw := WORD_TO_BLOCK_DB(dbNo).DW[i];
+// B-187
+tb := WORD_TO_BLOCK_DB(dbNo).DX0.0;
+tw := WORD_TO_BLOCK_DB(dbNo).DW0;
+// B-188
+tb := WORD_TO_BLOCK_DB(INT_TO_WORD(dbNoI)).DX0.0;
+tb := WORD_TO_BLOCK_DB(INT_TO_WORD(dbNoI)).DX[i, j];
+// B-190
+td := WORD_TO_BLOCK_DB(dbNo).DD[i];
+ty := WORD_TO_BLOCK_DB(dbNo).DB[i];
+// B-191
+tw := BLOCK_DB_TO_WORD(data);
+END_FUNCTION
+
+// B-200 B-202 B-203 B-204 B-205 B-206 B-207 B-208 B-209
+// B-298 B-299 B-300 B-301 B-297 B-289 B-290 B-291 B-292 B-293 B-286 B-287 B-288
+FUNCTION FC204 : VOID
+TITLE = 'variable access and assignment of structured data'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk204
+VERSION : '0.1'
+VAR_INPUT
+  w : WORD;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  cube : ARRAY[0..1, 0..1, 0..2] OF INT;
+  neg : ARRAY[-3..-1] OF INT;
+  vec : ARRAY[1..3] OF INT;
+  vec2 : ARRAY[1..3] OF INT;
+  idx : ARRAY[1..3] OF INT;
+  si : STRUCT i : INT; END_STRUCT;
+  u1 : UDT60;
+  u2 : UDT60;
+  ast : ARRAY[1..2] OF STRUCT x : INT; y : REAL; END_STRUCT;
+  n : INT;
+  x : INT;
+  sa : STRING[10];
+  sb : STRING[12];
+  ch : CHAR;
+  dta : DATE_AND_TIME;
+  dtb : DATE_AND_TIME;
+END_VAR
+BEGIN
+n := 2;
+x := vec[n];
+// B-203
+x := cube[1, 1, 2];
+cube[0, 1, 2] := x;
+// B-204
+x := vec[n + 1];
+// B-205
+x := vec[WORD_TO_INT(w)];
+// B-206
+x := vec[idx[2]];
+// B-207
+x := vec[si.i];
+// B-208
+x := neg[-2];
+neg[-3] := x;
+// B-298
+vec2 := vec;
+// B-300
+vec2[n] := x;
+// B-301
+ast[1] := ast[2];
+// B-297
+u1 := u2;
+// B-290 B-291
+sa := 'text';
+sa := '';
+// B-289
+sb := sa;
+// B-293
+sa := 'a$0D$0Ab$$c$'d';
+// B-286
+ch := 'z';
+sa := ch;
+// B-288
+dta := DT#2020-01-01-00:00:00;
+// B-287
+dtb := dta;
+oI := x;
+END_FUNCTION

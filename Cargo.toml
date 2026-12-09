@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["third_party"]
+# The GUI pulls in GPUI: `cargo build`, `test` and `clippy` leave it out
+# unless asked for with `-p sclbench-gui`.
+default-members = ["crates/awl", "crates/cli", "crates/db", "crates/decl", "crates/lift", "crates/mc7", "crates/s7p"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ArthurkaX/sclbench"
+publish = false
+
+# gpui's Windows renderer precompiles its shaders with the SDK's fxc.exe in a release build, which a
+# cross build from Linux lacks (its start-up compile of a debug build reads the source from the build
+# host's path, absent on a user's PC): the copy in third_party/ takes them precompiled (THIRD_PARTY.md).
+[patch.crates-io]
+gpui-pre-windows = { path = "third_party/gpui-pre-windows" }

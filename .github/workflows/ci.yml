@@ -1,0 +1,25 @@
+name: CI
+
+on: [push, pull_request]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: python3 -I tools/test_gate.py
+      - run: python3 -I tools/test_lift_gate.py
+      - run: python3 -I tools/test_debug_signs.py
+      - run: python3 -I tools/test_rule_coverage.py
+      - run: python3 -I tools/test_round_tools.py
+      - run: python3 -I tools/test_fuzz.py

@@ -1,0 +1,42 @@
+DATA_BLOCK DB60
+UDT22
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB61
+  STRUCT
+    raw : ARRAY[0..99] OF WORD;
+    bytes : ARRAY[0..199] OF BYTE;
+    dwords : ARRAY[0..24] OF DWORD;
+    ints : ARRAY[0..49] OF INT;
+    reals : ARRAY[0..24] OF REAL;
+    rc : INT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB62
+  STRUCT
+    entries : ARRAY[0..19] OF STRUCT
+      code : WORD;
+      stamp : DWORD;
+      text : STRING[16];
+    END_STRUCT;
+    wr : INT;
+    rdInfo : ARRAY[0..9] OF BYTE;
+    clk : DATE_AND_TIME;
+    rec : ARRAY[0..7] OF BYTE;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB63
+  STRUCT
+    runSecs : DINT;
+    ticks : INT;
+    mirror : UDT14;
+    heartbeat : BOOL;
+    selIdx : INT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK

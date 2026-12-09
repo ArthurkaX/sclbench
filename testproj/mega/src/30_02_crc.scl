@@ -1,0 +1,210 @@
+// adapted from stkit/STOUT crc/STO_Crc16Modbus
+FUNCTION FC413 : WORD
+VAR_INPUT
+  size : INT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  reg : WORD;
+  idx : INT;
+  bitno : INT;
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 0, IN := size, MX := 64);
+  reg := W#16#FFFF;
+  FOR idx := 0 TO cnt - 1 DO
+    reg := reg XOR BYTE_TO_WORD(buf[idx]);
+    FOR bitno := 1 TO 8 DO
+      IF (reg AND W#16#1) = W#16#1 THEN
+        reg := SHR(IN := reg, N := 1) XOR W#16#A001;
+      ELSE
+        reg := SHR(IN := reg, N := 1);
+      END_IF;
+    END_FOR;
+  END_FOR;
+  FC413 := reg;
+END_FUNCTION
+
+// adapted from stkit/STOUT crc/STO_Crc16 (any catalogued CRC-16 by its parameters)
+FUNCTION FC414 : WORD
+VAR_INPUT
+  size : INT;
+  poly : WORD;
+  init : WORD;
+  reflect : BOOL;
+  xorout : WORD;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  reg : WORD;
+  rpoly : WORD;
+  rinit : WORD;
+  octet : WORD;
+  idx : INT;
+  bitno : INT;
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 0, IN := size, MX := 64);
+  reg := init;
+  rpoly := poly;
+  IF reflect THEN
+    // reflect the polynomial and the start value
+    rpoly := W#16#0;
+    rinit := W#16#0;
+    FOR bitno := 0 TO 15 DO
+      IF (SHR(IN := poly, N := bitno) AND W#16#1) = W#16#1 THEN
+        rpoly := rpoly OR SHL(IN := W#16#1, N := 15 - bitno);
+      END_IF;
+      IF (SHR(IN := init, N := bitno) AND W#16#1) = W#16#1 THEN
+        rinit := rinit OR SHL(IN := W#16#1, N := 15 - bitno);
+      END_IF;
+    END_FOR;
+    reg := rinit;
+  END_IF;
+  FOR idx := 0 TO cnt - 1 DO
+    octet := BYTE_TO_WORD(buf[idx]);
+    IF reflect THEN
+      reg := reg XOR octet;
+      FOR bitno := 1 TO 8 DO
+        IF (reg AND W#16#1) = W#16#1 THEN
+          reg := SHR(IN := reg, N := 1) XOR rpoly;
+        ELSE
+          reg := SHR(IN := reg, N := 1);
+        END_IF;
+      END_FOR;
+    ELSE
+      reg := reg XOR SHL(IN := octet, N := 8);
+      FOR bitno := 1 TO 8 DO
+        IF (reg AND W#16#8000) <> W#16#0 THEN
+          reg := SHL(IN := reg, N := 1) XOR poly;
+        ELSE
+          reg := SHL(IN := reg, N := 1);
+        END_IF;
+      END_FOR;
+    END_IF;
+  END_FOR;
+  FC414 := reg XOR xorout;
+END_FUNCTION
+
+// adapted from stkit/STOUT crc/STO_Crc8
+FUNCTION FC415 : BYTE
+VAR_INPUT
+  size : INT;
+  poly : BYTE;
+  init : BYTE;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  reg : BYTE;
+  idx : INT;
+  bitno : INT;
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 0, IN := size, MX := 64);
+  reg := init;
+  FOR idx := 0 TO cnt - 1 DO
+    reg := reg XOR buf[idx];
+    FOR bitno := 1 TO 8 DO
+      IF (reg AND B#16#80) <> B#16#0 THEN
+        reg := SHL(IN := reg, N := 1) XOR poly;
+      ELSE
+        reg := SHL(IN := reg, N := 1);
+      END_IF;
+    END_FOR;
+  END_FOR;
+  FC415 := reg;
+END_FUNCTION
+
+// adapted from stkit/STOUT crc/STO_Lrc
+FUNCTION FC416 : BYTE
+VAR_INPUT
+  size : INT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  sum : INT;
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 0, IN := size, MX := 64);
+  sum := 0;
+  FOR idx := 0 TO cnt - 1 DO
+    sum := sum + BYTE_TO_INT(buf[idx]);
+  END_FOR;
+  FC416 := INT_TO_BYTE((256 - (sum MOD 256)) MOD 256);
+END_FUNCTION
+
+// adapted from stkit/STOUT crc/STO_Xor8
+FUNCTION FC417 : BYTE
+VAR_INPUT
+  size : INT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  res : BYTE;
+END_VAR
+BEGIN
+  res := B#16#0;
+  FOR idx := 0 TO LIMIT(MN := 0, IN := size, MX := 64) - 1 DO
+    res := res XOR buf[idx];
+  END_FOR;
+  FC417 := res;
+END_FUNCTION
+
+// Xor8 over an array of WORD read as bytes through an AT view of a local copy
+FUNCTION FC418 : BYTE
+VAR_IN_OUT
+  words : ARRAY[0..15] OF WORD;
+END_VAR
+VAR_TEMP
+  copy : ARRAY[0..15] OF WORD;
+  bytes AT copy : ARRAY[0..31] OF BYTE;
+  idx : INT;
+  res : BYTE;
+END_VAR
+BEGIN
+  copy := words;
+  res := B#16#0;
+  FOR idx := 0 TO 31 DO
+    res := res XOR bytes[idx];
+  END_FOR;
+  FC418 := res;
+END_FUNCTION
+
+// Rotating hash over bytes
+FUNCTION FC419 : DWORD
+VAR_INPUT
+  size : INT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  hash : DWORD;
+END_VAR
+BEGIN
+  hash := DW#16#811C9DC5;
+  FOR idx := 0 TO LIMIT(MN := 0, IN := size, MX := 64) - 1 DO
+    hash := ROL(IN := hash, N := 5) XOR BYTE_TO_DWORD(buf[idx]);
+    IF (idx MOD 2) = 1 THEN
+      hash := ROR(IN := hash, N := 3);
+    END_IF;
+  END_FOR;
+  FC419 := hash;
+END_FUNCTION

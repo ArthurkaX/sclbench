@@ -1,0 +1,95 @@
+FUNCTION_BLOCK FB106
+VAR_INPUT
+  send : BOOL;
+  bx : INT;
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  ready : BOOL;
+END_VAR
+VAR
+  buf : ARRAY[0..15] OF BYTE;
+  rc : INT;
+END_VAR
+BEGIN
+  IF send THEN
+    rc := FC172(bx := bx, n := n, kind := B#16#2);
+    rc := SFC20(SRCBLK := DB9.box[bx].data, DSTBLK := buf);
+  END_IF;
+  ready := DB9.box[bx].crc = FC171(bx := bx, n := n);
+  DB9.comm.st.good := ready AND (rc >= 0);
+  DB9.comm.rx.data[2] := buf[2];
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB107
+VAR_INPUT
+  recIdx : INT;
+  start : BOOL;
+END_VAR
+VAR_OUTPUT
+  done : BOOL;
+END_VAR
+VAR
+  stepIdx : INT;
+  tmr : SFB4;
+  running : BOOL;
+END_VAR
+VAR_TEMP
+  i : INT;
+  lastStep : INT;
+END_VAR
+BEGIN
+  IF start AND NOT running THEN
+    running := TRUE;
+    stepIdx := 1;
+  END_IF;
+  lastStep := 0;
+  FOR i := 12 TO 1 BY -1 DO
+    IF DB5.rec[recIdx].steps[i].stepNo > 0 THEN
+      lastStep := i;
+      EXIT;
+    END_IF;
+  END_FOR;
+  tmr(IN := running, PT := DB5.rec[recIdx].steps[stepIdx].dur);
+  IF tmr.Q THEN
+    DB5.rec[recIdx].par.coef[stepIdx MOD 4] := DB5.rec[recIdx].steps[stepIdx].setPt;
+    stepIdx := stepIdx + 1;
+    IF stepIdx > lastStep THEN
+      running := FALSE;
+    END_IF;
+  END_IF;
+  done := NOT running AND start;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB108
+VAR_INPUT
+  enable : BOOL;
+END_VAR
+VAR_OUTPUT
+  running : BOOL;
+END_VAR
+VAR
+  st1 : FB102;
+  st2 : FB102;
+  st3 : FB102;
+  ord : FB103;
+  msgh : FB104;
+  sk : FB105;
+  mbx : FB106;
+  rr : FB107;
+END_VAR
+BEGIN
+  st1(no := 1, auto := enable);
+  st2(no := 2, auto := enable);
+  st3(no := 3, auto := enable AND M100.0);
+  ord(add := I0.4, recipe := DB5.active, qty := 10, take := I0.5);
+  msgh(post := I0.6, code := W#16#A5);
+  sk(sample := INT_TO_REAL(WORD_TO_INT(PIW260)), trig := M100.1, idx := 0);
+  mbx(send := I0.7, bx := 0, n := 8);
+  rr(recIdx := DB5.active, start := I1.0);
+  Q0.2 := st1.busy OR st2.busy OR st3.busy;
+  Q0.3 := mbx.ready;
+  running := st1.busy OR st2.busy OR st3.busy;
+  M100.2 := rr.done;
+  DB61.rc := FC160(state := ord.state, arg := msgh.pending);
+END_FUNCTION_BLOCK

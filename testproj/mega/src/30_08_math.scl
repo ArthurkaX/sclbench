@@ -1,0 +1,212 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='y'}
+FUNCTION FC79 : INT
+VAR_INPUT
+  a : INT;
+  b : INT;
+END_VAR
+BEGIN
+  FC79 := SEL(G := a > b, IN0 := b, IN1 := a);
+END_FUNCTION
+
+// adapted from stkit/STOUT math/STO_Poly (Horner, degree up to 5)
+FUNCTION FC80 : REAL
+VAR_INPUT
+  x : REAL;
+  degree : INT;
+END_VAR
+VAR_IN_OUT
+  coef : ARRAY[0..5] OF REAL;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  res : REAL;
+END_VAR
+BEGIN
+  res := 0.0;
+  FOR idx := LIMIT(MN := 0, IN := degree, MX := 5) TO 0 BY -1 DO
+    res := res * x + coef[idx];
+  END_FOR;
+  FC80 := res;
+END_FUNCTION
+
+// adapted from stkit/STOUT math/STO_LinFit (least squares line); the OK flag tells a degenerate fit
+FUNCTION FC81 : VOID
+VAR_INPUT
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  slope : REAL;
+  offset : REAL;
+END_VAR
+VAR_IN_OUT
+  xs : ARRAY[0..15] OF REAL;
+  ys : ARRAY[0..15] OF REAL;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  cnt : INT;
+  sx : REAL;
+  sy : REAL;
+  sxx : REAL;
+  sxy : REAL;
+  den : REAL;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 0, IN := n, MX := 16);
+  sx := 0.0;
+  sy := 0.0;
+  sxx := 0.0;
+  sxy := 0.0;
+  FOR idx := 0 TO cnt - 1 DO
+    sx := sx + xs[idx];
+    sy := sy + ys[idx];
+    sxx := sxx + xs[idx] * xs[idx];
+    sxy := sxy + xs[idx] * ys[idx];
+  END_FOR;
+  den := INT_TO_REAL(cnt) * sxx - sx * sx;
+  slope := 0.0;
+  offset := 0.0;
+  OK := FALSE;
+  IF (cnt >= 2) AND (ABS(den) > 0.000001) THEN
+    slope := (INT_TO_REAL(cnt) * sxy - sx * sy) / den;
+    offset := (sy - slope * sx) / INT_TO_REAL(cnt);
+    OK := TRUE;
+  END_IF;
+END_FUNCTION
+
+FUNCTION FC82 : DINT
+VAR_INPUT
+  base : DINT;
+  expo : INT;
+END_VAR
+VAR_TEMP
+  res : DINT;
+  cnt : INT;
+END_VAR
+BEGIN
+  res := 1;
+  cnt := 0;
+  REPEAT
+    IF cnt >= expo THEN
+      EXIT;
+    END_IF;
+    res := res * base;
+    cnt := cnt + 1;
+  UNTIL cnt >= 31
+  END_REPEAT;
+  FC82 := res;
+END_FUNCTION
+
+FUNCTION FC83 : DINT
+VAR_INPUT
+  a : DINT;
+  b : DINT;
+END_VAR
+VAR_TEMP
+  x : DINT;
+  y : DINT;
+  r : DINT;
+END_VAR
+BEGIN
+  x := ABS(a);
+  y := ABS(b);
+  WHILE y <> 0 DO
+    r := x MOD y;
+    x := y;
+    y := r;
+  END_WHILE;
+  FC83 := x;
+END_FUNCTION
+
+// Primes up to a limit by trial division; CONTINUE skips the even numbers
+FUNCTION FC84 : INT
+VAR_INPUT
+  upto : INT;
+END_VAR
+VAR_TEMP
+  cand : INT;
+  divisor : INT;
+  isprime : BOOL;
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := 0;
+  IF upto >= 2 THEN
+    cnt := 1;
+  END_IF;
+  FOR cand := 3 TO LIMIT(MN := 3, IN := upto, MX := 1000) BY 2 DO
+    isprime := TRUE;
+    divisor := 3;
+    WHILE divisor * divisor <= cand DO
+      IF (cand MOD divisor) = 0 THEN
+        isprime := FALSE;
+        EXIT;
+      END_IF;
+      divisor := divisor + 2;
+    END_WHILE;
+    IF NOT isprime THEN
+      CONTINUE;
+    END_IF;
+    cnt := cnt + 1;
+  END_FOR;
+  FC84 := cnt;
+END_FUNCTION
+
+// 3x3 matrix product, three nested loops
+FUNCTION FC85 : VOID
+VAR_IN_OUT
+  ma : ARRAY[0..2, 0..2] OF REAL;
+  mtxB : ARRAY[0..2, 0..2] OF REAL;
+  mc : ARRAY[0..2, 0..2] OF REAL;
+END_VAR
+VAR_TEMP
+  row : INT;
+  col : INT;
+  k : INT;
+  sum : REAL;
+END_VAR
+BEGIN
+  FOR row := 0 TO 2 DO
+    FOR col := 0 TO 2 DO
+      sum := 0.0;
+      FOR k := 0 TO 2 DO
+        sum := sum + ma[row, k] * mtxB[k, col];
+      END_FOR;
+      mc[row, col] := sum;
+    END_FOR;
+  END_FOR;
+END_FUNCTION
+
+// Transcendental functions together
+FUNCTION FC86 : REAL
+VAR_INPUT
+  angle : REAL;
+  gain : REAL;
+END_VAR
+VAR_TEMP
+  a : REAL;
+  b : REAL;
+END_VAR
+BEGIN
+  a := SQR(SIN(angle)) + SQR(COS(angle));
+  b := ATAN(TAN(angle)) + ASIN(0.5) + ACOS(0.5);
+  FC86 := a * EXP(LN(gain + 1.0)) + EXPD(LOG(gain + 10.0)) + b - SQRT(ABS(gain));
+END_FUNCTION
+
+// Round to a number of decimals
+FUNCTION FC78 : REAL
+VAR_INPUT
+  x : REAL;
+  decimals : INT;
+END_VAR
+VAR_TEMP
+  factor : REAL;
+  idx : INT;
+END_VAR
+BEGIN
+  factor := 1.0;
+  FOR idx := 1 TO LIMIT(MN := 0, IN := decimals, MX := 6) DO
+    factor := factor * 10.0;
+  END_FOR;
+  FC78 := DINT_TO_REAL(ROUND(x * factor)) / factor;
+END_FUNCTION

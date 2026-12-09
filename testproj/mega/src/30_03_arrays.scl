@@ -1,0 +1,192 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='y'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT arrays/STO_SortReal (bubble sort, early exit)
+FUNCTION FC420 : VOID
+VAR_INPUT
+  n : INT;
+END_VAR
+VAR_IN_OUT
+  arr : ARRAY[0..15] OF REAL;
+END_VAR
+VAR_TEMP
+  pass : INT;
+  idx : INT;
+  tmp : REAL;
+  swapped : BOOL;
+END_VAR
+BEGIN
+  FOR pass := LIMIT(MN := 1, IN := n, MX := 16) - 1 TO 1 BY -1 DO
+    swapped := FALSE;
+    FOR idx := 0 TO pass - 1 DO
+      IF arr[idx] > arr[idx + 1] THEN
+        tmp := arr[idx];
+        arr[idx] := arr[idx + 1];
+        arr[idx + 1] := tmp;
+        swapped := TRUE;
+      END_IF;
+    END_FOR;
+    IF NOT swapped THEN
+      EXIT;
+    END_IF;
+  END_FOR;
+END_FUNCTION
+
+// adapted from stkit/STOUT arrays/STO_SortDint (insertion sort)
+FUNCTION FC421 : VOID
+VAR_INPUT
+  n : INT;
+END_VAR
+VAR_IN_OUT
+  arr : ARRAY[0..15] OF DINT;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  pos : INT;
+  key : DINT;
+END_VAR
+BEGIN
+  FOR idx := 1 TO LIMIT(MN := 0, IN := n, MX := 16) - 1 DO
+    key := arr[idx];
+    pos := idx - 1;
+    WHILE pos >= 0 DO
+      IF arr[pos] <= key THEN
+        EXIT;
+      END_IF;
+      arr[pos + 1] := arr[pos];
+      pos := pos - 1;
+    END_WHILE;
+    arr[pos + 1] := key;
+  END_FOR;
+END_FUNCTION
+
+// adapted from stkit/STOUT arrays/STO_ArrayStats
+FUNCTION FC422 : VOID
+VAR_INPUT
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  vmin : REAL;
+  vmax : REAL;
+  mean : REAL;
+  sdev : REAL;
+END_VAR
+VAR_IN_OUT
+  arr : ARRAY[0..15] OF REAL;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  cnt : INT;
+  sum : REAL;
+  sumsq : REAL;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 0, IN := n, MX := 16);
+  vmin := 0.0;
+  vmax := 0.0;
+  mean := 0.0;
+  sdev := 0.0;
+  IF cnt = 0 THEN
+    RETURN;
+  END_IF;
+  vmin := arr[0];
+  vmax := arr[0];
+  sum := 0.0;
+  sumsq := 0.0;
+  FOR idx := 0 TO cnt - 1 DO
+    sum := sum + arr[idx];
+    sumsq := sumsq + arr[idx] * arr[idx];
+    IF arr[idx] < vmin THEN
+      vmin := arr[idx];
+    ELSIF arr[idx] > vmax THEN
+      vmax := arr[idx];
+    END_IF;
+  END_FOR;
+  mean := sum / INT_TO_REAL(cnt);
+  IF cnt > 1 THEN
+    sdev := SQRT(ABS(sumsq - sum * mean) / INT_TO_REAL(cnt - 1));
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT arrays/STO_Percentile (linear interpolation between ranks)
+FUNCTION FC423 : REAL
+VAR_INPUT
+  pct : REAL;
+  n : INT;
+END_VAR
+VAR_IN_OUT
+  arr : ARRAY[0..15] OF REAL;
+END_VAR
+VAR_TEMP
+  work : ARRAY[0..15] OF REAL;
+  cnt : INT;
+  lo : INT;
+  rank : REAL;
+  frac : REAL;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 1, IN := n, MX := 16);
+  work := arr;
+  FC420(n := cnt, arr := work);
+  rank := LIMIT(MN := 0.0, IN := pct, MX := 100.0) / 100.0 * INT_TO_REAL(cnt - 1);
+  lo := DINT_TO_INT(TRUNC(rank));
+  frac := rank - INT_TO_REAL(lo);
+  IF lo >= cnt - 1 THEN
+    FC423 := work[cnt - 1];
+  ELSE
+    FC423 := work[lo] + frac * (work[lo + 1] - work[lo]);
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT arrays/STO_RingPush
+FUNCTION FC424 : VOID
+VAR_INPUT
+  value : REAL;
+END_VAR
+VAR_IN_OUT
+  ring : UDT40;
+END_VAR
+BEGIN
+  ring.buf[ring.head] := value;
+  ring.head := (ring.head + 1) MOD 32;
+  IF ring.count < 32 THEN
+    ring.count := ring.count + 1;
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT arrays/STO_RingAt (age 0 is the newest)
+FUNCTION FC425 : REAL
+VAR_INPUT
+  age : INT;
+END_VAR
+VAR_IN_OUT
+  ring : UDT40;
+END_VAR
+VAR_TEMP
+  pos : INT;
+END_VAR
+BEGIN
+  IF (age < 0) OR (age >= ring.count) THEN
+    FC425 := 0.0;
+    RETURN;
+  END_IF;
+  pos := (ring.head - 1 - age + 64) MOD 32;
+  FC425 := ring.buf[pos];
+END_FUNCTION
+
+// Row sums of a 4x4 table of DINT
+FUNCTION FC426 : VOID
+VAR_IN_OUT
+  table : ARRAY[0..3, 0..3] OF DINT;
+  sums : ARRAY[0..3] OF DINT;
+END_VAR
+VAR_TEMP
+  row : INT;
+  col : INT;
+END_VAR
+BEGIN
+  FOR row := 0 TO 3 DO
+    sums[row] := 0;
+    FOR col := 0 TO 3 DO
+      sums[row] := sums[row] + table[row, col];
+    END_FOR;
+  END_FOR;
+END_FUNCTION

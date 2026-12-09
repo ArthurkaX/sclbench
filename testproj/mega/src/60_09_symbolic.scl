@@ -1,0 +1,31 @@
+// B-161 B-388: symbolic names from symbols.tsv (BgGlobalData = DB200, BgSimpleCallee = FC211, BgMaxOfTwo = FC212)
+FUNCTION FC226 : VOID
+TITLE = 'symbolic DB name with absolute address'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk226
+VERSION : '0.1'
+VAR_TEMP
+  tw : WORD; tb : BOOL;
+END_VAR
+BEGIN
+tw := "BgGlobalData".DW4;
+"BgGlobalData".DW6 := tw;
+tb := "BgGlobalData".DX2.0;
+END_FUNCTION
+
+FUNCTION FC227 : VOID
+TITLE = 'FC called by its symbol name'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk227
+VERSION : '0.1'
+VAR_TEMP
+  x : INT; y : INT; z : INT;
+END_VAR
+BEGIN
+y := 1;
+z := 2;
+"BgSimpleCallee"(inI := y, outI := x, ioI := z);
+x := "BgMaxOfTwo"(inA := y, inB := z);
+END_FUNCTION

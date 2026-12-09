@@ -1,0 +1,103 @@
+// B-664 B-111 B-113
+// B-045
+TYPE UDT60
+STRUCT
+  cnt : INT := 3;
+  flag : BOOL;
+  val : REAL := 1.5;
+  tag : STRING[8] := 'abc';
+  sub : STRUCT
+    lo : BYTE := B#16#1;
+    hi : WORD;
+  END_STRUCT;
+  arr : ARRAY[1..4] OF INT := 4(7);
+END_STRUCT;
+END_TYPE
+
+// B-044 B-042 B-023 B-024 B-021 B-022 B-029 B-033 B-034 B-032 B-031 B-030 B-041
+// B-056 B-057 B-058 B-035 B-013 B-087
+TYPE UDT61
+STRUCT
+  inner : UDT60;
+  items : ARRAY[1..3] OF STRUCT
+      id : INT;
+      scale : REAL := 1.0;
+    END_STRUCT;
+  stamp : DATE_AND_TIME := DT#2020-01-01-12:00:00;
+  grid : ARRAY[0..1, 0..2, 0..3] OF INT;
+  neg : ARRAY[-3..-1] OF INT := -1, -2, -3;
+  zero : ARRAY[0..0] OF INT;
+  b1, b2 : BOOL;
+  bt : BYTE;
+  b3 : BOOL;
+  w : INT;
+  odd : ARRAY[3..13] OF BOOL;
+  names : ARRAY[1..3] OF STRING[8];
+  tmo : ARRAY[1..3] OF TIME;
+  tods : ARRAY[1..2] OF TIME_OF_DAY;
+  dts : ARRAY[1..2] OF DATE_AND_TIME;
+  dates : ARRAY[1..2] OF DATE;
+  s5s : ARRAY[1..2] OF S5TIME;
+  grid6 : ARRAY[0..1, 0..1, 0..1, 0..1, 0..1, 0..1] OF BOOL;
+END_STRUCT;
+END_TYPE
+
+// B-037 B-036 B-016 B-017 B-018 B-083 B-084 B-026 B-086
+TYPE UDT62
+STRUCT
+  list : ARRAY[1..3] OF UDT60;
+  matrix : ARRAY[1..2, 1..2] OF STRUCT x : INT; END_STRUCT;
+  mix : ARRAY[1..6] OF INT := 2(1), 3, 3(0);
+  mtx2 : ARRAY[1..2, 1..3] OF INT := 3(1), 3(2);
+  big : ARRAY[1..4] OF DINT := 4(L#100000);
+  reals : ARRAY[1..4] OF REAL := 1.0, 2.0E1, -3.5, 4.5E-1;
+  chars : ARRAY[1..4] OF CHAR := 'a', 'b', 'c', 'd';
+  rows : ARRAY[1..2] OF STRUCT x : INT := 5; END_STRUCT;
+  longs : STRING;
+  smax : STRING[254];
+  sone : STRING[1];
+END_STRUCT;
+END_TYPE
+
+// B-121 B-122 B-126 B-040 B-163
+DATA_BLOCK DB200
+TITLE = 'global data'
+// comment line of the data block
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk200
+// a DB takes VERSION unquoted: quoted, the file failed with one error and no message (mega8)
+VERSION : 0.1
+STRUCT
+  cnt : INT := 5;
+  flag : BOOL := TRUE;
+  bytes : ARRAY[0..31] OF BYTE;
+  words : ARRAY[0..15] OF INT;
+  st : STRUCT
+      arr : ARRAY[1..3] OF STRUCT v : INT; w : REAL; END_STRUCT;
+      txt : STRING[10] := 'hello';
+    END_STRUCT;
+  tm : TIME := T#1S;
+  stamp : DATE_AND_TIME;
+  big : ARRAY[1..4] OF DINT;
+  u : UDT60;
+END_STRUCT;
+BEGIN
+  cnt := 7;
+  flag := FALSE;
+  words[2] := 20;
+  st.arr[1].v := 11;
+  st.arr[2].w := 2.5;
+  st.txt := 'world';
+  tm := T#2S_500MS;
+END_DATA_BLOCK
+
+// B-123
+DATA_BLOCK DB201
+UDT60
+BEGIN
+  cnt := 11;
+  sub.lo := B#16#2;
+  arr[2] := 9;
+END_DATA_BLOCK
+

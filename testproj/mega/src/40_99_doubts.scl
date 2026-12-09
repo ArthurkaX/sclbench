@@ -1,0 +1,59 @@
+// Doubtful constructs, one per block; not part of the numbered compile order.
+// FB90: three SFB4 instances side by side (an ARRAY OF SFB4 is refused by SCL, mega4)
+FUNCTION_BLOCK FB90
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+VAR
+  tmr1 : SFB4;
+  tmr2 : SFB4;
+  tmr3 : SFB4;
+END_VAR
+BEGIN
+  tmr1(IN := go, PT := T#1S);
+  tmr2(IN := tmr1.Q, PT := T#1S);
+  tmr3(IN := tmr2.Q, PT := T#1S);
+  q := tmr1.Q AND tmr3.Q;
+END_FUNCTION_BLOCK
+
+// FB91: time from SFC64 TIME_TCK (RET_VAL TIME_OF_DAY? DINT arithmetic on the result)
+FUNCTION_BLOCK FB91
+VAR_OUTPUT
+  tick_ms : DINT;
+  delta_ms : DINT;
+END_VAR
+VAR
+  last_ms : DINT;
+END_VAR
+VAR_TEMP
+  now : DINT;
+END_VAR
+BEGIN
+  now := TIME_TO_DINT(TIME_TCK());
+  delta_ms := now - last_ms;
+  last_ms := now;
+  tick_ms := now;
+END_FUNCTION_BLOCK
+
+// FB92: S5TIME_TO_TIME and TIME_TO_S5TIME
+FUNCTION_BLOCK FB92
+VAR_INPUT
+  s5 : S5TIME;
+  tm : TIME;
+END_VAR
+VAR_OUTPUT
+  as_time : TIME;
+  as_s5 : S5TIME;
+END_VAR
+BEGIN
+  as_time := S5TIME_TO_TIME(s5);
+  as_s5 := TIME_TO_S5TIME(tm);
+END_FUNCTION_BLOCK
+
+// DB50-like data block built from a UDT
+DATA_BLOCK DB59 UDT54
+BEGIN
+END_DATA_BLOCK

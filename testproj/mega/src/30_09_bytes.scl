@@ -1,0 +1,195 @@
+// adapted from stkit/STOUT bytes/STO_BufferAddInt16 (big endian; FALSE if it does not fit)
+FUNCTION FC90 : BOOL
+VAR_INPUT
+  value : INT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+  pos : INT;
+END_VAR
+VAR_TEMP
+  w : WORD;
+  hi : WORD;
+END_VAR
+BEGIN
+  IF (pos < 0) OR (pos > 62) THEN
+    FC90 := FALSE;
+    RETURN;
+  END_IF;
+  w := INT_TO_WORD(value);
+  hi := SHR(IN := w, N := 8);
+  buf[pos] := WORD_TO_BYTE(hi);
+  buf[pos + 1] := WORD_TO_BYTE(w);
+  pos := pos + 2;
+  FC90 := TRUE;
+END_FUNCTION
+
+// adapted from stkit/STOUT bytes/STO_BufferAddInt32
+FUNCTION FC91 : BOOL
+VAR_INPUT
+  value : DINT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+  pos : INT;
+END_VAR
+VAR_TEMP
+  d : DWORD;
+  part : DWORD;
+  idx : INT;
+END_VAR
+BEGIN
+  IF (pos < 0) OR (pos > 60) THEN
+    FC91 := FALSE;
+    RETURN;
+  END_IF;
+  d := DINT_TO_DWORD(value);
+  FOR idx := 0 TO 3 DO
+    part := SHR(IN := d, N := (3 - idx) * 8);
+    buf[pos + idx] := DWORD_TO_BYTE(part);
+  END_FOR;
+  pos := pos + 4;
+  FC91 := TRUE;
+END_FUNCTION
+
+// adapted from stkit/STOUT bytes/STO_BufferAddText (the characters of a STRING, no length byte)
+FUNCTION FC92 : BOOL
+VAR_INPUT
+  text : STRING[20];
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+  pos : INT;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  cnt : INT;
+  ch : CHAR;
+  tx : STRING[20];
+END_VAR
+BEGIN
+  tx := text;
+  cnt := LEN(tx);
+  IF (pos < 0) OR (pos + cnt > 64) THEN
+    FC92 := FALSE;
+    RETURN;
+  END_IF;
+  FOR idx := 1 TO cnt DO
+    ch := STRING_TO_CHAR(MID(IN := tx, L := 1, P := idx));
+    buf[pos] := CHAR_TO_BYTE(ch);
+    pos := pos + 1;
+  END_FOR;
+  FC92 := TRUE;
+END_FUNCTION
+
+// adapted from stkit/STOUT bytes/STO_BufferGetInt16
+FUNCTION FC93 : INT
+VAR_INPUT
+  pos : INT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  w : WORD;
+  hi : WORD;
+END_VAR
+BEGIN
+  hi := SHL(IN := BYTE_TO_WORD(buf[LIMIT(MN := 0, IN := pos, MX := 62)]), N := 8);
+  w := hi OR BYTE_TO_WORD(buf[LIMIT(MN := 0, IN := pos, MX := 62) + 1]);
+  FC93 := WORD_TO_INT(w);
+END_FUNCTION
+
+// adapted from stkit/STOUT bytes/STO_BufferGetInt32
+FUNCTION FC94 : DINT
+VAR_INPUT
+  pos : INT;
+END_VAR
+VAR_IN_OUT
+  buf : ARRAY[0..63] OF BYTE;
+END_VAR
+VAR_TEMP
+  d : DWORD;
+  idx : INT;
+  start : INT;
+END_VAR
+BEGIN
+  start := LIMIT(MN := 0, IN := pos, MX := 60);
+  d := DW#16#0;
+  FOR idx := 0 TO 3 DO
+    d := SHL(IN := d, N := 8) OR BYTE_TO_DWORD(buf[start + idx]);
+  END_FOR;
+  FC94 := DWORD_TO_DINT(d);
+END_FUNCTION
+
+// Kind, count and DB number of an ANY actual parameter through a STRUCT view
+FUNCTION FC95 : INT
+VAR_INPUT
+  flag : BOOL;
+END_VAR
+VAR_OUTPUT
+  kind : BYTE;
+  cnt : INT;
+  dbn : WORD;
+END_VAR
+VAR_IN_OUT
+  src : ANY;
+END_VAR
+VAR_TEMP
+  tmp : ANY;
+  view AT tmp : STRUCT
+    syn : BYTE;
+    typ : BYTE;
+    num : INT;
+    blk : WORD;
+    ptr : DWORD;
+  END_STRUCT;
+END_VAR
+BEGIN
+  tmp := src;
+  kind := view.typ;
+  cnt := view.num;
+  dbn := view.blk;
+  IF flag THEN
+    FC95 := view.num;
+  ELSE
+    FC95 := 0;
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT bytes/STO_RealToBits (the IEEE bit pattern through an AT view)
+FUNCTION FC96 : DWORD
+VAR_INPUT
+  x : REAL;
+END_VAR
+VAR_TEMP
+  r : REAL;
+  rbits AT r : DWORD;
+END_VAR
+BEGIN
+  r := x;
+  FC96 := rbits;
+END_FUNCTION
+
+FUNCTION FC97 : REAL
+VAR_INPUT
+  pattern : DWORD;
+END_VAR
+VAR_TEMP
+  d : DWORD;
+  asreal AT d : REAL;
+END_VAR
+BEGIN
+  d := pattern;
+  FC97 := asreal;
+END_FUNCTION
+
+// A word of a data block given as BLOCK_DB parameter, by index
+FUNCTION FC87 : INT
+VAR_INPUT
+  dbn : BLOCK_DB;
+  idx : INT;
+END_VAR
+BEGIN
+  FC87 := WORD_TO_INT(dbn.DW[idx]);
+END_FUNCTION

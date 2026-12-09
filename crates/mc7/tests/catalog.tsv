@@ -1,0 +1,1748 @@
+stl	hex	run
+A I 5.3	C3 05	cat_bits1
+AN I 5.3	E3 05	cat_bits1
+O I 5.3	CB 05	cat_bits1
+ON I 5.3	EB 05	cat_bits1
+X I 5.3	05 13 00 05	cat_bits1
+XN I 5.3	05 93 00 05	cat_bits1
+= I 5.3	DB 05	cat_bits1
+S I 5.3	D3 05	cat_bits1
+R I 5.3	F3 05	cat_bits1
+FP I 5.3	49 13 00 05	cat_bits1
+FN I 5.3	49 93 00 05	cat_bits1
+A Q 5.3	C3 85	cat_bits1
+AN Q 5.3	E3 85	cat_bits1
+O Q 5.3	CB 85	cat_bits1
+ON Q 5.3	EB 85	cat_bits1
+X Q 5.3	05 23 00 05	cat_bits1
+XN Q 5.3	05 A3 00 05	cat_bits1
+= Q 5.3	DB 85	cat_bits1
+S Q 5.3	D3 85	cat_bits1
+R Q 5.3	F3 85	cat_bits1
+FP Q 5.3	49 23 00 05	cat_bits1
+FN Q 5.3	49 A3 00 05	cat_bits1
+A M 5.3	83 05	cat_bits1
+AN M 5.3	A3 05	cat_bits1
+O M 5.3	8B 05	cat_bits1
+ON M 5.3	AB 05	cat_bits1
+X M 5.3	05 33 00 05	cat_bits1
+XN M 5.3	05 B3 00 05	cat_bits1
+= M 5.3	9B 05	cat_bits1
+S M 5.3	93 05	cat_bits1
+R M 5.3	B3 05	cat_bits1
+FP M 5.3	49 33 00 05	cat_bits1
+FN M 5.3	49 B3 00 05	cat_bits1
+A L 5.3	00 63 00 05	cat_bits1
+AN L 5.3	00 E3 00 05	cat_bits1
+O L 5.3	01 63 00 05	cat_bits1
+ON L 5.3	01 E3 00 05	cat_bits1
+X L 5.3	05 63 00 05	cat_bits1
+XN L 5.3	05 E3 00 05	cat_bits1
+= L 5.3	41 63 00 05	cat_bits1
+S L 5.3	09 63 00 05	cat_bits1
+R L 5.3	09 E3 00 05	cat_bits1
+FP L 5.3	49 63 00 05	cat_bits1
+FN L 5.3	49 E3 00 05	cat_bits1
+A DBX 5.3	00 43 00 05	cat_bits1
+AN DBX 5.3	00 C3 00 05	cat_bits1
+O DBX 5.3	01 43 00 05	cat_bits1
+ON DBX 5.3	01 C3 00 05	cat_bits1
+X DBX 5.3	05 43 00 05	cat_bits1
+XN DBX 5.3	05 C3 00 05	cat_bits1
+= DBX 5.3	41 43 00 05	cat_bits1
+S DBX 5.3	09 43 00 05	cat_bits1
+R DBX 5.3	09 C3 00 05	cat_bits1
+FP DBX 5.3	49 43 00 05	cat_bits1
+FN DBX 5.3	49 C3 00 05	cat_bits1
+A DIX 5.3	00 53 00 05	cat_bits1
+AN DIX 5.3	00 D3 00 05	cat_bits1
+O DIX 5.3	01 53 00 05	cat_bits1
+ON DIX 5.3	01 D3 00 05	cat_bits1
+X DIX 5.3	05 53 00 05	cat_bits1
+XN DIX 5.3	05 D3 00 05	cat_bits1
+= DIX 5.3	41 53 00 05	cat_bits1
+S DIX 5.3	09 53 00 05	cat_bits1
+R DIX 5.3	09 D3 00 05	cat_bits1
+FP DIX 5.3	49 53 00 05	cat_bits1
+FN DIX 5.3	49 D3 00 05	cat_bits1
+A I 5.0	C0 05	cat_bits1
+A I 5.1	C1 05	cat_bits1
+A I 5.2	C2 05	cat_bits1
+A I 5.3	C3 05	cat_bits1
+A I 5.4	C4 05	cat_bits1
+A I 5.5	C5 05	cat_bits1
+A I 5.6	C6 05	cat_bits1
+A I 5.7	C7 05	cat_bits1
+= I 6.0	D8 06	cat_bits1
+= I 6.1	D9 06	cat_bits1
+= I 6.2	DA 06	cat_bits1
+= I 6.3	DB 06	cat_bits1
+= I 6.4	DC 06	cat_bits1
+= I 6.5	DD 06	cat_bits1
+= I 6.6	DE 06	cat_bits1
+= I 6.7	DF 06	cat_bits1
+A Q 5.0	C0 85	cat_bits1
+A Q 5.1	C1 85	cat_bits1
+A Q 5.2	C2 85	cat_bits1
+A Q 5.3	C3 85	cat_bits1
+A Q 5.4	C4 85	cat_bits1
+A Q 5.5	C5 85	cat_bits1
+A Q 5.6	C6 85	cat_bits1
+A Q 5.7	C7 85	cat_bits1
+= Q 6.0	D8 86	cat_bits1
+= Q 6.1	D9 86	cat_bits1
+= Q 6.2	DA 86	cat_bits1
+= Q 6.3	DB 86	cat_bits1
+= Q 6.4	DC 86	cat_bits1
+= Q 6.5	DD 86	cat_bits1
+= Q 6.6	DE 86	cat_bits1
+= Q 6.7	DF 86	cat_bits1
+A M 5.0	80 05	cat_bits1
+A M 5.1	81 05	cat_bits1
+A M 5.2	82 05	cat_bits1
+A M 5.3	83 05	cat_bits1
+A M 5.4	84 05	cat_bits1
+A M 5.5	85 05	cat_bits1
+A M 5.6	86 05	cat_bits1
+A M 5.7	87 05	cat_bits1
+= M 6.0	98 06	cat_bits1
+= M 6.1	99 06	cat_bits1
+= M 6.2	9A 06	cat_bits1
+= M 6.3	9B 06	cat_bits1
+= M 6.4	9C 06	cat_bits1
+= M 6.5	9D 06	cat_bits1
+= M 6.6	9E 06	cat_bits1
+= M 6.7	9F 06	cat_bits1
+A L 5.0	00 60 00 05	cat_bits1
+A L 5.1	00 61 00 05	cat_bits1
+A L 5.2	00 62 00 05	cat_bits1
+A L 5.3	00 63 00 05	cat_bits1
+A L 5.4	00 64 00 05	cat_bits1
+A L 5.5	00 65 00 05	cat_bits1
+A L 5.6	00 66 00 05	cat_bits1
+A L 5.7	00 67 00 05	cat_bits1
+= L 6.0	41 60 00 06	cat_bits1
+= L 6.1	41 61 00 06	cat_bits1
+= L 6.2	41 62 00 06	cat_bits1
+= L 6.3	41 63 00 06	cat_bits1
+= L 6.4	41 64 00 06	cat_bits1
+= L 6.5	41 65 00 06	cat_bits1
+= L 6.6	41 66 00 06	cat_bits1
+= L 6.7	41 67 00 06	cat_bits1
+A DBX 5.0	00 40 00 05	cat_bits1
+A DBX 5.1	00 41 00 05	cat_bits1
+A DBX 5.2	00 42 00 05	cat_bits1
+A DBX 5.3	00 43 00 05	cat_bits1
+A DBX 5.4	00 44 00 05	cat_bits1
+A DBX 5.5	00 45 00 05	cat_bits1
+A DBX 5.6	00 46 00 05	cat_bits1
+A DBX 5.7	00 47 00 05	cat_bits1
+= DBX 6.0	41 40 00 06	cat_bits1
+= DBX 6.1	41 41 00 06	cat_bits1
+= DBX 6.2	41 42 00 06	cat_bits1
+= DBX 6.3	41 43 00 06	cat_bits1
+= DBX 6.4	41 44 00 06	cat_bits1
+= DBX 6.5	41 45 00 06	cat_bits1
+= DBX 6.6	41 46 00 06	cat_bits1
+= DBX 6.7	41 47 00 06	cat_bits1
+A DIX 5.0	00 50 00 05	cat_bits1
+A DIX 5.1	00 51 00 05	cat_bits1
+A DIX 5.2	00 52 00 05	cat_bits1
+A DIX 5.3	00 53 00 05	cat_bits1
+A DIX 5.4	00 54 00 05	cat_bits1
+A DIX 5.5	00 55 00 05	cat_bits1
+A DIX 5.6	00 56 00 05	cat_bits1
+A DIX 5.7	00 57 00 05	cat_bits1
+= DIX 6.0	41 50 00 06	cat_bits1
+= DIX 6.1	41 51 00 06	cat_bits1
+= DIX 6.2	41 52 00 06	cat_bits1
+= DIX 6.3	41 53 00 06	cat_bits1
+= DIX 6.4	41 54 00 06	cat_bits1
+= DIX 6.5	41 55 00 06	cat_bits1
+= DIX 6.6	41 56 00 06	cat_bits1
+= DIX 6.7	41 57 00 06	cat_bits1
+A I 0.0	C0 00	cat_bits1
+= I 0.7	DF 00	cat_bits1
+FP I 0.2	49 12 00 00	cat_bits1
+A I 1.0	C0 01	cat_bits1
+= I 1.7	DF 01	cat_bits1
+FP I 1.2	49 12 00 01	cat_bits1
+A I 127.0	C0 7F	cat_bits1
+= I 127.7	DF 7F	cat_bits1
+FP I 127.2	49 12 00 7F	cat_bits1
+A I 128.0	00 10 00 80	cat_bits1
+= I 128.7	41 17 00 80	cat_bits1
+FP I 128.2	49 12 00 80	cat_bits1
+A I 255.0	00 10 00 FF	cat_bits1
+= I 255.7	41 17 00 FF	cat_bits1
+FP I 255.2	49 12 00 FF	cat_bits1
+A I 256.0	00 10 01 00	cat_bits1
+= I 256.7	41 17 01 00	cat_bits1
+FP I 256.2	49 12 01 00	cat_bits1
+A I 299.0	00 10 01 2B	cat_bits1
+= I 299.7	41 17 01 2B	cat_bits1
+FP I 299.2	49 12 01 2B	cat_bits1
+A Q 0.0	C0 80	cat_bits1
+= Q 0.7	DF 80	cat_bits1
+FP Q 0.2	49 22 00 00	cat_bits1
+A Q 1.0	C0 81	cat_bits1
+= Q 1.7	DF 81	cat_bits1
+FP Q 1.2	49 22 00 01	cat_bits1
+A Q 127.0	C0 FF	cat_bits1
+= Q 127.7	DF FF	cat_bits1
+FP Q 127.2	49 22 00 7F	cat_bits1
+A Q 128.0	00 20 00 80	cat_bits1
+= Q 128.7	41 27 00 80	cat_bits1
+FP Q 128.2	49 22 00 80	cat_bits1
+A Q 255.0	00 20 00 FF	cat_bits1
+= Q 255.7	41 27 00 FF	cat_bits1
+FP Q 255.2	49 22 00 FF	cat_bits1
+A Q 256.0	00 20 01 00	cat_bits1
+= Q 256.7	41 27 01 00	cat_bits1
+FP Q 256.2	49 22 01 00	cat_bits1
+A Q 299.0	00 20 01 2B	cat_bits1
+= Q 299.7	41 27 01 2B	cat_bits1
+FP Q 299.2	49 22 01 2B	cat_bits1
+A M 0.0	80 00	cat_bits1
+= M 0.7	9F 00	cat_bits1
+FP M 0.2	49 32 00 00	cat_bits1
+A M 1.0	80 01	cat_bits1
+= M 1.7	9F 01	cat_bits1
+FP M 1.2	49 32 00 01	cat_bits1
+A M 127.0	80 7F	cat_bits1
+= M 127.7	9F 7F	cat_bits1
+FP M 127.2	49 32 00 7F	cat_bits1
+A M 128.0	80 80	cat_bits1
+= M 128.7	9F 80	cat_bits1
+FP M 128.2	49 32 00 80	cat_bits1
+A M 255.0	80 FF	cat_bits1
+= M 255.7	9F FF	cat_bits1
+FP M 255.2	49 32 00 FF	cat_bits1
+A M 256.0	00 30 01 00	cat_bits1
+= M 256.7	41 37 01 00	cat_bits1
+FP M 256.2	49 32 01 00	cat_bits1
+A M 299.0	00 30 01 2B	cat_bits1
+= M 299.7	41 37 01 2B	cat_bits1
+FP M 299.2	49 32 01 2B	cat_bits1
+A L 0.0	00 60 00 00	cat_bits1
+= L 0.7	41 67 00 00	cat_bits1
+FP L 0.2	49 62 00 00	cat_bits1
+A L 1.0	00 60 00 01	cat_bits1
+= L 1.7	41 67 00 01	cat_bits1
+FP L 1.2	49 62 00 01	cat_bits1
+A L 127.0	00 60 00 7F	cat_bits1
+= L 127.7	41 67 00 7F	cat_bits1
+FP L 127.2	49 62 00 7F	cat_bits1
+A L 128.0	00 60 00 80	cat_bits1
+= L 128.7	41 67 00 80	cat_bits1
+FP L 128.2	49 62 00 80	cat_bits1
+A L 255.0	00 60 00 FF	cat_bits1
+= L 255.7	41 67 00 FF	cat_bits1
+FP L 255.2	49 62 00 FF	cat_bits1
+A L 256.0	00 60 01 00	cat_bits1
+= L 256.7	41 67 01 00	cat_bits1
+FP L 256.2	49 62 01 00	cat_bits1
+A L 299.0	00 60 01 2B	cat_bits1
+= L 299.7	41 67 01 2B	cat_bits1
+FP L 299.2	49 62 01 2B	cat_bits1
+A DBX 0.0	00 40 00 00	cat_bits1
+= DBX 0.7	41 47 00 00	cat_bits1
+FP DBX 0.2	49 42 00 00	cat_bits1
+A DBX 1.0	00 40 00 01	cat_bits1
+= DBX 1.7	41 47 00 01	cat_bits1
+FP DBX 1.2	49 42 00 01	cat_bits1
+A DBX 127.0	00 40 00 7F	cat_bits1
+= DBX 127.7	41 47 00 7F	cat_bits1
+FP DBX 127.2	49 42 00 7F	cat_bits1
+A DBX 128.0	00 40 00 80	cat_bits1
+= DBX 128.7	41 47 00 80	cat_bits1
+FP DBX 128.2	49 42 00 80	cat_bits1
+A DBX 255.0	00 40 00 FF	cat_bits1
+= DBX 255.7	41 47 00 FF	cat_bits1
+FP DBX 255.2	49 42 00 FF	cat_bits1
+A DBX 256.0	00 40 01 00	cat_bits1
+= DBX 256.7	41 47 01 00	cat_bits1
+FP DBX 256.2	49 42 01 00	cat_bits1
+A DBX 299.0	00 40 01 2B	cat_bits1
+= DBX 299.7	41 47 01 2B	cat_bits1
+FP DBX 299.2	49 42 01 2B	cat_bits1
+A DIX 0.0	00 50 00 00	cat_bits1
+= DIX 0.7	41 57 00 00	cat_bits1
+FP DIX 0.2	49 52 00 00	cat_bits1
+A DIX 1.0	00 50 00 01	cat_bits1
+= DIX 1.7	41 57 00 01	cat_bits1
+FP DIX 1.2	49 52 00 01	cat_bits1
+A DIX 127.0	00 50 00 7F	cat_bits1
+= DIX 127.7	41 57 00 7F	cat_bits1
+FP DIX 127.2	49 52 00 7F	cat_bits1
+A DIX 128.0	00 50 00 80	cat_bits1
+= DIX 128.7	41 57 00 80	cat_bits1
+FP DIX 128.2	49 52 00 80	cat_bits1
+A DIX 255.0	00 50 00 FF	cat_bits1
+= DIX 255.7	41 57 00 FF	cat_bits1
+FP DIX 255.2	49 52 00 FF	cat_bits1
+A DIX 256.0	00 50 01 00	cat_bits1
+= DIX 256.7	41 57 01 00	cat_bits1
+FP DIX 256.2	49 52 01 00	cat_bits1
+A DIX 299.0	00 50 01 2B	cat_bits1
+= DIX 299.7	41 57 01 2B	cat_bits1
+FP DIX 299.2	49 52 01 2B	cat_bits1
+A I 511.0	00 10 01 FF	cat_bits1
+ON I 511.5	01 95 01 FF	cat_bits1
+= I 511.7	41 17 01 FF	cat_bits1
+FP I 511.2	49 12 01 FF	cat_bits1
+A I 4095.0	00 10 0F FF	cat_bits1
+ON I 4095.5	01 95 0F FF	cat_bits1
+= I 4095.7	41 17 0F FF	cat_bits1
+FP I 4095.2	49 12 0F FF	cat_bits1
+A I 65535.0	00 10 FF FF	cat_bits1
+ON I 65535.5	01 95 FF FF	cat_bits1
+= I 65535.7	41 17 FF FF	cat_bits1
+FP I 65535.2	49 12 FF FF	cat_bits1
+A Q 511.0	00 20 01 FF	cat_bits1
+ON Q 511.5	01 A5 01 FF	cat_bits1
+= Q 511.7	41 27 01 FF	cat_bits1
+FP Q 511.2	49 22 01 FF	cat_bits1
+A Q 4095.0	00 20 0F FF	cat_bits1
+ON Q 4095.5	01 A5 0F FF	cat_bits1
+= Q 4095.7	41 27 0F FF	cat_bits1
+FP Q 4095.2	49 22 0F FF	cat_bits1
+A Q 65535.0	00 20 FF FF	cat_bits1
+ON Q 65535.5	01 A5 FF FF	cat_bits1
+= Q 65535.7	41 27 FF FF	cat_bits1
+FP Q 65535.2	49 22 FF FF	cat_bits1
+A M 511.0	00 30 01 FF	cat_bits1
+ON M 511.5	01 B5 01 FF	cat_bits1
+= M 511.7	41 37 01 FF	cat_bits1
+FP M 511.2	49 32 01 FF	cat_bits1
+A M 4095.0	00 30 0F FF	cat_bits1
+ON M 4095.5	01 B5 0F FF	cat_bits1
+= M 4095.7	41 37 0F FF	cat_bits1
+FP M 4095.2	49 32 0F FF	cat_bits1
+A M 65535.0	00 30 FF FF	cat_bits1
+ON M 65535.5	01 B5 FF FF	cat_bits1
+= M 65535.7	41 37 FF FF	cat_bits1
+FP M 65535.2	49 32 FF FF	cat_bits1
+A DBX 511.0	00 40 01 FF	cat_bits1
+ON DBX 511.5	01 C5 01 FF	cat_bits1
+= DBX 511.7	41 47 01 FF	cat_bits1
+FP DBX 511.2	49 42 01 FF	cat_bits1
+A DBX 4095.0	00 40 0F FF	cat_bits1
+ON DBX 4095.5	01 C5 0F FF	cat_bits1
+= DBX 4095.7	41 47 0F FF	cat_bits1
+FP DBX 4095.2	49 42 0F FF	cat_bits1
+A DBX65535.0	00 40 FF FF	cat_bits1
+ON DBX65535.5	01 C5 FF FF	cat_bits1
+= DBX65535.7	41 47 FF FF	cat_bits1
+FP DBX65535.2	49 42 FF FF	cat_bits1
+A DIX 511.0	00 50 01 FF	cat_bits1
+ON DIX 511.5	01 D5 01 FF	cat_bits1
+= DIX 511.7	41 57 01 FF	cat_bits1
+FP DIX 511.2	49 52 01 FF	cat_bits1
+A DIX 4095.0	00 50 0F FF	cat_bits1
+ON DIX 4095.5	01 D5 0F FF	cat_bits1
+= DIX 4095.7	41 57 0F FF	cat_bits1
+FP DIX 4095.2	49 52 0F FF	cat_bits1
+A DIX65535.0	00 50 FF FF	cat_bits1
+ON DIX65535.5	01 D5 FF FF	cat_bits1
+= DIX65535.7	41 57 FF FF	cat_bits1
+FP DIX65535.2	49 52 FF FF	cat_bits1
+A L 1023.0	00 60 03 FF	cat_bits1
+ON L 1023.5	01 E5 03 FF	cat_bits1
+= L 1023.7	41 67 03 FF	cat_bits1
+FP L 1023.2	49 62 03 FF	cat_bits1
+A L 4095.0	00 60 0F FF	cat_bits1
+ON L 4095.5	01 E5 0F FF	cat_bits1
+= L 4095.7	41 67 0F FF	cat_bits1
+FP L 4095.2	49 62 0F FF	cat_bits1
+A I 256.3	00 13 01 00	cat_bits1
+AN I 256.3	00 93 01 00	cat_bits1
+O I 256.3	01 13 01 00	cat_bits1
+ON I 256.3	01 93 01 00	cat_bits1
+X I 256.3	05 13 01 00	cat_bits1
+XN I 256.3	05 93 01 00	cat_bits1
+= I 256.3	41 13 01 00	cat_bits1
+S I 256.3	09 13 01 00	cat_bits1
+R I 256.3	09 93 01 00	cat_bits1
+FP I 256.3	49 13 01 00	cat_bits1
+FN I 256.3	49 93 01 00	cat_bits1
+A M 256.3	00 33 01 00	cat_bits1
+AN M 256.3	00 B3 01 00	cat_bits1
+O M 256.3	01 33 01 00	cat_bits1
+ON M 256.3	01 B3 01 00	cat_bits1
+X M 256.3	05 33 01 00	cat_bits1
+XN M 256.3	05 B3 01 00	cat_bits1
+= M 256.3	41 33 01 00	cat_bits1
+S M 256.3	09 33 01 00	cat_bits1
+R M 256.3	09 B3 01 00	cat_bits1
+FP M 256.3	49 33 01 00	cat_bits1
+FN M 256.3	49 B3 01 00	cat_bits1
+A I 4095.6	00 16 0F FF	cat_bits1
+AN I 4095.6	00 96 0F FF	cat_bits1
+O I 4095.6	01 16 0F FF	cat_bits1
+ON I 4095.6	01 96 0F FF	cat_bits1
+X I 4095.6	05 16 0F FF	cat_bits1
+XN I 4095.6	05 96 0F FF	cat_bits1
+= I 4095.6	41 16 0F FF	cat_bits1
+S I 4095.6	09 16 0F FF	cat_bits1
+R I 4095.6	09 96 0F FF	cat_bits1
+FP I 4095.6	49 16 0F FF	cat_bits1
+FN I 4095.6	49 96 0F FF	cat_bits1
+A L 299.6	00 66 01 2B	cat_bits1
+AN L 299.6	00 E6 01 2B	cat_bits1
+O L 299.6	01 66 01 2B	cat_bits1
+ON L 299.6	01 E6 01 2B	cat_bits1
+X L 299.6	05 66 01 2B	cat_bits1
+XN L 299.6	05 E6 01 2B	cat_bits1
+= L 299.6	41 66 01 2B	cat_bits1
+S L 299.6	09 66 01 2B	cat_bits1
+R L 299.6	09 E6 01 2B	cat_bits1
+FP L 299.6	49 66 01 2B	cat_bits1
+FN L 299.6	49 E6 01 2B	cat_bits1
+A T 0	F8 00	cat_bits1
+A T 1	F8 01	cat_bits1
+AN T 0	FC 00	cat_bits1
+AN T 1	FC 01	cat_bits1
+O T 0	F9 00	cat_bits1
+O T 1	F9 01	cat_bits1
+ON T 0	FD 00	cat_bits1
+ON T 1	FD 01	cat_bits1
+X T 0	FB E4 00 00	cat_bits1
+X T 1	FB E4 00 01	cat_bits1
+XN T 0	FB E5 00 00	cat_bits1
+XN T 1	FB E5 00 01	cat_bits1
+A C 0	B8 00	cat_bits1
+A C 1	B8 01	cat_bits1
+AN C 0	BC 00	cat_bits1
+AN C 1	BC 01	cat_bits1
+O C 0	B9 00	cat_bits1
+O C 1	B9 01	cat_bits1
+ON C 0	BD 00	cat_bits1
+ON C 1	BD 01	cat_bits1
+X C 0	FB F4 00 00	cat_bits1
+X C 1	FB F4 00 01	cat_bits1
+XN C 0	FB F5 00 00	cat_bits1
+XN C 1	FB F5 00 01	cat_bits1
+A T 2	F8 02	cat_bits1
+A T 127	F8 7F	cat_bits1
+A T 128	F8 80	cat_bits1
+A T 255	F8 FF	cat_bits1
+A C 2	B8 02	cat_bits1
+A C 127	B8 7F	cat_bits1
+A C 128	B8 80	cat_bits1
+A C 255	B8 FF	cat_bits1
+A T 256	FB E0 01 00	cat_bits1
+XN T 256	FB E5 01 00	cat_bits1
+A T 511	FB E0 01 FF	cat_bits1
+XN T 511	FB E5 01 FF	cat_bits1
+A T 2047	FB E0 07 FF	cat_bits1
+XN T 2047	FB E5 07 FF	cat_bits1
+A C 256	FB F0 01 00	cat_bits1
+XN C 256	FB F5 01 00	cat_bits1
+A C 511	FB F0 01 FF	cat_bits1
+XN C 511	FB F5 01 FF	cat_bits1
+A C 2047	FB F0 07 FF	cat_bits1
+XN C 2047	FB F5 07 FF	cat_bits1
+A( | A I 1.0 | )	BA 00 C0 01 BF 00	cat_bits1
+AN( | A I 1.0 | )	FF F1 C0 01 BF 00	cat_bits1
+O( | A I 1.0 | )	BB 00 C0 01 BF 00	cat_bits1
+ON( | A I 1.0 | )	FF F3 C0 01 BF 00	cat_bits1
+X( | A I 1.0 | )	FF F4 C0 01 BF 00	cat_bits1
+XN( | A I 1.0 | )	FF F5 C0 01 BF 00	cat_bits1
+O	FB 00	cat_bits1
+NOT	68 2D	cat_bits1
+SET	68 1D	cat_bits1
+CLR	68 1C	cat_bits1
+SAVE	68 2C	cat_bits1
+A I 1.0 | O | A I 1.1	C0 01 FB 00 C1 01	cat_bits1
+A I [MD 2]	51 31 00 02	cat_bits1
+A I [MD 300]	51 31 01 2C	cat_bits1
+A I [DBD 0]	51 41 00 00	cat_bits1
+A I [DBD 300]	51 41 01 2C	cat_bits1
+A I [DID 4]	51 51 00 04	cat_bits1
+A I [DID 300]	51 51 01 2C	cat_bits1
+A I [LD 0]	51 61 00 00	cat_bits1
+A I [LD 200]	51 61 00 C8	cat_bits1
+A I [MD 2]	51 31 00 02	cat_bits1
+A Q [MD 2]	51 32 00 02	cat_bits1
+A M [MD 2]	51 33 00 02	cat_bits1
+A L [MD 2]	51 36 00 02	cat_bits1
+A DBX [MD 2]	51 34 00 02	cat_bits1
+A DIX [MD 2]	51 35 00 02	cat_bits1
+= I [LD 4]	59 61 00 04	cat_bits1
+= Q [LD 4]	59 62 00 04	cat_bits1
+= M [LD 4]	59 63 00 04	cat_bits1
+= L [LD 4]	59 66 00 04	cat_bits1
+= DBX [LD 4]	59 64 00 04	cat_bits1
+= DIX [LD 4]	59 65 00 04	cat_bits1
+A M [MD 2]	51 33 00 02	cat_bits1
+AN M [MD 2]	51 B3 00 02	cat_bits1
+O M [MD 2]	51 3B 00 02	cat_bits1
+ON M [MD 2]	51 BB 00 02	cat_bits1
+X M [MD 2]	58 33 00 02	cat_bits1
+XN M [MD 2]	58 B3 00 02	cat_bits1
+= M [MD 2]	59 33 00 02	cat_bits1
+S M [MD 2]	58 3B 00 02	cat_bits1
+R M [MD 2]	58 BB 00 02	cat_bits1
+FP M [MD 2]	59 3B 00 02	cat_bits1
+FN M [MD 2]	59 BB 00 02	cat_bits1
+A DBX [DID 8]	51 54 00 08	cat_bits1
+AN DBX [DID 8]	51 D4 00 08	cat_bits1
+O DBX [DID 8]	51 5C 00 08	cat_bits1
+ON DBX [DID 8]	51 DC 00 08	cat_bits1
+X DBX [DID 8]	58 54 00 08	cat_bits1
+XN DBX [DID 8]	58 D4 00 08	cat_bits1
+= DBX [DID 8]	59 54 00 08	cat_bits1
+S DBX [DID 8]	58 5C 00 08	cat_bits1
+R DBX [DID 8]	58 DC 00 08	cat_bits1
+FP DBX [DID 8]	59 5C 00 08	cat_bits1
+FN DBX [DID 8]	59 DC 00 08	cat_bits1
+A T [MW 2]	BF 30 00 02	cat_bits1
+ON T [MW 2]	BF 33 00 02	cat_bits1
+A C [MW 2]	BF B0 00 02	cat_bits1
+ON C [MW 2]	BF B3 00 02	cat_bits1
+A T [DBW 4]	BF 40 00 04	cat_bits1
+A T [DIW 6]	BF 50 00 06	cat_bits1
+A T [LW 8]	BF 60 00 08	cat_bits1
+A T [MW 300]	BF 30 01 2C	cat_bits1
+A I [AR1,P#1.3]	79 10 00 0B	cat_bits1
+A Q [AR1,P#1.3]	79 20 00 0B	cat_bits1
+A M [AR1,P#1.3]	79 30 00 0B	cat_bits1
+A L [AR1,P#1.3]	79 60 00 0B	cat_bits1
+A DBX [AR1,P#1.3]	79 40 00 0B	cat_bits1
+A DIX [AR1,P#1.3]	79 50 00 0B	cat_bits1
+A I [AR2,P#1.3]	79 18 00 0B	cat_bits1
+A Q [AR2,P#1.3]	79 28 00 0B	cat_bits1
+A M [AR2,P#1.3]	79 38 00 0B	cat_bits1
+A L [AR2,P#1.3]	79 68 00 0B	cat_bits1
+A DBX [AR2,P#1.3]	79 48 00 0B	cat_bits1
+A DIX [AR2,P#1.3]	79 58 00 0B	cat_bits1
+A I [AR1,P#1.3]	79 10 00 0B	cat_bits1
+AN I [AR1,P#1.3]	79 11 00 0B	cat_bits1
+O I [AR1,P#1.3]	79 12 00 0B	cat_bits1
+ON I [AR1,P#1.3]	79 13 00 0B	cat_bits1
+X I [AR1,P#1.3]	79 14 00 0B	cat_bits1
+XN I [AR1,P#1.3]	79 15 00 0B	cat_bits1
+= I [AR1,P#1.3]	79 92 00 0B	cat_bits1
+S I [AR1,P#1.3]	79 90 00 0B	cat_bits1
+R I [AR1,P#1.3]	79 91 00 0B	cat_bits1
+FP I [AR1,P#1.3]	79 94 00 0B	cat_bits1
+FN I [AR1,P#1.3]	79 95 00 0B	cat_bits1
+A DIX [AR2,P#2.1]	79 58 00 11	cat_bits1
+AN DIX [AR2,P#2.1]	79 59 00 11	cat_bits1
+O DIX [AR2,P#2.1]	79 5A 00 11	cat_bits1
+ON DIX [AR2,P#2.1]	79 5B 00 11	cat_bits1
+X DIX [AR2,P#2.1]	79 5C 00 11	cat_bits1
+XN DIX [AR2,P#2.1]	79 5D 00 11	cat_bits1
+= DIX [AR2,P#2.1]	79 DA 00 11	cat_bits1
+S DIX [AR2,P#2.1]	79 D8 00 11	cat_bits1
+R DIX [AR2,P#2.1]	79 D9 00 11	cat_bits1
+FP DIX [AR2,P#2.1]	79 DC 00 11	cat_bits1
+FN DIX [AR2,P#2.1]	79 DD 00 11	cat_bits1
+A M [AR1,P#0.0]	79 30 00 00	cat_bits1
+A M [AR1,P#1.3]	79 30 00 0B	cat_bits1
+A M [AR1,P#255.7]	79 30 07 FF	cat_bits1
+A M [AR1,P#256.0]	79 30 08 00	cat_bits1
+A M [AR1,P#4095.7]	79 30 7F FF	cat_bits1
+A M [AR1,P#8191.7]	79 30 FF FF	cat_bits1
+A M [AR2,P#0.0]	79 38 00 00	cat_bits1
+A M [AR2,P#1.3]	79 38 00 0B	cat_bits1
+A M [AR2,P#255.7]	79 38 07 FF	cat_bits1
+A M [AR2,P#256.0]	79 38 08 00	cat_bits1
+A M [AR2,P#4095.7]	79 38 7F FF	cat_bits1
+A M [AR2,P#8191.7]	79 38 FF FF	cat_bits1
+A [AR1,P#1.3]	FB 10 00 0B	cat_bits1
+AN [AR1,P#1.3]	FB 11 00 0B	cat_bits1
+O [AR1,P#1.3]	FB 12 00 0B	cat_bits1
+ON [AR1,P#1.3]	FB 13 00 0B	cat_bits1
+X [AR1,P#1.3]	FB 14 00 0B	cat_bits1
+XN [AR1,P#1.3]	FB 15 00 0B	cat_bits1
+= [AR1,P#1.3]	FB 22 00 0B	cat_bits1
+S [AR1,P#1.3]	FB 20 00 0B	cat_bits1
+R [AR1,P#1.3]	FB 21 00 0B	cat_bits1
+FP [AR1,P#1.3]	FB 24 00 0B	cat_bits1
+FN [AR1,P#1.3]	FB 25 00 0B	cat_bits1
+A [AR2,P#1.3]	FB 18 00 0B	cat_bits1
+AN [AR2,P#1.3]	FB 19 00 0B	cat_bits1
+O [AR2,P#1.3]	FB 1A 00 0B	cat_bits1
+ON [AR2,P#1.3]	FB 1B 00 0B	cat_bits1
+X [AR2,P#1.3]	FB 1C 00 0B	cat_bits1
+XN [AR2,P#1.3]	FB 1D 00 0B	cat_bits1
+= [AR2,P#1.3]	FB 2A 00 0B	cat_bits1
+S [AR2,P#1.3]	FB 28 00 0B	cat_bits1
+R [AR2,P#1.3]	FB 29 00 0B	cat_bits1
+FP [AR2,P#1.3]	FB 2C 00 0B	cat_bits1
+FN [AR2,P#1.3]	FB 2D 00 0B	cat_bits1
+A [AR1,P#0.0]	FB 10 00 00	cat_bits1
+A [AR1,P#1.3]	FB 10 00 0B	cat_bits1
+A [AR1,P#255.7]	FB 10 07 FF	cat_bits1
+A [AR1,P#256.0]	FB 10 08 00	cat_bits1
+A [AR1,P#4095.7]	FB 10 7F FF	cat_bits1
+A [AR1,P#8191.7]	FB 10 FF FF	cat_bits1
+L IB 6	4A 06	cat_lt1
+L IW 6	52 06	cat_lt1
+L ID 6	5A 06	cat_lt1
+L QB 6	4A 86	cat_lt1
+L QW 6	52 86	cat_lt1
+L QD 6	5A 86	cat_lt1
+L MB 6	0A 06	cat_lt1
+L MW 6	12 06	cat_lt1
+L MD 6	1A 06	cat_lt1
+L LB 6	7E 61 00 06	cat_lt1
+L LW 6	7E 62 00 06	cat_lt1
+L LD 6	7E 63 00 06	cat_lt1
+L DBB 6	7E 41 00 06	cat_lt1
+L DBW 6	7E 42 00 06	cat_lt1
+L DBD 6	7E 43 00 06	cat_lt1
+L DIB 6	7E 51 00 06	cat_lt1
+L DIW 6	7E 52 00 06	cat_lt1
+L DID 6	7E 53 00 06	cat_lt1
+L PIB 6	7E 01 00 06	cat_lt1
+L PIW 6	7E 02 00 06	cat_lt1
+L PID 6	7E 03 00 06	cat_lt1
+T IB 6	4B 06	cat_lt1
+T IW 6	53 06	cat_lt1
+T ID 6	5B 06	cat_lt1
+T QB 6	4B 86	cat_lt1
+T QW 6	53 86	cat_lt1
+T QD 6	5B 86	cat_lt1
+T MB 6	0B 06	cat_lt1
+T MW 6	13 06	cat_lt1
+T MD 6	1B 06	cat_lt1
+T LB 6	7E 65 00 06	cat_lt1
+T LW 6	7E 66 00 06	cat_lt1
+T LD 6	7E 67 00 06	cat_lt1
+T DBB 6	7E 45 00 06	cat_lt1
+T DBW 6	7E 46 00 06	cat_lt1
+T DBD 6	7E 47 00 06	cat_lt1
+T DIB 6	7E 55 00 06	cat_lt1
+T DIW 6	7E 56 00 06	cat_lt1
+T DID 6	7E 57 00 06	cat_lt1
+T PQB 6	7E 05 00 06	cat_lt1
+T PQW 6	7E 06 00 06	cat_lt1
+T PQD 6	7E 07 00 06	cat_lt1
+L IB 0	4A 00	cat_lt1
+T IW 0	53 00	cat_lt1
+L ID 0	5A 00	cat_lt1
+L IB 1	4A 01	cat_lt1
+T IW 1	53 01	cat_lt1
+L ID 1	5A 01	cat_lt1
+L IB 127	4A 7F	cat_lt1
+T IW 127	53 7F	cat_lt1
+L ID 127	5A 7F	cat_lt1
+L IB 128	7E 11 00 80	cat_lt1
+T IW 128	7E 16 00 80	cat_lt1
+L ID 128	7E 13 00 80	cat_lt1
+L IB 255	7E 11 00 FF	cat_lt1
+T IW 255	7E 16 00 FF	cat_lt1
+L ID 255	7E 13 00 FF	cat_lt1
+L IB 256	7E 11 01 00	cat_lt1
+T IW 256	7E 16 01 00	cat_lt1
+L ID 256	7E 13 01 00	cat_lt1
+L IB 296	7E 11 01 28	cat_lt1
+T IW 296	7E 16 01 28	cat_lt1
+L ID 296	7E 13 01 28	cat_lt1
+L QB 0	4A 80	cat_lt1
+T QW 0	53 80	cat_lt1
+L QD 0	5A 80	cat_lt1
+L QB 1	4A 81	cat_lt1
+T QW 1	53 81	cat_lt1
+L QD 1	5A 81	cat_lt1
+L QB 127	4A FF	cat_lt1
+T QW 127	53 FF	cat_lt1
+L QD 127	5A FF	cat_lt1
+L QB 128	7E 21 00 80	cat_lt1
+T QW 128	7E 26 00 80	cat_lt1
+L QD 128	7E 23 00 80	cat_lt1
+L QB 255	7E 21 00 FF	cat_lt1
+T QW 255	7E 26 00 FF	cat_lt1
+L QD 255	7E 23 00 FF	cat_lt1
+L QB 256	7E 21 01 00	cat_lt1
+T QW 256	7E 26 01 00	cat_lt1
+L QD 256	7E 23 01 00	cat_lt1
+L QB 296	7E 21 01 28	cat_lt1
+T QW 296	7E 26 01 28	cat_lt1
+L QD 296	7E 23 01 28	cat_lt1
+L MB 0	0A 00	cat_lt1
+T MW 0	13 00	cat_lt1
+L MD 0	1A 00	cat_lt1
+L MB 1	0A 01	cat_lt1
+T MW 1	13 01	cat_lt1
+L MD 1	1A 01	cat_lt1
+L MB 127	0A 7F	cat_lt1
+T MW 127	13 7F	cat_lt1
+L MD 127	1A 7F	cat_lt1
+L MB 128	0A 80	cat_lt1
+T MW 128	13 80	cat_lt1
+L MD 128	1A 80	cat_lt1
+L MB 255	0A FF	cat_lt1
+T MW 255	13 FF	cat_lt1
+L MD 255	1A FF	cat_lt1
+L MB 256	7E 31 01 00	cat_lt1
+T MW 256	7E 36 01 00	cat_lt1
+L MD 256	7E 33 01 00	cat_lt1
+L MB 296	7E 31 01 28	cat_lt1
+T MW 296	7E 36 01 28	cat_lt1
+L MD 296	7E 33 01 28	cat_lt1
+L LB 0	7E 61 00 00	cat_lt1
+T LW 0	7E 66 00 00	cat_lt1
+L LD 0	7E 63 00 00	cat_lt1
+L LB 1	7E 61 00 01	cat_lt1
+T LW 1	7E 66 00 01	cat_lt1
+L LD 1	7E 63 00 01	cat_lt1
+L LB 127	7E 61 00 7F	cat_lt1
+T LW 127	7E 66 00 7F	cat_lt1
+L LD 127	7E 63 00 7F	cat_lt1
+L LB 128	7E 61 00 80	cat_lt1
+T LW 128	7E 66 00 80	cat_lt1
+L LD 128	7E 63 00 80	cat_lt1
+L LB 255	7E 61 00 FF	cat_lt1
+T LW 255	7E 66 00 FF	cat_lt1
+L LD 255	7E 63 00 FF	cat_lt1
+L LB 256	7E 61 01 00	cat_lt1
+T LW 256	7E 66 01 00	cat_lt1
+L LD 256	7E 63 01 00	cat_lt1
+L LB 296	7E 61 01 28	cat_lt1
+T LW 296	7E 66 01 28	cat_lt1
+L LD 296	7E 63 01 28	cat_lt1
+L DBB 0	7E 41 00 00	cat_lt1
+T DBW 0	7E 46 00 00	cat_lt1
+L DBD 0	7E 43 00 00	cat_lt1
+L DBB 1	7E 41 00 01	cat_lt1
+T DBW 1	7E 46 00 01	cat_lt1
+L DBD 1	7E 43 00 01	cat_lt1
+L DBB 127	7E 41 00 7F	cat_lt1
+T DBW 127	7E 46 00 7F	cat_lt1
+L DBD 127	7E 43 00 7F	cat_lt1
+L DBB 128	7E 41 00 80	cat_lt1
+T DBW 128	7E 46 00 80	cat_lt1
+L DBD 128	7E 43 00 80	cat_lt1
+L DBB 255	7E 41 00 FF	cat_lt1
+T DBW 255	7E 46 00 FF	cat_lt1
+L DBD 255	7E 43 00 FF	cat_lt1
+L DBB 256	7E 41 01 00	cat_lt1
+T DBW 256	7E 46 01 00	cat_lt1
+L DBD 256	7E 43 01 00	cat_lt1
+L DBB 296	7E 41 01 28	cat_lt1
+T DBW 296	7E 46 01 28	cat_lt1
+L DBD 296	7E 43 01 28	cat_lt1
+L DIB 0	7E 51 00 00	cat_lt1
+T DIW 0	7E 56 00 00	cat_lt1
+L DID 0	7E 53 00 00	cat_lt1
+L DIB 1	7E 51 00 01	cat_lt1
+T DIW 1	7E 56 00 01	cat_lt1
+L DID 1	7E 53 00 01	cat_lt1
+L DIB 127	7E 51 00 7F	cat_lt1
+T DIW 127	7E 56 00 7F	cat_lt1
+L DID 127	7E 53 00 7F	cat_lt1
+L DIB 128	7E 51 00 80	cat_lt1
+T DIW 128	7E 56 00 80	cat_lt1
+L DID 128	7E 53 00 80	cat_lt1
+L DIB 255	7E 51 00 FF	cat_lt1
+T DIW 255	7E 56 00 FF	cat_lt1
+L DID 255	7E 53 00 FF	cat_lt1
+L DIB 256	7E 51 01 00	cat_lt1
+T DIW 256	7E 56 01 00	cat_lt1
+L DID 256	7E 53 01 00	cat_lt1
+L DIB 296	7E 51 01 28	cat_lt1
+T DIW 296	7E 56 01 28	cat_lt1
+L DID 296	7E 53 01 28	cat_lt1
+L PIB 0	7E 01 00 00	cat_lt1
+T PQW 0	7E 06 00 00	cat_lt1
+L PID 0	7E 03 00 00	cat_lt1
+L PIB 1	7E 01 00 01	cat_lt1
+T PQW 1	7E 06 00 01	cat_lt1
+L PID 1	7E 03 00 01	cat_lt1
+L PIB 127	7E 01 00 7F	cat_lt1
+T PQW 127	7E 06 00 7F	cat_lt1
+L PID 127	7E 03 00 7F	cat_lt1
+L PIB 128	7E 01 00 80	cat_lt1
+T PQW 128	7E 06 00 80	cat_lt1
+L PID 128	7E 03 00 80	cat_lt1
+L PIB 255	7E 01 00 FF	cat_lt1
+T PQW 255	7E 06 00 FF	cat_lt1
+L PID 255	7E 03 00 FF	cat_lt1
+L PIB 256	7E 01 01 00	cat_lt1
+T PQW 256	7E 06 01 00	cat_lt1
+L PID 256	7E 03 01 00	cat_lt1
+L PIB 296	7E 01 01 28	cat_lt1
+T PQW 296	7E 06 01 28	cat_lt1
+L PID 296	7E 03 01 28	cat_lt1
+L IB 508	7E 11 01 FC	cat_lt1
+L IW 508	7E 12 01 FC	cat_lt1
+L ID 508	7E 13 01 FC	cat_lt1
+T IB 508	7E 15 01 FC	cat_lt1
+T IW 508	7E 16 01 FC	cat_lt1
+T ID 508	7E 17 01 FC	cat_lt1
+L IB 4092	7E 11 0F FC	cat_lt1
+L IW 4092	7E 12 0F FC	cat_lt1
+L ID 4092	7E 13 0F FC	cat_lt1
+T IB 4092	7E 15 0F FC	cat_lt1
+T IW 4092	7E 16 0F FC	cat_lt1
+T ID 4092	7E 17 0F FC	cat_lt1
+L IB 65532	7E 11 FF FC	cat_lt1
+L IW 65532	7E 12 FF FC	cat_lt1
+L ID 65532	7E 13 FF FC	cat_lt1
+T IB 65532	7E 15 FF FC	cat_lt1
+T IW 65532	7E 16 FF FC	cat_lt1
+T ID 65532	7E 17 FF FC	cat_lt1
+L QB 508	7E 21 01 FC	cat_lt1
+L QW 508	7E 22 01 FC	cat_lt1
+L QD 508	7E 23 01 FC	cat_lt1
+T QB 508	7E 25 01 FC	cat_lt1
+T QW 508	7E 26 01 FC	cat_lt1
+T QD 508	7E 27 01 FC	cat_lt1
+L QB 4092	7E 21 0F FC	cat_lt1
+L QW 4092	7E 22 0F FC	cat_lt1
+L QD 4092	7E 23 0F FC	cat_lt1
+T QB 4092	7E 25 0F FC	cat_lt1
+T QW 4092	7E 26 0F FC	cat_lt1
+T QD 4092	7E 27 0F FC	cat_lt1
+L QB 65532	7E 21 FF FC	cat_lt1
+L QW 65532	7E 22 FF FC	cat_lt1
+L QD 65532	7E 23 FF FC	cat_lt1
+T QB 65532	7E 25 FF FC	cat_lt1
+T QW 65532	7E 26 FF FC	cat_lt1
+T QD 65532	7E 27 FF FC	cat_lt1
+L MB 508	7E 31 01 FC	cat_lt1
+L MW 508	7E 32 01 FC	cat_lt1
+L MD 508	7E 33 01 FC	cat_lt1
+T MB 508	7E 35 01 FC	cat_lt1
+T MW 508	7E 36 01 FC	cat_lt1
+T MD 508	7E 37 01 FC	cat_lt1
+L MB 4092	7E 31 0F FC	cat_lt1
+L MW 4092	7E 32 0F FC	cat_lt1
+L MD 4092	7E 33 0F FC	cat_lt1
+T MB 4092	7E 35 0F FC	cat_lt1
+T MW 4092	7E 36 0F FC	cat_lt1
+T MD 4092	7E 37 0F FC	cat_lt1
+L MB 65532	7E 31 FF FC	cat_lt1
+L MW 65532	7E 32 FF FC	cat_lt1
+L MD 65532	7E 33 FF FC	cat_lt1
+T MB 65532	7E 35 FF FC	cat_lt1
+T MW 65532	7E 36 FF FC	cat_lt1
+T MD 65532	7E 37 FF FC	cat_lt1
+L DBB 508	7E 41 01 FC	cat_lt1
+L DBW 508	7E 42 01 FC	cat_lt1
+L DBD 508	7E 43 01 FC	cat_lt1
+T DBB 508	7E 45 01 FC	cat_lt1
+T DBW 508	7E 46 01 FC	cat_lt1
+T DBD 508	7E 47 01 FC	cat_lt1
+L DBB 4092	7E 41 0F FC	cat_lt1
+L DBW 4092	7E 42 0F FC	cat_lt1
+L DBD 4092	7E 43 0F FC	cat_lt1
+T DBB 4092	7E 45 0F FC	cat_lt1
+T DBW 4092	7E 46 0F FC	cat_lt1
+T DBD 4092	7E 47 0F FC	cat_lt1
+L DBB65532	7E 41 FF FC	cat_lt1
+L DBW65532	7E 42 FF FC	cat_lt1
+L DBD65532	7E 43 FF FC	cat_lt1
+T DBB65532	7E 45 FF FC	cat_lt1
+T DBW65532	7E 46 FF FC	cat_lt1
+T DBD65532	7E 47 FF FC	cat_lt1
+L DIB 508	7E 51 01 FC	cat_lt1
+L DIW 508	7E 52 01 FC	cat_lt1
+L DID 508	7E 53 01 FC	cat_lt1
+T DIB 508	7E 55 01 FC	cat_lt1
+T DIW 508	7E 56 01 FC	cat_lt1
+T DID 508	7E 57 01 FC	cat_lt1
+L DIB 4092	7E 51 0F FC	cat_lt1
+L DIW 4092	7E 52 0F FC	cat_lt1
+L DID 4092	7E 53 0F FC	cat_lt1
+T DIB 4092	7E 55 0F FC	cat_lt1
+T DIW 4092	7E 56 0F FC	cat_lt1
+T DID 4092	7E 57 0F FC	cat_lt1
+L DIB65532	7E 51 FF FC	cat_lt1
+L DIW65532	7E 52 FF FC	cat_lt1
+L DID65532	7E 53 FF FC	cat_lt1
+T DIB65532	7E 55 FF FC	cat_lt1
+T DIW65532	7E 56 FF FC	cat_lt1
+T DID65532	7E 57 FF FC	cat_lt1
+L PIB 508	7E 01 01 FC	cat_lt1
+L PIW 508	7E 02 01 FC	cat_lt1
+L PID 508	7E 03 01 FC	cat_lt1
+T PQB 508	7E 05 01 FC	cat_lt1
+T PQW 508	7E 06 01 FC	cat_lt1
+T PQD 508	7E 07 01 FC	cat_lt1
+L PIB 4092	7E 01 0F FC	cat_lt1
+L PIW 4092	7E 02 0F FC	cat_lt1
+L PID 4092	7E 03 0F FC	cat_lt1
+T PQB 4092	7E 05 0F FC	cat_lt1
+T PQW 4092	7E 06 0F FC	cat_lt1
+T PQD 4092	7E 07 0F FC	cat_lt1
+L PIB65532	7E 01 FF FC	cat_lt1
+L PIW65532	7E 02 FF FC	cat_lt1
+L PID65532	7E 03 FF FC	cat_lt1
+T PQB65532	7E 05 FF FC	cat_lt1
+T PQW65532	7E 06 FF FC	cat_lt1
+T PQD65532	7E 07 FF FC	cat_lt1
+L LB 1020	7E 61 03 FC	cat_lt1
+L LW 1020	7E 62 03 FC	cat_lt1
+L LD 1020	7E 63 03 FC	cat_lt1
+T LB 1020	7E 65 03 FC	cat_lt1
+T LW 1020	7E 66 03 FC	cat_lt1
+T LD 1020	7E 67 03 FC	cat_lt1
+L LB 4092	7E 61 0F FC	cat_lt1
+L LW 4092	7E 62 0F FC	cat_lt1
+L LD 4092	7E 63 0F FC	cat_lt1
+T LB 4092	7E 65 0F FC	cat_lt1
+T LW 4092	7E 66 0F FC	cat_lt1
+T LD 4092	7E 67 0F FC	cat_lt1
+L MW [MD 2]	BB 33 00 02	cat_lt1
+L MW [MD 300]	BB 33 01 2C	cat_lt1
+L MW [DBD 0]	BB 43 00 00	cat_lt1
+L MW [DBD 300]	BB 43 01 2C	cat_lt1
+L MW [DID 4]	BB 53 00 04	cat_lt1
+L MW [DID 300]	BB 53 01 2C	cat_lt1
+L MW [LD 0]	BB 63 00 00	cat_lt1
+L MW [LD 200]	BB 63 00 C8	cat_lt1
+T DBD [MD 2]	BB BC 00 02	cat_lt1
+T DBD [MD 300]	BB BC 01 2C	cat_lt1
+T DBD [DBD 0]	BB CC 00 00	cat_lt1
+T DBD [DBD 300]	BB CC 01 2C	cat_lt1
+T DBD [DID 4]	BB DC 00 04	cat_lt1
+T DBD [DID 300]	BB DC 01 2C	cat_lt1
+T DBD [LD 0]	BB EC 00 00	cat_lt1
+T DBD [LD 200]	BB EC 00 C8	cat_lt1
+L IB [MD 2]	BA 31 00 02	cat_lt1
+L IW [MD 2]	BB 31 00 02	cat_lt1
+L ID [MD 2]	BB 39 00 02	cat_lt1
+L QB [MD 2]	BA 32 00 02	cat_lt1
+L QW [MD 2]	BB 32 00 02	cat_lt1
+L QD [MD 2]	BB 3A 00 02	cat_lt1
+L MB [MD 2]	BA 33 00 02	cat_lt1
+L MW [MD 2]	BB 33 00 02	cat_lt1
+L MD [MD 2]	BB 3B 00 02	cat_lt1
+L LB [MD 2]	BA 36 00 02	cat_lt1
+L LW [MD 2]	BB 36 00 02	cat_lt1
+L LD [MD 2]	BB 3E 00 02	cat_lt1
+L DBB [MD 2]	BA 34 00 02	cat_lt1
+L DBW [MD 2]	BB 34 00 02	cat_lt1
+L DBD [MD 2]	BB 3C 00 02	cat_lt1
+L DIB [MD 2]	BA 35 00 02	cat_lt1
+L DIW [MD 2]	BB 35 00 02	cat_lt1
+L DID [MD 2]	BB 3D 00 02	cat_lt1
+L PIB [MD 2]	BA 30 00 02	cat_lt1
+L PIW [MD 2]	BB 30 00 02	cat_lt1
+L PID [MD 2]	BB 38 00 02	cat_lt1
+T IB [LD 4]	BA E1 00 04	cat_lt1
+T IW [LD 4]	BB E1 00 04	cat_lt1
+T ID [LD 4]	BB E9 00 04	cat_lt1
+T QB [LD 4]	BA E2 00 04	cat_lt1
+T QW [LD 4]	BB E2 00 04	cat_lt1
+T QD [LD 4]	BB EA 00 04	cat_lt1
+T MB [LD 4]	BA E3 00 04	cat_lt1
+T MW [LD 4]	BB E3 00 04	cat_lt1
+T MD [LD 4]	BB EB 00 04	cat_lt1
+T LB [LD 4]	BA E6 00 04	cat_lt1
+T LW [LD 4]	BB E6 00 04	cat_lt1
+T LD [LD 4]	BB EE 00 04	cat_lt1
+T DBB [LD 4]	BA E4 00 04	cat_lt1
+T DBW [LD 4]	BB E4 00 04	cat_lt1
+T DBD [LD 4]	BB EC 00 04	cat_lt1
+T DIB [LD 4]	BA E5 00 04	cat_lt1
+T DIW [LD 4]	BB E5 00 04	cat_lt1
+T DID [LD 4]	BB ED 00 04	cat_lt1
+T PQB [LD 4]	BA E0 00 04	cat_lt1
+T PQW [LD 4]	BB E0 00 04	cat_lt1
+T PQD [LD 4]	BB E8 00 04	cat_lt1
+L IB [AR1,P#2.0]	BE 11 00 10	cat_lt1
+L IW [AR1,P#2.0]	BE 12 00 10	cat_lt1
+L ID [AR1,P#2.0]	BE 13 00 10	cat_lt1
+L QB [AR1,P#2.0]	BE 21 00 10	cat_lt1
+L QW [AR1,P#2.0]	BE 22 00 10	cat_lt1
+L QD [AR1,P#2.0]	BE 23 00 10	cat_lt1
+L MB [AR1,P#2.0]	BE 31 00 10	cat_lt1
+L MW [AR1,P#2.0]	BE 32 00 10	cat_lt1
+L MD [AR1,P#2.0]	BE 33 00 10	cat_lt1
+L LB [AR1,P#2.0]	BE 61 00 10	cat_lt1
+L LW [AR1,P#2.0]	BE 62 00 10	cat_lt1
+L LD [AR1,P#2.0]	BE 63 00 10	cat_lt1
+L DBB [AR1,P#2.0]	BE 41 00 10	cat_lt1
+L DBW [AR1,P#2.0]	BE 42 00 10	cat_lt1
+L DBD [AR1,P#2.0]	BE 43 00 10	cat_lt1
+L DIB [AR1,P#2.0]	BE 51 00 10	cat_lt1
+L DIW [AR1,P#2.0]	BE 52 00 10	cat_lt1
+L DID [AR1,P#2.0]	BE 53 00 10	cat_lt1
+L PIB [AR1,P#2.0]	BE 01 00 10	cat_lt1
+L PIW [AR1,P#2.0]	BE 02 00 10	cat_lt1
+L PID [AR1,P#2.0]	BE 03 00 10	cat_lt1
+T IB [AR1,P#2.0]	BE 15 00 10	cat_lt1
+T IW [AR1,P#2.0]	BE 16 00 10	cat_lt1
+T ID [AR1,P#2.0]	BE 17 00 10	cat_lt1
+T QB [AR1,P#2.0]	BE 25 00 10	cat_lt1
+T QW [AR1,P#2.0]	BE 26 00 10	cat_lt1
+T QD [AR1,P#2.0]	BE 27 00 10	cat_lt1
+T MB [AR1,P#2.0]	BE 35 00 10	cat_lt1
+T MW [AR1,P#2.0]	BE 36 00 10	cat_lt1
+T MD [AR1,P#2.0]	BE 37 00 10	cat_lt1
+T LB [AR1,P#2.0]	BE 65 00 10	cat_lt1
+T LW [AR1,P#2.0]	BE 66 00 10	cat_lt1
+T LD [AR1,P#2.0]	BE 67 00 10	cat_lt1
+T DBB [AR1,P#2.0]	BE 45 00 10	cat_lt1
+T DBW [AR1,P#2.0]	BE 46 00 10	cat_lt1
+T DBD [AR1,P#2.0]	BE 47 00 10	cat_lt1
+T DIB [AR1,P#2.0]	BE 55 00 10	cat_lt1
+T DIW [AR1,P#2.0]	BE 56 00 10	cat_lt1
+T DID [AR1,P#2.0]	BE 57 00 10	cat_lt1
+T PQB [AR1,P#2.0]	BE 05 00 10	cat_lt1
+T PQW [AR1,P#2.0]	BE 06 00 10	cat_lt1
+T PQD [AR1,P#2.0]	BE 07 00 10	cat_lt1
+L IB [AR2,P#2.0]	BE 19 00 10	cat_lt1
+L IW [AR2,P#2.0]	BE 1A 00 10	cat_lt1
+L ID [AR2,P#2.0]	BE 1B 00 10	cat_lt1
+L QB [AR2,P#2.0]	BE 29 00 10	cat_lt1
+L QW [AR2,P#2.0]	BE 2A 00 10	cat_lt1
+L QD [AR2,P#2.0]	BE 2B 00 10	cat_lt1
+L MB [AR2,P#2.0]	BE 39 00 10	cat_lt1
+L MW [AR2,P#2.0]	BE 3A 00 10	cat_lt1
+L MD [AR2,P#2.0]	BE 3B 00 10	cat_lt1
+L LB [AR2,P#2.0]	BE 69 00 10	cat_lt1
+L LW [AR2,P#2.0]	BE 6A 00 10	cat_lt1
+L LD [AR2,P#2.0]	BE 6B 00 10	cat_lt1
+L DBB [AR2,P#2.0]	BE 49 00 10	cat_lt1
+L DBW [AR2,P#2.0]	BE 4A 00 10	cat_lt1
+L DBD [AR2,P#2.0]	BE 4B 00 10	cat_lt1
+L DIB [AR2,P#2.0]	BE 59 00 10	cat_lt1
+L DIW [AR2,P#2.0]	BE 5A 00 10	cat_lt1
+L DID [AR2,P#2.0]	BE 5B 00 10	cat_lt1
+L PIB [AR2,P#2.0]	BE 09 00 10	cat_lt1
+L PIW [AR2,P#2.0]	BE 0A 00 10	cat_lt1
+L PID [AR2,P#2.0]	BE 0B 00 10	cat_lt1
+T IB [AR2,P#2.0]	BE 1D 00 10	cat_lt1
+T IW [AR2,P#2.0]	BE 1E 00 10	cat_lt1
+T ID [AR2,P#2.0]	BE 1F 00 10	cat_lt1
+T QB [AR2,P#2.0]	BE 2D 00 10	cat_lt1
+T QW [AR2,P#2.0]	BE 2E 00 10	cat_lt1
+T QD [AR2,P#2.0]	BE 2F 00 10	cat_lt1
+T MB [AR2,P#2.0]	BE 3D 00 10	cat_lt1
+T MW [AR2,P#2.0]	BE 3E 00 10	cat_lt1
+T MD [AR2,P#2.0]	BE 3F 00 10	cat_lt1
+T LB [AR2,P#2.0]	BE 6D 00 10	cat_lt1
+T LW [AR2,P#2.0]	BE 6E 00 10	cat_lt1
+T LD [AR2,P#2.0]	BE 6F 00 10	cat_lt1
+T DBB [AR2,P#2.0]	BE 4D 00 10	cat_lt1
+T DBW [AR2,P#2.0]	BE 4E 00 10	cat_lt1
+T DBD [AR2,P#2.0]	BE 4F 00 10	cat_lt1
+T DIB [AR2,P#2.0]	BE 5D 00 10	cat_lt1
+T DIW [AR2,P#2.0]	BE 5E 00 10	cat_lt1
+T DID [AR2,P#2.0]	BE 5F 00 10	cat_lt1
+T PQB [AR2,P#2.0]	BE 0D 00 10	cat_lt1
+T PQW [AR2,P#2.0]	BE 0E 00 10	cat_lt1
+T PQD [AR2,P#2.0]	BE 0F 00 10	cat_lt1
+L MW [AR1,P#0.0]	BE 32 00 00	cat_lt1
+L MW [AR1,P#1.0]	BE 32 00 08	cat_lt1
+L MW [AR1,P#255.0]	BE 32 07 F8	cat_lt1
+L MW [AR1,P#256.0]	BE 32 08 00	cat_lt1
+L MW [AR1,P#4095.0]	BE 32 7F F8	cat_lt1
+L MW [AR1,P#8191.0]	BE 32 FF F8	cat_lt1
+L B [AR1,P#2.0]	FB 01 00 10	cat_lt1
+L B [AR2,P#2.0]	FB 09 00 10	cat_lt1
+L W [AR1,P#2.0]	FB 02 00 10	cat_lt1
+L W [AR2,P#2.0]	FB 0A 00 10	cat_lt1
+L D [AR1,P#2.0]	FB 03 00 10	cat_lt1
+L D [AR2,P#2.0]	FB 0B 00 10	cat_lt1
+T B [AR1,P#2.0]	FB 05 00 10	cat_lt1
+T B [AR2,P#2.0]	FB 0D 00 10	cat_lt1
+T W [AR1,P#2.0]	FB 06 00 10	cat_lt1
+T W [AR2,P#2.0]	FB 0E 00 10	cat_lt1
+T D [AR1,P#2.0]	FB 07 00 10	cat_lt1
+T D [AR2,P#2.0]	FB 0F 00 10	cat_lt1
+L D [AR1,P#0.0]	FB 03 00 00	cat_lt1
+L D [AR1,P#1.0]	FB 03 00 08	cat_lt1
+L D [AR1,P#255.0]	FB 03 07 F8	cat_lt1
+L D [AR1,P#256.0]	FB 03 08 00	cat_lt1
+L D [AR1,P#8191.0]	FB 03 FF F8	cat_lt1
+L DBNO	FB 4C	cat_lt1
+L DBLG	FB 3C	cat_lt1
+L DINO	FB 4D	cat_lt1
+L DILG	FB 3D	cat_lt1
+L STW	70 06	cat_lt1
+T STW	70 07	cat_lt1
+LAR1 MD 4	FE 33 00 04	cat_lt1
+LAR1 MD 300	FE 33 01 2C	cat_lt1
+LAR1 DBD 8	FE 43 00 08	cat_lt1
+LAR1 DID 12	FE 53 00 0C	cat_lt1
+LAR1 LD 16	FE 63 00 10	cat_lt1
+LAR1 LD 200	FE 63 00 C8	cat_lt1
+LAR2 MD 4	FE 3B 00 04	cat_lt1
+LAR2 MD 300	FE 3B 01 2C	cat_lt1
+LAR2 DBD 8	FE 4B 00 08	cat_lt1
+LAR2 DID 12	FE 5B 00 0C	cat_lt1
+LAR2 LD 16	FE 6B 00 10	cat_lt1
+LAR2 LD 200	FE 6B 00 C8	cat_lt1
+TAR1 MD 4	FE 37 00 04	cat_lt1
+TAR1 MD 300	FE 37 01 2C	cat_lt1
+TAR1 DBD 8	FE 47 00 08	cat_lt1
+TAR1 DID 12	FE 57 00 0C	cat_lt1
+TAR1 LD 16	FE 67 00 10	cat_lt1
+TAR1 LD 200	FE 67 00 C8	cat_lt1
+TAR2 MD 4	FE 3F 00 04	cat_lt1
+TAR2 MD 300	FE 3F 01 2C	cat_lt1
+TAR2 DBD 8	FE 4F 00 08	cat_lt1
+TAR2 DID 12	FE 5F 00 0C	cat_lt1
+TAR2 LD 16	FE 6F 00 10	cat_lt1
+TAR2 LD 200	FE 6F 00 C8	cat_lt1
+LAR1 P#8191.7	FE 03 00 00 FF FF	cat_lt1
+LAR1	FE 04	cat_lt2
+LAR2	FE 0C	cat_lt2
+TAR1	FE 05	cat_lt2
+TAR2	FE 0D	cat_lt2
+CAR	FE 08	cat_lt2
++AR1	FE 06	cat_lt2
++AR2	FE 0E	cat_lt2
+LAR1 AR2	FE 01	cat_lt2
+TAR1 AR2	FE 09	cat_lt2
+LAR1 P#5.3	FE 03 00 00 00 2B	cat_lt2
+LAR1 P#M 5.3	FE 03 83 00 00 2B	cat_lt2
+LAR1 P#I 0.0	FE 03 81 00 00 00	cat_lt2
+LAR1 P#DBX 300.7	FE 03 84 00 09 67	cat_lt2
+LAR2 P#5.3	FE 0B 00 00 00 2B	cat_lt2
+LAR2 P#DIX 1.0	FE 0B 85 00 00 08	cat_lt2
+LAR2 P#L 2.0	FE 0B 86 00 00 10	cat_lt2
+LAR1 P#Q 4095.7	FE 03 82 00 7F FF	cat_lt2
++AR1 P#1.0	FE 02 00 08	cat_lt2
++AR1 P#4095.7	FE 02 7F FF	cat_lt2
++AR2 P#0.1	FE 0A 00 01	cat_lt2
++AR2 P#4095.7	FE 0A 7F FF	cat_lt2
+LAR1 P#65535.7	FE 03 00 07 FF FF	cat_lt2
+LAR2 P#DBX 0.0	FE 0B 84 00 00 00	cat_lt2
+A #pb	FB 80 00 02	cat_lt2
+L #pi	FB C2 00 04	cat_lt2
+L #pd	FB C3 00 06	cat_lt2
+L #pr	FB C3 00 08	cat_lt2
+T #qi	FB C6 00 0A	cat_lt2
+T #qd	FB C7 00 0C	cat_lt2
+= #qb	FB 92 00 0E	cat_lt2
+L #qi	FB C2 00 0A	cat_lt2
+AN #qb	FB 81 00 0E	cat_lt2
+S #qb	FB 90 00 0E	cat_lt2
+A #pb	79 58 00 00	cat_lt2
+L #pi	BE 5A 00 10	cat_lt2
+L #pd	BE 5B 00 20	cat_lt2
+L #pr	BE 5B 00 40	cat_lt2
+T #qi	BE 5E 00 60	cat_lt2
+T #qd	BE 5F 00 70	cat_lt2
+= #qb	79 DA 00 90	cat_lt2
+L #qi	BE 5A 00 60	cat_lt2
+AN #qb	79 59 00 90	cat_lt2
+S #qb	79 D8 00 90	cat_lt2
+L P##pi	FB CB 00 04	cat_lt2
+L P##qd	FB CB 00 0C	cat_lt2
+JU F0	70 0B 00 02	cat_jmp1
+JU F0	70 0B FF FF	cat_jmp1
+JU F0	70 0B FF F4	cat_jmp1
+JC F1	FF F8 00 02	cat_jmp1
+JC F1	FF F8 FF FF	cat_jmp1
+JC F1	FF F8 FF F4	cat_jmp1
+JCN F2	FF B8 00 02	cat_jmp1
+JCN F2	FF B8 FF FF	cat_jmp1
+JCN F2	FF B8 FF F4	cat_jmp1
+JCB F3	FF D8 00 02	cat_jmp1
+JCB F3	FF D8 FF FF	cat_jmp1
+JCB F3	FF D8 FF F4	cat_jmp1
+JNB F4	FF 98 00 02	cat_jmp1
+JNB F4	FF 98 FF FF	cat_jmp1
+JNB F4	FF 98 FF F4	cat_jmp1
+JBI F5	FF E8 00 02	cat_jmp1
+JBI F5	FF E8 FF FF	cat_jmp1
+JBI F5	FF E8 FF F4	cat_jmp1
+JNBI F6	FF 78 00 02	cat_jmp1
+JNBI F6	FF 78 FF FF	cat_jmp1
+JNBI F6	FF 78 FF F4	cat_jmp1
+JO F7	FF 18 00 02	cat_jmp1
+JO F7	FF 18 FF FF	cat_jmp1
+JO F7	FF 18 FF F4	cat_jmp1
+JOS F8	FF 08 00 02	cat_jmp1
+JOS F8	FF 08 FF FF	cat_jmp1
+JOS F8	FF 08 FF F4	cat_jmp1
+JZ F9	FF 88 00 02	cat_jmp1
+JZ F9	FF 88 FF FF	cat_jmp1
+JZ F9	FF 88 FF F4	cat_jmp1
+JN F10	FF 68 00 02	cat_jmp1
+JN F10	FF 68 FF FF	cat_jmp1
+JN F10	FF 68 FF F4	cat_jmp1
+JP F11	FF 28 00 02	cat_jmp1
+JP F11	FF 28 FF FF	cat_jmp1
+JP F11	FF 28 FF F4	cat_jmp1
+JM F12	FF 48 00 02	cat_jmp1
+JM F12	FF 48 FF FF	cat_jmp1
+JM F12	FF 48 FF F4	cat_jmp1
+JPZ F13	FF A8 00 02	cat_jmp1
+JPZ F13	FF A8 FF FF	cat_jmp1
+JPZ F13	FF A8 FF F4	cat_jmp1
+JMZ F14	FF C8 00 02	cat_jmp1
+JMZ F14	FF C8 FF FF	cat_jmp1
+JMZ F14	FF C8 FF F4	cat_jmp1
+JUO F15	FF 58 00 02	cat_jmp1
+JUO F15	FF 58 FF FF	cat_jmp1
+JUO F15	FF 58 FF F4	cat_jmp1
+LOOP F16	70 08 00 02	cat_jmp1
+LOOP F16	70 08 FF FF	cat_jmp1
+LOOP F16	70 08 FF F4	cat_jmp1
+JU G0	70 0B 00 84	cat_jmp1
+JU G0	70 0B FF 7D	cat_jmp1
+JC G1	FF F8 00 84	cat_jmp1
+JC G1	FF F8 FF 7D	cat_jmp1
+JCN G2	FF B8 00 84	cat_jmp1
+JCN G2	FF B8 FF 7D	cat_jmp1
+JCB G3	FF D8 00 84	cat_jmp1
+JCB G3	FF D8 FF 7D	cat_jmp1
+JNB G4	FF 98 00 84	cat_jmp1
+JNB G4	FF 98 FF 7D	cat_jmp1
+JBI G5	FF E8 00 84	cat_jmp1
+JBI G5	FF E8 FF 7D	cat_jmp1
+JNBI G6	FF 78 00 84	cat_jmp1
+JNBI G6	FF 78 FF 7D	cat_jmp1
+JO G7	FF 18 00 84	cat_jmp1
+JO G7	FF 18 FF 7D	cat_jmp1
+JOS G8	FF 08 00 84	cat_jmp1
+JOS G8	FF 08 FF 7D	cat_jmp1
+JZ G9	FF 88 00 84	cat_jmp1
+JZ G9	FF 88 FF 7D	cat_jmp1
+JN G10	FF 68 00 84	cat_jmp1
+JN G10	FF 68 FF 7D	cat_jmp1
+JP G11	FF 28 00 84	cat_jmp1
+JP G11	FF 28 FF 7D	cat_jmp1
+JM G12	FF 48 00 84	cat_jmp1
+JM G12	FF 48 FF 7D	cat_jmp1
+JPZ G13	FF A8 00 84	cat_jmp1
+JPZ G13	FF A8 FF 7D	cat_jmp1
+JMZ G14	FF C8 00 84	cat_jmp1
+JMZ G14	FF C8 FF 7D	cat_jmp1
+JUO G15	FF 58 00 84	cat_jmp1
+JUO G15	FF 58 FF 7D	cat_jmp1
+LOOP G16	70 08 00 84	cat_jmp1
+LOOP G16	70 08 FF 7D	cat_jmp1
+JU H0	70 0B 13 8A	cat_jmp1
+JU H0	70 0B FF FF	cat_jmp1
+JC H1	FF F8 13 8A	cat_jmp1
+JC H1	FF F8 FF FF	cat_jmp1
+JZ H2	FF 88 13 8A	cat_jmp1
+JZ H2	FF 88 FF FF	cat_jmp1
+LOOP H3	70 08 13 8A	cat_jmp1
+LOOP H3	70 08 FF FF	cat_jmp1
+JU K0	70 0B 4E 22	cat_jmp1
+JC K0	FF F8 FF FF	cat_jmp1
+JL LE | JU L1 | JU L2 | JU L3 | LE: NOP 0	70 09 00 03 70 0B 00 07 70 0B 00 06 70 0B 00 05 00 00	cat_jmp1
+JL LF | JU L1 | LF: NOP 0	70 09 00 01 70 0B FF FB 00 00	cat_jmp1
+JL LG | JU L4 | JU L5 | JU LG | LG: NOP 0	70 09 00 03 70 0B 00 07 70 0B 00 CE 70 0B 00 02 00 00	cat_jmp1
+L 0	30 03 00 00	cat_const1
+L 1	30 03 00 01	cat_const1
+L -1	30 03 FF FF	cat_const1
+L 2	30 03 00 02	cat_const1
+L 127	30 03 00 7F	cat_const1
+L 128	30 03 00 80	cat_const1
+L -128	30 03 FF 80	cat_const1
+L -129	30 03 FF 7F	cat_const1
+L 255	30 03 00 FF	cat_const1
+L 256	30 03 01 00	cat_const1
+L 32767	30 03 7F FF	cat_const1
+L -32768	30 03 80 00	cat_const1
+L L#0	38 03 00 00 00 00	cat_const1
+L L#1	38 03 00 00 00 01	cat_const1
+L L#-1	38 03 FF FF FF FF	cat_const1
+L L#127	38 03 00 00 00 7F	cat_const1
+L L#32767	38 03 00 00 7F FF	cat_const1
+L L#32768	38 03 00 00 80 00	cat_const1
+L L#-32769	38 03 FF FF 7F FF	cat_const1
+L L#65536	38 03 00 01 00 00	cat_const1
+L L#2147483647	38 03 7F FF FF FF	cat_const1
+L L#-2147483648	38 03 80 00 00 00	cat_const1
+L W#16#0	30 07 00 00	cat_const1
+L W#16#1	30 07 00 01	cat_const1
+L W#16#7F	30 07 00 7F	cat_const1
+L W#16#80	30 07 00 80	cat_const1
+L W#16#FF	30 07 00 FF	cat_const1
+L W#16#100	30 07 01 00	cat_const1
+L W#16#8000	30 07 80 00	cat_const1
+L W#16#FFFF	30 07 FF FF	cat_const1
+L B#16#FF	28 FF	cat_const1
+L DW#16#0	38 07 00 00 00 00	cat_const1
+L DW#16#1	38 07 00 00 00 01	cat_const1
+L DW#16#FF	38 07 00 00 00 FF	cat_const1
+L DW#16#FFFF	38 07 00 00 FF FF	cat_const1
+L DW#16#10000	38 07 00 01 00 00	cat_const1
+L DW#16#80000000	38 07 80 00 00 00	cat_const1
+L DW#16#FFFFFFFF	38 07 FF FF FF FF	cat_const1
+L B#16#0	28 00	cat_const1
+L B#16#1	28 01	cat_const1
+L B#16#7F	28 7F	cat_const1
+L B#16#80	28 80	cat_const1
+L B#16#FF	28 FF	cat_const1
+L 2#0	30 02 00 00	cat_const1
+L 2#1	30 02 00 01	cat_const1
+L 2#1010	30 02 00 0A	cat_const1
+L 2#11111111	30 02 00 FF	cat_const1
+L 2#1111111111111111	30 02 FF FF	cat_const1
+L 2#10000000000000000	38 02 00 01 00 00	cat_const1
+L 2#11110000111100001111000011110000	38 02 F0 F0 F0 F0	cat_const1
+L B#(0, 0)	30 06 00 00	cat_const1
+L B#(1, 2)	30 06 01 02	cat_const1
+L B#(255, 255)	30 06 FF FF	cat_const1
+L B#(1, 2, 3, 4)	38 06 01 02 03 04	cat_const1
+L B#(255, 0, 0, 255)	38 06 FF 00 00 FF	cat_const1
+L C#0	30 08 00 00	cat_const1
+L C#1	30 08 00 01	cat_const1
+L C#9	30 08 00 09	cat_const1
+L C#10	30 08 00 10	cat_const1
+L C#123	30 08 01 23	cat_const1
+L C#999	30 08 09 99	cat_const1
+L S5T#0MS	30 0C 00 00	cat_const1
+L S5T#10MS	30 0C 00 01	cat_const1
+L S5T#100MS	30 0C 00 10	cat_const1
+L S5T#1S	30 0C 01 00	cat_const1
+L S5T#10S	30 0C 11 00	cat_const1
+L S5T#1M	30 0C 16 00	cat_const1
+L S5T#9S990MS	30 0C 09 99	cat_const1
+L S5T#2H46M30S	30 0C 39 99	cat_const1
+L S5T#20S	30 0C 12 00	cat_const1
+L S5T#1M40S	30 0C 21 00	cat_const1
+L T#0MS	38 09 00 00 00 00	cat_const1
+L T#1MS	38 09 00 00 00 01	cat_const1
+L T#1S	38 09 00 00 03 E8	cat_const1
+L T#-1MS	38 09 FF FF FF FF	cat_const1
+L T#1M	38 09 00 00 EA 60	cat_const1
+L T#1M5S	38 09 00 00 FD E8	cat_const1
+L T#24D20H31M23S647MS	38 09 7F FF FF FF	cat_const1
+L T#-24D20H31M23S648MS	38 09 80 00 00 00	cat_const1
+L D#1990-1-1	30 0A 00 00	cat_const1
+L D#1990-1-2	30 0A 00 01	cat_const1
+L D#2000-1-1	30 0A 0E 44	cat_const1
+L D#2024-5-6	30 0A 31 00	cat_const1
+L D#2168-12-31	30 0A FF 62	cat_const1
+L TOD#0:0:0.000	38 0B 00 00 00 00	cat_const1
+L TOD#0:0:0.100	38 0B 00 00 00 64	cat_const1
+L TOD#0:0:1.000	38 0B 00 00 03 E8	cat_const1
+L TOD#12:0:0.000	38 0B 02 93 2E 00	cat_const1
+L TOD#23:59:59.999	38 0B 05 26 5B FF	cat_const1
+L P#P 1.0	38 04 80 00 00 08	cat_const1
+L 0.000000e+00	38 01 00 00 00 00	cat_const1
+L 1.000000e+00	38 01 3F 80 00 00	cat_const1
+L -1.000000e+00	38 01 BF 80 00 00	cat_const1
+L 1.500000e+00	38 01 3F C0 00 00	cat_const1
+L -1.500000e+00	38 01 BF C0 00 00	cat_const1
+L 1.000000e-01	38 01 3D CC CC CD	cat_const1
+L 1.000000e+10	38 01 50 15 02 F9	cat_const1
+L -1.000000e-10	38 01 AE DB E6 FF	cat_const1
+L 3.402823e+38	38 01 7F 7F FF FD	cat_const1
+L 1.175495e-38	38 01 00 80 00 05	cat_const1
+L 'A'	30 05 00 41	cat_const1
+L 'AB'	30 05 41 42	cat_const1
+L 'ABCD'	38 05 41 42 43 44	cat_const1
+L ' '	30 05 00 20	cat_const1
+L '0'	30 05 00 30	cat_const1
+L 'ABC'	38 05 00 41 42 43	cat_const1
+L P#0.0	38 04 00 00 00 00	cat_const2
+L P#1.3	38 04 00 00 00 0B	cat_const2
+L P#255.7	38 04 00 00 07 FF	cat_const2
+L P#256.0	38 04 00 00 08 00	cat_const2
+L P#8191.7	38 04 00 00 FF FF	cat_const2
+L P#65535.7	38 04 00 07 FF FF	cat_const2
+L P#I 1.3	38 04 81 00 00 0B	cat_const2
+L P#Q 1.3	38 04 82 00 00 0B	cat_const2
+L P#M 1.3	38 04 83 00 00 0B	cat_const2
+L P#DBX 1.3	38 04 84 00 00 0B	cat_const2
+L P#DIX 1.3	38 04 85 00 00 0B	cat_const2
+L P#L 1.3	38 04 86 00 00 0B	cat_const2
+L P#M 65535.7	38 04 83 07 FF FF	cat_const2
+L P#I 65535.7	38 04 81 07 FF FF	cat_const2
+L P#L 0.0	38 04 86 00 00 00	cat_const2
++I	79 00	cat_accu1
+-I	59 00	cat_accu1
+*I	60 04	cat_accu1
+/I	60 00	cat_accu1
++D	60 0D	cat_accu1
+-D	60 09	cat_accu1
+*D	60 0A	cat_accu1
+/D	60 0E	cat_accu1
+MOD	60 01	cat_accu1
++R	60 0F	cat_accu1
+-R	60 0B	cat_accu1
+*R	60 07	cat_accu1
+/R	60 03	cat_accu1
+ABS	60 02	cat_accu1
+SQR	60 1C	cat_accu1
+SQRT	60 14	cat_accu1
+EXP	60 1B	cat_accu1
+LN	60 13	cat_accu1
+SIN	60 10	cat_accu1
+COS	60 11	cat_accu1
+TAN	60 12	cat_accu1
+ASIN	60 18	cat_accu1
+ACOS	60 19	cat_accu1
+ATAN	60 1A	cat_accu1
+==I	21 80	cat_accu1
+<>I	21 60	cat_accu1
+>I	21 20	cat_accu1
+<I	21 40	cat_accu1
+>=I	21 A0	cat_accu1
+<=I	21 C0	cat_accu1
+==D	39 80	cat_accu1
+<>D	39 60	cat_accu1
+>D	39 20	cat_accu1
+<D	39 40	cat_accu1
+>=D	39 A0	cat_accu1
+<=D	39 C0	cat_accu1
+==R	31 80	cat_accu1
+<>R	31 60	cat_accu1
+>R	31 20	cat_accu1
+<R	31 40	cat_accu1
+>=R	31 A0	cat_accu1
+<=R	31 C0	cat_accu1
+BTI	68 0C	cat_accu1
+ITB	68 08	cat_accu1
+BTD	68 0E	cat_accu1
+ITD	68 1E	cat_accu1
+DTB	68 0A	cat_accu1
+DTR	68 06	cat_accu1
+RND	68 5C	cat_accu1
+RND+	68 5E	cat_accu1
+RND-	68 5D	cat_accu1
+TRUNC	68 5F	cat_accu1
+INVI	01 00	cat_accu1
+INVD	68 0D	cat_accu1
+NEGI	09 00	cat_accu1
+NEGD	68 07	cat_accu1
+NEGR	60 06	cat_accu1
+CAW	68 1A	cat_accu1
+CAD	68 1B	cat_accu1
+SLW	68 12	cat_accu1
+SRW	68 22	cat_accu1
+SLD	68 13	cat_accu1
+SRD	68 23	cat_accu1
+SSI	68 24	cat_accu1
+SSD	68 25	cat_accu1
+RLD	68 17	cat_accu1
+RRD	68 27	cat_accu1
+RLDA	68 18	cat_accu1
+RRDA	68 28	cat_accu1
+SLW 0	61 00	cat_accu1
+SLW 1	61 01	cat_accu1
+SLW 2	61 02	cat_accu1
+SLW 15	61 0F	cat_accu1
+SRW 0	69 00	cat_accu1
+SRW 1	69 01	cat_accu1
+SRW 2	69 02	cat_accu1
+SRW 15	69 0F	cat_accu1
+SSI 0	68 01	cat_accu1
+SSI 1	68 11	cat_accu1
+SSI 2	68 21	cat_accu1
+SSI 15	68 F1	cat_accu1
+SLD 0	29 00	cat_accu1
+SLD 1	29 01	cat_accu1
+SLD 2	29 02	cat_accu1
+SLD 31	29 1F	cat_accu1
+SLD 32	29 20	cat_accu1
+SRD 0	FE C0	cat_accu1
+SRD 1	FE C1	cat_accu1
+SRD 2	FE C2	cat_accu1
+SRD 31	FE DF	cat_accu1
+SRD 32	FE E0	cat_accu1
+SSD 0	71 00	cat_accu1
+SSD 1	71 01	cat_accu1
+SSD 2	71 02	cat_accu1
+SSD 31	71 1F	cat_accu1
+SSD 32	71 20	cat_accu1
+RLD 0	64 00	cat_accu1
+RLD 1	64 01	cat_accu1
+RLD 2	64 02	cat_accu1
+RLD 31	64 1F	cat_accu1
+RLD 32	64 20	cat_accu1
+RRD 0	74 00	cat_accu1
+RRD 1	74 01	cat_accu1
+RRD 2	74 02	cat_accu1
+RRD 31	74 1F	cat_accu1
+RRD 32	74 20	cat_accu1
+AW	41 00	cat_accu1
+OW	49 00	cat_accu1
+XOW	51 00	cat_accu1
+AD	68 37	cat_accu1
+OD	68 47	cat_accu1
+XOD	68 57	cat_accu1
+AW W#16#F0F1	68 34 F0 F1	cat_accu1
+OW W#16#0	68 44 00 00	cat_accu1
+XOW W#16#FFFF	68 54 FF FF	cat_accu1
+AD DW#16#F0F1F2F3	68 36 F0 F1 F2 F3	cat_accu1
+OD DW#16#0	68 46 00 00 00 00	cat_accu1
+XOD DW#16#FFFFFFFF	68 56 FF FF FF FF	cat_accu1
+TAK	70 02	cat_accu1
+PUSH	68 2E	cat_accu1
+POP	68 3E	cat_accu1
+ENT	60 08	cat_accu1
+LEAVE	68 4E	cat_accu1
+INC 0	11 00	cat_accu1
+INC 1	11 01	cat_accu1
+INC 255	11 FF	cat_accu1
+DEC 0	19 00	cat_accu1
+DEC 1	19 01	cat_accu1
+DEC 255	19 FF	cat_accu1
+CAR	FE 08	cat_accu1
+NOP 0	00 00	cat_accu1
+NOP 1	FF FF	cat_accu1
+BLD 0	10 00	cat_accu1
+BLD 1	10 01	cat_accu1
+BLD 130	10 82	cat_accu1
+BLD 255	10 FF	cat_accu1
++ 0	58 00 00 00	cat_accu1
++ 1	58 00 00 01	cat_accu1
++ -1	58 00 FF FF	cat_accu1
++ 127	58 00 00 7F	cat_accu1
++ 128	58 00 00 80	cat_accu1
++ -128	58 00 FF 80	cat_accu1
++ -129	58 00 FF 7F	cat_accu1
++ 255	58 00 00 FF	cat_accu1
++ 256	58 00 01 00	cat_accu1
++ 32767	58 00 7F FF	cat_accu1
++ -32768	58 00 80 00	cat_accu1
++ L#0	60 05 00 00 00 00	cat_accu1
++ L#1	60 05 00 00 00 01	cat_accu1
++ L#-1	60 05 FF FF FF FF	cat_accu1
++ L#32768	60 05 00 00 80 00	cat_accu1
++ L#2147483647	60 05 7F FF FF FF	cat_accu1
++ L#-2147483648	60 05 80 00 00 00	cat_accu1
++ L#32768	60 05 00 00 80 00	cat_accu1
+SP T 0	34 00	cat_tcb1
+SE T 0	1C 00	cat_tcb1
+SD T 0	24 00	cat_tcb1
+SS T 0	2C 00	cat_tcb1
+SF T 0	14 00	cat_tcb1
+R T 0	3C 00	cat_tcb1
+FR T 0	04 00	cat_tcb1
+L T 0	02 00	cat_tcb1
+LC T 0	0C 00	cat_tcb1
+SP T 1	34 01	cat_tcb1
+SE T 1	1C 01	cat_tcb1
+SD T 1	24 01	cat_tcb1
+SS T 1	2C 01	cat_tcb1
+SF T 1	14 01	cat_tcb1
+R T 1	3C 01	cat_tcb1
+FR T 1	04 01	cat_tcb1
+L T 1	02 01	cat_tcb1
+LC T 1	0C 01	cat_tcb1
+SP T 255	34 FF	cat_tcb1
+SE T 255	1C FF	cat_tcb1
+SD T 255	24 FF	cat_tcb1
+SS T 255	2C FF	cat_tcb1
+SF T 255	14 FF	cat_tcb1
+R T 255	3C FF	cat_tcb1
+FR T 255	04 FF	cat_tcb1
+L T 255	02 FF	cat_tcb1
+LC T 255	0C FF	cat_tcb1
+S C 0	5C 00	cat_tcb1
+R C 0	7C 00	cat_tcb1
+CU C 0	6C 00	cat_tcb1
+CD C 0	54 00	cat_tcb1
+FR C 0	44 00	cat_tcb1
+L C 0	42 00	cat_tcb1
+LC C 0	4C 00	cat_tcb1
+S C 1	5C 01	cat_tcb1
+R C 1	7C 01	cat_tcb1
+CU C 1	6C 01	cat_tcb1
+CD C 1	54 01	cat_tcb1
+FR C 1	44 01	cat_tcb1
+L C 1	42 01	cat_tcb1
+LC C 1	4C 01	cat_tcb1
+S C 255	5C FF	cat_tcb1
+R C 255	7C FF	cat_tcb1
+CU C 255	6C FF	cat_tcb1
+CD C 255	54 FF	cat_tcb1
+FR C 255	44 FF	cat_tcb1
+L C 255	42 FF	cat_tcb1
+LC C 255	4C FF	cat_tcb1
+SP T 256	FB EE 01 00	cat_tcb1
+SE T 256	FB EB 01 00	cat_tcb1
+SD T 256	FB EC 01 00	cat_tcb1
+SS T 256	FB ED 01 00	cat_tcb1
+SF T 256	FB EA 01 00	cat_tcb1
+R T 256	FB EF 01 00	cat_tcb1
+FR T 256	FB E8 01 00	cat_tcb1
+L T 256	FB E6 01 00	cat_tcb1
+LC T 256	FB E9 01 00	cat_tcb1
+SP T 2047	FB EE 07 FF	cat_tcb1
+SE T 2047	FB EB 07 FF	cat_tcb1
+SD T 2047	FB EC 07 FF	cat_tcb1
+SS T 2047	FB ED 07 FF	cat_tcb1
+SF T 2047	FB EA 07 FF	cat_tcb1
+R T 2047	FB EF 07 FF	cat_tcb1
+FR T 2047	FB E8 07 FF	cat_tcb1
+L T 2047	FB E6 07 FF	cat_tcb1
+LC T 2047	FB E9 07 FF	cat_tcb1
+S C 256	FB FB 01 00	cat_tcb1
+R C 256	FB FF 01 00	cat_tcb1
+CU C 256	FB FD 01 00	cat_tcb1
+CD C 256	FB FA 01 00	cat_tcb1
+FR C 256	FB F8 01 00	cat_tcb1
+L C 256	FB F6 01 00	cat_tcb1
+LC C 256	FB F9 01 00	cat_tcb1
+S C 2047	FB FB 07 FF	cat_tcb1
+R C 2047	FB FF 07 FF	cat_tcb1
+CU C 2047	FB FD 07 FF	cat_tcb1
+CD C 2047	FB FA 07 FF	cat_tcb1
+FR C 2047	FB F8 07 FF	cat_tcb1
+L C 2047	FB F6 07 FF	cat_tcb1
+LC C 2047	FB F9 07 FF	cat_tcb1
+SP T [MW 2]	BF 3E 00 02	cat_tcb1
+SE T [MW 2]	BF 3B 00 02	cat_tcb1
+SD T [MW 2]	BF 3C 00 02	cat_tcb1
+SS T [MW 2]	BF 3D 00 02	cat_tcb1
+SF T [MW 2]	BF 3A 00 02	cat_tcb1
+R T [MW 2]	BF 3F 00 02	cat_tcb1
+FR T [MW 2]	BF 38 00 02	cat_tcb1
+L T [MW 2]	BF 36 00 02	cat_tcb1
+LC T [MW 2]	BF 39 00 02	cat_tcb1
+S C [MW 2]	BF BB 00 02	cat_tcb1
+R C [MW 2]	BF BF 00 02	cat_tcb1
+CU C [MW 2]	BF BD 00 02	cat_tcb1
+CD C [MW 2]	BF BA 00 02	cat_tcb1
+FR C [MW 2]	BF B8 00 02	cat_tcb1
+L C [MW 2]	BF B6 00 02	cat_tcb1
+LC C [MW 2]	BF B9 00 02	cat_tcb1
+SP T [DBW 4]	BF 4E 00 04	cat_tcb1
+SP T [DIW 6]	BF 5E 00 06	cat_tcb1
+SP T [LW 8]	BF 6E 00 08	cat_tcb1
+SP T [MW 300]	BF 3E 01 2C	cat_tcb1
+CU C [DBW 4]	BF CD 00 04	cat_tcb1
+CU C [DIW 6]	BF DD 00 06	cat_tcb1
+CU C [LW 8]	BF ED 00 08	cat_tcb1
+A T 256	FB E0 01 00	cat_tcb1
+AN T 256	FB E1 01 00	cat_tcb1
+O T 256	FB E2 01 00	cat_tcb1
+ON T 256	FB E3 01 00	cat_tcb1
+X T 256	FB E4 01 00	cat_tcb1
+XN T 256	FB E5 01 00	cat_tcb1
+A C 256	FB F0 01 00	cat_tcb1
+AN C 256	FB F1 01 00	cat_tcb1
+O C 256	FB F2 01 00	cat_tcb1
+ON C 256	FB F3 01 00	cat_tcb1
+X C 256	FB F4 01 00	cat_tcb1
+XN C 256	FB F5 01 00	cat_tcb1
+A T [MW 2]	BF 30 00 02	cat_tcb1
+AN T [MW 2]	BF 31 00 02	cat_tcb1
+O T [MW 2]	BF 32 00 02	cat_tcb1
+ON T [MW 2]	BF 33 00 02	cat_tcb1
+X T [MW 2]	BF 34 00 02	cat_tcb1
+XN T [MW 2]	BF 35 00 02	cat_tcb1
+A C [MW 2]	BF B0 00 02	cat_tcb1
+AN C [MW 2]	BF B1 00 02	cat_tcb1
+O C [MW 2]	BF B2 00 02	cat_tcb1
+ON C [MW 2]	BF B3 00 02	cat_tcb1
+X C [MW 2]	BF B4 00 02	cat_tcb1
+XN C [MW 2]	BF B5 00 02	cat_tcb1
+OPN DB 1	20 01	cat_tcb1
+OPN DB 2	20 02	cat_tcb1
+OPN DB 256	FB 78 01 00	cat_tcb1
+OPN DI 1	FB 79 00 01	cat_tcb1
+OPN DI 256	FB 79 01 00	cat_tcb1
+OPN DB [MW 2]	FB 38 00 02	cat_tcb1
+OPN DB [DBW 4]	FB 48 00 04	cat_tcb1
+OPN DB [DIW 6]	FB 58 00 06	cat_tcb1
+OPN DB [LW 8]	FB 68 00 08	cat_tcb1
+OPN DI [MW 2]	FB 39 00 02	cat_tcb1
+OPN DI [LW 8]	FB 69 00 08	cat_tcb1
+OPN DI [MW 300]	FB 39 01 2C	cat_tcb1
+CDB	FB 7C	cat_tcb1
+OPN DB 4095	FB 78 0F FF	cat_tcb1
+OPN DB 65535	FB 78 FF FF	cat_tcb1
+UC FC 1	3D 01 70 0B 00 02	cat_tcb1
+UC FC 2	3D 02 70 0B 00 02	cat_tcb1
+UC FC 256	FB 70 01 00 70 0B 00 02	cat_tcb1
+CC FC 1	1D 01 70 0B 00 02	cat_tcb1
+CC FC 256	FB 71 01 00 70 0B 00 02	cat_tcb1
+UC FB 1	75 01	cat_tcb1
+UC FB 256	FB 72 01 00	cat_tcb1
+CC FB 1	55 01	cat_tcb1
+CC FB 256	FB 73 01 00	cat_tcb1
+UC FC [MW 2]	FB 30 00 02 70 0B 00 02	cat_tcb1
+UC FC [LW 8]	FB 60 00 08 70 0B 00 02	cat_tcb1
+UC FC [DBW 4]	FB 40 00 04 70 0B 00 02	cat_tcb1
+UC FC [DIW 6]	FB 50 00 06 70 0B 00 02	cat_tcb1
+CC FC [MW 2]	FB 31 00 02 70 0B 00 02	cat_tcb1
+UC FB [MW 2]	FB 32 00 02	cat_tcb1
+CC FB [LW 8]	FB 63 00 08	cat_tcb1
+UC FC 4095	FB 70 0F FF 70 0B 00 02	cat_tcb1
+BEC	05 00	cat_tcb1
+BEU	65 01	cat_tcb1
+MCRA	68 3A	cat_tcb1
+MCRD	68 3B	cat_tcb1
+MCR( | )MCR	68 3C 68 3D	cat_tcb1
+BE	65 00	cat_tcb1
+BE	65 00	cat_tcb1
+NOP 0	00 00	cat_tcb1
+A ==0	FF 80	cat_tcb1
+A <>0	FF 60	cat_tcb1
+A >0	FF 20	cat_tcb1
+A <0	FF 40	cat_tcb1
+A >=0	FF A0	cat_tcb1
+A <=0	FF C0	cat_tcb1
+A OV	FF 10	cat_tcb1
+A OS	FF 00	cat_tcb1
+A UO	FF 50	cat_tcb1
+A BR	FF E0	cat_tcb1
+AN ==0	FF 81	cat_tcb1
+AN <>0	FF 61	cat_tcb1
+AN >0	FF 21	cat_tcb1
+AN <0	FF 41	cat_tcb1
+AN >=0	FF A1	cat_tcb1
+AN <=0	FF C1	cat_tcb1
+AN OV	FF 11	cat_tcb1
+AN OS	FF 01	cat_tcb1
+AN UO	FF 51	cat_tcb1
+AN BR	FF E1	cat_tcb1
+O ==0	FF 82	cat_tcb1
+O <>0	FF 62	cat_tcb1
+O >0	FF 22	cat_tcb1
+O <0	FF 42	cat_tcb1
+O >=0	FF A2	cat_tcb1
+O <=0	FF C2	cat_tcb1
+O OV	FF 12	cat_tcb1
+O OS	FF 02	cat_tcb1
+O UO	FF 52	cat_tcb1
+O BR	FF E2	cat_tcb1
+ON ==0	FF 83	cat_tcb1
+ON <>0	FF 63	cat_tcb1
+ON >0	FF 23	cat_tcb1
+ON <0	FF 43	cat_tcb1
+ON >=0	FF A3	cat_tcb1
+ON <=0	FF C3	cat_tcb1
+ON OV	FF 13	cat_tcb1
+ON OS	FF 03	cat_tcb1
+ON UO	FF 53	cat_tcb1
+ON BR	FF E3	cat_tcb1
+X ==0	FF 84	cat_tcb1
+X <>0	FF 64	cat_tcb1
+X >0	FF 24	cat_tcb1
+X <0	FF 44	cat_tcb1
+X >=0	FF A4	cat_tcb1
+X <=0	FF C4	cat_tcb1
+X OV	FF 14	cat_tcb1
+X OS	FF 04	cat_tcb1
+X UO	FF 54	cat_tcb1
+X BR	FF E4	cat_tcb1
+XN ==0	FF 85	cat_tcb1
+XN <>0	FF 65	cat_tcb1
+XN >0	FF 25	cat_tcb1
+XN <0	FF 45	cat_tcb1
+XN >=0	FF A5	cat_tcb1
+XN <=0	FF C5	cat_tcb1
+XN OV	FF 15	cat_tcb1
+XN OS	FF 05	cat_tcb1
+XN UO	FF 55	cat_tcb1
+XN BR	FF E5	cat_tcb1
+A( | A ==0 | )	BA 00 FF 80 BF 00	cat_tcb1
+A( | A BR | )	BA 00 FF E0 BF 00	cat_tcb1
+OPN DB 255	20 FF	cat_tcb2
+OPN DI 255	FB 79 00 FF	cat_tcb2
+UC FC 255	3D FF 70 0B 00 02	cat_tcb2
+CC FC 255	1D FF 70 0B 00 02	cat_tcb2
+UC FB 255	75 FF	cat_tcb2
+CC FB 255	55 FF	cat_tcb2
+UC FB [DBW 4]	FB 42 00 04	cat_tcb2
+CC FB [DIW 6]	FB 53 00 06	cat_tcb2
+CC FC [LW 8]	FB 61 00 08 70 0B 00 02	cat_tcb2
+UC FC [MW 300]	FB 30 01 2C 70 0B 00 02	cat_tcb2
+CALL FC 1	10 01 41 60 00 00 3D 01 70 0B 00 02 10 02	cat_tcb2
+CALL FC 256	10 01 41 60 00 00 FB 70 01 00 70 0B 00 02 10 02	cat_tcb2
+UC SFC 46	FB 74 00 2E 70 0B 00 02	cat_tcb2
+CALL SFC 46	10 07 41 60 00 00 FB 74 00 2E 70 0B 00 02 10 08	cat_tcb2
+UC FC 1 | NOP 0	3D 01 70 0B 00 02 00 00	cat_tcb2

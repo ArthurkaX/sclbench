@@ -1,0 +1,197 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC167 : BOOL
+VAR_INPUT
+  orderNo : DINT;
+  recipe : INT;
+  qty : INT;
+  prio : BYTE;
+END_VAR
+VAR_TEMP
+  t : INT;
+END_VAR
+BEGIN
+  IF DB6.count >= 16 THEN
+    FC167 := FALSE;
+    RETURN;
+  END_IF;
+  t := DB6.tail;
+  DB6.items[t].orderNo := orderNo;
+  DB6.items[t].recipe := recipe;
+  DB6.items[t].qty := qty;
+  DB6.items[t].prio := prio;
+  DB6.items[t].state := 1;
+  DB6.items[t].flags := W#16#0;
+  DB6.items[t].created := DB62.clk;
+  DB6.tail := (t + 1) MOD 16;
+  DB6.count := DB6.count + 1;
+  FC167 := TRUE;
+END_FUNCTION
+
+FUNCTION FC168 : INT
+VAR_OUTPUT
+  orderNo : DINT;
+  qty : INT;
+END_VAR
+VAR_TEMP
+  h : INT;
+END_VAR
+BEGIN
+  IF DB6.count = 0 THEN
+    FC168 := -1;
+    orderNo := 0;
+    qty := 0;
+    RETURN;
+  END_IF;
+  h := DB6.head;
+  orderNo := DB6.items[h].orderNo;
+  qty := DB6.items[h].qty;
+  FC168 := DB6.items[h].recipe;
+  DB6.items[h].state := 0;
+  DB6.head := (h + 1) MOD 16;
+  DB6.count := DB6.count - 1;
+END_FUNCTION
+
+FUNCTION FC169 : INT
+VAR_INPUT
+  code : WORD;
+  src : BYTE;
+  msg : STRING[20];
+  argA : DINT;
+END_VAR
+VAR_TEMP
+  w : INT;
+  msgCopy : STRING[20];
+END_VAR
+BEGIN
+  msgCopy := msg;
+  w := DB7.buf.wr;
+  DB7.buf.items[w].code := code;
+  DB7.buf.items[w].src := src;
+  IF LEN(msgCopy) > 0 THEN
+    DB7.buf.items[w].text := msg;
+  ELSE
+    DB7.buf.items[w].text := 'empty';
+  END_IF;
+  DB7.buf.items[w].arg[0] := argA;
+  DB7.buf.items[w].arg[1] := DB10.dVal;
+  DB7.buf.items[w].stamp := DINT_TO_DWORD(argA);
+  DB7.buf.wr := (w + 1) MOD 32;
+  DB7.lastCode := code;
+  DB7.pending := DB7.pending + 1;
+  FC169 := w;
+END_FUNCTION
+
+FUNCTION FC170 : VOID
+VAR_INPUT
+  idx : INT;
+  val : REAL;
+END_VAR
+VAR_TEMP
+  k : INT;
+END_VAR
+BEGIN
+  DB8.stats[idx].cnt[0] := DB8.stats[idx].cnt[0] + 1;
+  IF val < DB8.stats[idx].minv THEN
+    DB8.stats[idx].minv := val;
+  END_IF;
+  IF val > DB8.stats[idx].maxv THEN
+    DB8.stats[idx].maxv := val;
+  END_IF;
+  DB8.stats[idx].avg := DB8.stats[idx].avg * 0.9 + val * 0.1;
+  FOR k := 1 TO 5 DO
+    IF REAL_TO_INT(val) <= DB8.stats[idx].bucket.lim[k] THEN
+      DB8.stats[idx].bucket.hit[k] := DB8.stats[idx].bucket.hit[k] + 1;
+      EXIT;
+    END_IF;
+  END_FOR;
+END_FUNCTION
+
+FUNCTION FC171 : WORD
+VAR_INPUT
+  bx : INT;
+  n : INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+  acc : INT;
+END_VAR
+BEGIN
+  acc := 0;
+  FOR i := 0 TO n - 1 DO
+    acc := (acc + BYTE_TO_INT(DB9.box[bx].data[i])) MOD 30000;
+  END_FOR;
+  FC171 := INT_TO_WORD(acc);
+END_FUNCTION
+
+FUNCTION FC172 : INT
+VAR_INPUT
+  bx : INT;
+  n : INT;
+  kind : BYTE;
+END_VAR
+VAR_TEMP
+  i : INT;
+END_VAR
+BEGIN
+  IF n > 16 THEN
+    FC172 := -1;
+    RETURN;
+  END_IF;
+  FOR i := 0 TO n - 1 DO
+    DB9.box[bx].data[i] := INT_TO_BYTE(i * 3 + 1);
+  END_FOR;
+  DB9.box[bx].hdr.bytes := n;
+  DB9.box[bx].hdr.kind := kind;
+  DB9.box[bx].hdr.flags := B#16#1;
+  DB9.box[bx].crc := FC171(bx := bx, n := n);
+  DB9.comm.tx := DB9.box[bx];
+  DB9.comm.st.errs[0] := DB9.comm.st.errs[1];
+  FC172 := n;
+END_FUNCTION
+
+FUNCTION FC173 : REAL
+VAR_INPUT
+  raw : INT;
+END_VAR
+VAR_TEMP
+  x : REAL;
+  k : INT;
+  b : BOOL;
+  w : WORD;
+  cs : INT;
+  d : DWORD;
+  b0v : BYTE;
+  b1v : BYTE;
+  b2v : BYTE;
+  b3v : BYTE;
+  lw : WORD;
+  ch : CHAR;
+  bt : BYTE;
+  ci : INT;
+  dg : CHAR;
+  v : DWORD;
+END_VAR
+BEGIN
+  x := FC140(raw := raw, lo := 0.0, hi := 100.0);
+  x := x + ScaleAnalog(raw := raw, lo := -10.0, hi := 10.0);
+  x := x + "ScaleAnalog"(raw := raw + 1, lo := 0.0, hi := 1.0);
+  k := FC142(x := raw, lo := 0, hi := 27648);
+  k := k + ClampInt(x := raw, lo := -5, hi := 5);
+  b := FC141(x := k, lo := 5, hi := 50);
+  w := W#16#0;
+  FC143(setBit := 3, val := b, w := w, cntSet := cs);
+  d := DW#16#01020304;
+  FC144(dw := d, b0 := b0v, b1 := b1v, b2 := b2v, b3 := b3v, lowW := lw);
+  FC145(b0 := b3v, b1 := b2v, b2 := b1v, b3 := b0v, d := v);
+  FC146(code := B#16#41, n := k, c := ch, b := bt, ci := ci, digit := dg);
+  FC151(i := 2, val := x, onOff := b);
+  FC152(src := 1, dst := 2);
+  DB61.rc := FC153(n := 4, lim := 20);
+  IF FC165(i := 3) THEN
+    x := x + 1.0;
+  END_IF;
+  IF NOT FC167(orderNo := 100, recipe := 1, qty := 5, prio := B#16#1) THEN
+    x := x - 1.0;
+  END_IF;
+  FC173 := x + INT_TO_REAL(cs + ci) + DWORD_TO_REAL(v);
+END_FUNCTION

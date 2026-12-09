@@ -1,0 +1,83 @@
+TYPE UDT73
+  STRUCT
+    grp : STRUCT
+      items : ARRAY[1..3] OF STRUCT
+        a : INT;
+        bv : ARRAY[1..2] OF INT;
+        sub : STRUCT
+          xv : INT;
+          y : REAL;
+        END_STRUCT;
+      END_STRUCT;
+      pair : ARRAY[1..2] OF INT;
+    END_STRUCT;
+    top : ARRAY[1..3] OF STRUCT
+      bv : ARRAY[1..2] OF INT;
+      c : BOOL;
+    END_STRUCT;
+  END_STRUCT
+END_TYPE
+
+DATA_BLOCK DB233
+UDT73
+BEGIN
+END_DATA_BLOCK
+
+FUNCTION_BLOCK FB322
+{S7_m_c := 'true'; S7_server := 'alarm_archiv'}
+TITLE = 'Nested paths'
+VERSION : '1.0'
+AUTHOR : integ
+NAME : Paths
+FAMILY : Integ
+VAR_INPUT
+  i : INT;
+  j : INT;
+END_VAR
+VAR_OUTPUT
+  total : INT;
+END_VAR
+VAR
+  loc : STRUCT
+    grp : STRUCT
+      items : ARRAY[1..3] OF STRUCT
+        a : INT;
+        bv : ARRAY[1..2] OF INT;
+        sub : STRUCT
+          xv : INT;
+          y : REAL;
+        END_STRUCT;
+      END_STRUCT;
+      pair : ARRAY[1..2] OF INT;
+      mat : ARRAY[0..1, 0..2] OF INT;
+    END_STRUCT;
+    top : ARRAY[1..3] OF STRUCT
+      bv : ARRAY[1..2] OF INT;
+      c : BOOL;
+    END_STRUCT;
+  END_STRUCT;
+END_VAR
+BEGIN
+  DB233.grp.items[1].a := i;
+  DB233.grp.items[2].a := DB233.grp.items[1].a + 1;
+  DB233.grp.items[1].bv[1] := j;
+  DB233.grp.items[3].bv[2] := DB233.grp.items[1].bv[1] * 2;
+  DB233.top[1].bv[1] := DB233.grp.items[1].bv[1];
+  DB233.top[2].bv[2] := loc.top[1].bv[1] + 1;
+  DB233.grp.pair[2] := DB233.grp.pair[1] + i;
+  DB233.grp.items[1].sub.xv := loc.grp.items[2].sub.xv;
+  DB233.grp.items[2].sub.y := loc.grp.items[1].sub.y * 0.5;
+  loc.grp.items[1].a := DB233.grp.items[1].a;
+  loc.grp.items[2].bv[1] := DB233.top[1].bv[2];
+  loc.grp.pair[2] := DB233.grp.pair[2];
+  loc.grp.items[3].sub.xv := DB233.grp.items[3].sub.xv + 1;
+  IF DB233.grp.items[1].bv[2] > DB233.top[2].bv[1] THEN
+    DB233.top[3].c := TRUE;
+  END_IF;
+  loc.grp.items[1].bv[1] := j;
+  loc.top[2].bv[2] := loc.grp.items[1].bv[1] + 1;
+  loc.grp.pair[1] := loc.top[2].bv[2];
+  loc.grp.mat[1, 2] := i;
+  loc.grp.mat[0, j] := loc.grp.mat[1, 2] + 1;
+  total := DB233.grp.items[1].a + DB233.top[1].bv[1] + DB233.grp.pair[2];
+END_FUNCTION_BLOCK

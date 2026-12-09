@@ -1,0 +1,936 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='y'; Scl_SetOKFlag:='n'}
+FUNCTION FC308 : INT
+VAR_INPUT
+  pick : INT;
+END_VAR
+VAR_IN_OUT
+  cell : UDT71;
+END_VAR
+VAR_TEMP
+  r : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := pick, MX := 3);
+  dx := LIMIT(MN := 1, IN := pick + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := pick + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := pick * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := pick - 1, MX := 3);
+  r := 0;
+  CASE pick OF
+    1:
+      DB9.comm.st.good := cell.drv.sts.ready;
+      IF DB4.sensors[17].ain.lim.enabled THEN
+        Mailboxes.comm.st.good := FALSE;
+        cell.drv.sts.cur.lim.hi := DINT_TO_REAL(DB8.stats[4].cnt[8]);
+      ELSIF DB8.stats[0].bucket.hit[sx + 1] <= 24 THEN
+        DB4.sensors[5].ain.alm.flag[0] := FALSE;
+      END_IF;
+  END_CASE;
+  r := r + 1;
+  CASE pick OF
+    1:
+      DB1.stations[2].sens[vx].ain.lim.hyst := StatsDb.stats[6].maxv;
+      CASE SensorTable.sensors[13].tag.id OF
+        1:
+          SensorTable.sensors[sx].ain.qual := WORD_TO_BYTE("LineData".stations[2].drv[sx + 1].sts.err);
+        2:
+          IF DB4.sensors[8].ain.alm.hiAlm OR DB9.comm.st.good THEN
+            DB4.sensors[16].hist[7] := DB8.stats[6].bucket.hit[1];
+            DB8.stats[hx].bucket.lim[3] := "Mailboxes".comm.rx.hdr.bytes;
+            DB1.stations[3].drv[dx].sts.ready := FALSE;
+          END_IF;
+        3:
+          SensorTable.sensors[sx].tag.grp := "LineData".stations[2].drv[3].sts.cur.qual;
+        4:
+          LineData.stations[2].sens[8].ain.alm.flag[2] := DB4.sensors[1].ain.alm.loAlm;
+          DB1.stations[2].drv[1].sts.err := BYTE_TO_WORD(DB9.comm.rx.hdr.flags);
+      END_CASE;
+    2:
+      DB8.stats[4].bucket.lim[4] := DB8.stats[3].bucket.lim[2];
+    3:
+      "LineData".stations[2].drv[3].sts.err := DB9.comm.rx.crc;
+    4:
+      LineData.stations[3].drv[2].sts.cur.qual := INT_TO_BYTE(DB1.stations[2].seq.cur);
+      IF DB1.stations[2].seq.cur <= 15 THEN
+        DB1.stations[2].drv[1].cmd.stop := "LineData".stations[3].sens[sx].ain.alm.hiAlm XOR DB1.stations[1].sens[5].ain.lim.enabled;
+      ELSIF DB4.sensors[17].ain.lim.enabled THEN
+        DB1.stations[1].sens[4].ain.alm.hiAlm := FALSE;
+        IF "SensorTable".sensors[sx].ain.alm.flag[0] THEN
+          cell.drv.cfg.maxSpd := 263.2;
+          DB8.stats[6].avg := DB8.stats[1].maxv * 1.0;
+          "LineData".stations[2].drv[4].sts.err := W#16#548D;
+        ELSE
+          cell.drv.sts.cur.lim.hi := DB1.stations[sx].sens[6].ain.lim.hyst + DB4.sensors[24].filt;
+          DB1.stations[1].drv[3].sts.cur.lim.enabled := DB9.comm.rx.hdr.bytes <= 36;
+        END_IF;
+      ELSIF DB1.stations[2].drv[2].cmd.start THEN
+        DB8.stats[2].avg := DINT_TO_REAL(DB8.stats[6].cnt[2]);
+        CASE DB4.sensors[16].hist[3] OF
+          1:
+            cell.drv.sts.cur.alm.flag[1] := TRUE;
+          2:
+            "Mailboxes".comm.rx.hdr.kind := WORD_TO_BYTE("LineData".stations[2].drv[4].sts.err);
+            DB8.stats[0].maxv := StatsDb.stats[2].maxv;
+          3:
+            cell.dwl[2] := DW#16#000B2548;
+          4:
+            DB1.stations[2].enabled := cell.drv.sts.running;
+            "Mailboxes".box[8].hdr.id := "LineData".stations[2].drv[4].sts.err AND W#16#00FF;
+          5:
+            DB1.stations[3].drv[2].sts.cur.qual := cell.slots[1].tag.txt[1];
+            "LineData".stations[2].drv[2].sts.err := BYTE_TO_WORD(DB9.comm.tx.hdr.flags);
+        END_CASE;
+      ELSIF DB8.stats[3].avg > 360.5 THEN
+        IF DB1.stations[1].drv[3].sts.ready THEN
+          cell.drv.sts.hours := "StatsDb".stats[dx - 1].cnt[5];
+          "LineData".stations[sx].valves[6].swCnt := DWORD_TO_DINT(cell.dwl[3]);
+        END_IF;
+      END_IF;
+    5:
+      IF cell.drv.cmd.jog THEN
+        SensorTable.sensors[9].ain.alm.loAlm := FALSE;
+        DB1.tot.bucket.lim[5] := 192;
+        cell.drv.sts.hours := DWORD_TO_DINT(cell.dwl[sx]);
+      ELSIF SensorTable.sensors[24].ain.alm.hiAlm THEN
+        "SensorTable".sensors[nx].ain.alm.flag[0] := DB8.stats[7].bucket.hit[dx] >= 62;
+      ELSIF NOT DB4.sensors[4].ain.alm.loAlm THEN
+        "LineData".stations[2].seq.inStep := T#55S;
+      ELSIF cell.drv.sts.cur.alm.hiAlm THEN
+        DB1.stations[2].drv[1].cmd.jog := cell.slots[1].choice <= 100;
+        CASE r OF
+          1:
+            "StatsDb".stats[4].cnt[8] := DB1.stations[sx].valves[5].swCnt;
+          2:
+            DB1.stations[1].drv[sx].sts.ready := DB4.scanIdx <> 68;
+          3:
+            Mailboxes.comm.st.good := StatsDb.stats[6].avg > 581.4;
+          4:
+            cell.totals.bad := DB8.stats[2].cnt[4];
+            DB8.stats[7].bucket.lim[dx] := DB8.stats[1].bucket.lim[3];
+        END_CASE;
+      ELSIF LineData.stations[2].sens[1].ain.lim.lo > 377.6 THEN
+        IF cell.drv.sts.cur.alm.flag[sx] THEN
+          "Mailboxes".comm.tx.hdr.flags := DB9.box[6].hdr.flags;
+          DB1.stations[2].drv[1].sts.fault := pick < 60;
+          Mailboxes.comm.st.errs[2] := BYTE_TO_INT(cell.slots[1].tag.txt[0]);
+        ELSIF DB4.sensors[3].tag.id >= 73 THEN
+          DB9.comm.rx.hdr.bytes := 102;
+          DB8.stats[sx].cnt[3] := cell.drv.sts.hours;
+        END_IF;
+        LineData.stations[2].mode := "StatsDb".stats[sx].bucket.lim[1];
+      ELSE
+        DB4.sensors[7].ain.lim.enabled := TRUE;
+        cell.totals.bad := INT_TO_DINT(DB4.sensors[11].ain.raw);
+      END_IF;
+    6:
+      IF DB1.stations[1].sens[2].ain.alm.flag[1] AND cell.drv.cmd.reset THEN
+        cell.dwl[sx - 1] := cell.dwl[3];
+      END_IF;
+      cell.slots[3].tag.code := DB1.stations[1].drv[2].sts.err AND W#16#00FF;
+  END_CASE;
+  r := r + 6;
+  CASE pick OF
+    1:
+      DB9.comm.tx.hdr.id := DB9.comm.tx.hdr.id AND W#16#00FF;
+      "LineData".tot.bucket.hit[5] := LineData.stations[2].sens[2].ain.raw - 1;
+    2:
+      DB1.stations[1].no := DB9.comm.rx.hdr.bytes + 1;
+    3:
+      DB8.stats[7].cnt[2] := cell.totals.good;
+      DB1.stations[2].drv[4].sts.hours := INT_TO_DINT(cell.slots[2].choice);
+    4:
+      CASE DB9.box[4].hdr.bytes OF
+        1:
+          DB8.stats[6].avg := DB4.sensors[6].ain.scaled;
+        2:
+          IF DB4.sensors[24].ain.raw <= 44 THEN
+            cell.drv.cmd.ramp := cell.drv.cmd.ramp;
+            cell.drv.sts.cur.lim.hi := DINT_TO_REAL(cell.drv.sts.hours);
+            DB4.sensors[dx].ain.alm.loAlm := DB9.comm.st.good;
+          END_IF;
+        3:
+          DB1.stations[2].seq.inStep := T#30S;
+        4:
+          Mailboxes.box[5].hdr.bytes := 172;
+        5:
+          DB9.comm.st.good := DB9.comm.st.good OR LineData.stations[2].sens[8].ain.alm.flag[3];
+        6:
+          IF "SensorTable".sensors[7].ain.lim.enabled THEN
+            DB4.sensors[24].ain.alm.loAlm := cell.drv.sts.cur.lim.enabled;
+            DB4.sensors[22].ain.scaled := StatsDb.stats[6].maxv;
+          END_IF;
+      END_CASE;
+      CASE DB8.stats[vx].bucket.hit[2] OF
+        1:
+          cell.drv.sts.cur.qual := cell.slots[2].tag.txt[dx - 1];
+          LineData.stations[1].sens[1].hist[dx] := DB4.sensors[20].ain.raw;
+        2:
+          cell.slots[4].tag.code := cell.drv.sts.err AND W#16#00FF;
+          DB1.prod.total := cell.drv.sts.hours + 1;
+        3:
+          cell.slots[3].val := StatsDb.stats[0].avg + DB8.stats[4].avg;
+          DB9.comm.st.good := NOT cell.slots[sx + 1].act;
+      END_CASE;
+    5:
+      CASE "StatsDb".stats[dx].bucket.lim[3] OF
+        1:
+          IF DB8.stats[7].bucket.hit[4] < 84 THEN
+            DB9.comm.st.good := FALSE;
+          END_IF;
+          DB9.comm.st.good := DB1.stations[3].drv[2].sts.cur.alm.hiAlm;
+        2:
+          cell.drv.cfg.ratio := DB1.tot.avg * 2.7;
+          DB4.sensors[6].ain.raw := BYTE_TO_INT(DB9.comm.rx.data[7]);
+        3:
+          IF LineData.stations[2].sens[8].ain.lim.hyst > 433.8 THEN
+            DB4.scanIdx := DB8.stats[2].bucket.lim[1] - 1;
+            DB1.stations[3].sens[7].hist[nx - 1] := cell.id - 1;
+          ELSIF DB8.stats[7].avg >= 211.3 THEN
+            DB9.comm.st.good := "Mailboxes".comm.tx.hdr.bytes >= 2;
+          END_IF;
+          cell.drv.sts.cur.scaled := 543.2;
+      END_CASE;
+      cell.drv.cfg.poles := "StatsDb".stats[3].bucket.hit[1] + 7;
+    6:
+      DB4.sensors[6].ain.alm.hiAlm := DB1.stations[1].drv[3].sts.cur.alm.loAlm;
+    7:
+      CASE DB1.stations[2].sens[3].tag.id OF
+        1:
+          DB9.comm.tx.hdr.flags := B#16#B9;
+          cell.id := SensorTable.sensors[8].tag.id + 4;
+        2:
+          IF NOT SensorTable.sensors[vx].ain.lim.enabled THEN
+            DB8.stats[4].cnt[hx] := DB8.stats[3].cnt[4];
+            cell.totals.bad := 25419;
+            cell.drv.sts.speed := 527.7;
+          ELSIF DB4.sensors[vx + 1].tag.id < 18 THEN
+            LineData.stations[sx].sens[4].ain.lim.enabled := TRUE;
+            cell.chars[vx] := '7';
+          ELSIF DB9.comm.st.good THEN
+            DB1.stations[3].seq.hist[2] := DB8.stats[vx - 1].bucket.hit[1];
+          END_IF;
+          cell.id := pick;
+        3:
+          "SensorTable".sensors[15].ain.alm.flag[1] := DB1.stations[3].drv[2].sts.fault;
+          DB1.stations[3].seq.cur := 176;
+      END_CASE;
+      IF NOT DB9.comm.st.good THEN
+        DB1.stations[2].enabled := cell.id <> 68;
+      ELSIF DB9.comm.st.good THEN
+        DB4.sensors[dx].ain.scaled := 740.4;
+        DB1.stations[sx].drv[4].sts.err := DB9.box[3].crc AND W#16#00FF;
+      END_IF;
+    8:
+      DB1.stations[2].valves[3].cmd.cls := DB9.comm.st.good;
+      DB1.stations[1].drv[3].cmd.speedSet := 514.3;
+  END_CASE;
+  r := r + 8;
+  CASE pick OF
+    1:
+      LineData.stations[3].drv[1].sts.err := INT_TO_WORD("Mailboxes".box[3].hdr.bytes);
+      "SensorTable".sensors[12].hist[2] := DB8.stats[7].bucket.lim[1];
+  ELSE
+      cell.drv.cfg.ratio := cell.drv.sts.speed;
+  END_CASE;
+  r := r + 1;
+  FC308 := r;
+
+END_FUNCTION
+
+FUNCTION FC309 : INT
+VAR_INPUT
+  pick : INT;
+END_VAR
+VAR_IN_OUT
+  cell : UDT71;
+END_VAR
+VAR_TEMP
+  r : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := pick, MX := 3);
+  dx := LIMIT(MN := 1, IN := pick + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := pick + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := pick * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := pick - 1, MX := 3);
+  r := 0;
+  CASE pick OF
+    1:
+      cell.drv.sts.ready := DB4.sensors[21].ain.lim.enabled;
+    2:
+      cell.chars[7] := 'x';
+    3:
+      IF "LineData".stations[3].sens[vx].ain.lim.enabled THEN
+        "Mailboxes".comm.st.good := SensorTable.sensors[7].ain.lim.enabled;
+        DB4.sensors[22].ain.raw := "StatsDb".stats[6].bucket.lim[sx];
+        CASE "LineData".stations[sx].no OF
+          1:
+            "SensorTable".sensors[17].filt := cell.drv.sts.cur.lim.lo + DB8.stats[4].minv;
+            cell.drv.sts.cur.alm.loAlm := FALSE;
+          2:
+            DB8.stats[vx].maxv := 813.4;
+            cell.dwl[3] := WORD_TO_DWORD(Mailboxes.comm.tx.hdr.id);
+          3:
+            DB1.stations[1].drv[2].sts.cur.alm.flag[3] := DB1.stations[1].drv[3].cfg.poles <= 74;
+        END_CASE;
+      ELSIF pick <= 35 THEN
+        DB8.stats[0].bucket.lim[2] := 174;
+        DB1.prod.shf[0].good := cell.totals.bad;
+      END_IF;
+      "Mailboxes".comm.rx.crc := DB1.stations[3].drv[2].sts.err;
+    4:
+      DB8.stats[6].minv := 457.7;
+      DB8.stats[vx].bucket.hit[4] := WORD_TO_INT(DB9.comm.rx.hdr.id);
+    5:
+      CASE Mailboxes.comm.st.errs[3] OF
+        1:
+          DB9.box[3].hdr.bytes := DB4.sensors[23].ain.raw;
+        2:
+          "LineData".stations[3].drv[3].cmd.ramp := T#10S;
+          CASE DB9.comm.rx.hdr.bytes OF
+            1:
+              DB1.stations[2].drv[3].cfg.tab[4] := StatsDb.stats[dx].maxv + DB1.stations[2].sens[8].filt;
+            2:
+              DB1.stations[3].drv[4].sts.cur.raw := cell.id - 1;
+              cell.drv.sts.cur.alm.flag[1] := "StatsDb".stats[5].avg >= 457.4;
+            3:
+              LineData.stations[2].drv[3].sts.err := BYTE_TO_WORD(cell.slots[2].tag.txt[0]);
+              cell.drv.cfg.poles := DB8.stats[dx + 2].bucket.lim[1];
+            4:
+              "SensorTable".sensors[8].ain.lim.enabled := DB1.stations[1].drv[4].cmd.start;
+              DB4.sensors[2].ain.alm.flag[2] := NOT DB9.comm.st.good;
+          END_CASE;
+        3:
+          DB1.stations[2].sens[7].ain.alm.flag[0] := NOT DB4.sensors[18].ain.alm.flag[3];
+        4:
+          DB4.sensors[2].ain.alm.flag[1] := "LineData".stations[1].sens[1].ain.lim.hyst > 866.3;
+      END_CASE;
+      cell.slots[1].choice := WORD_TO_INT(cell.drv.sts.err);
+    6:
+      cell.drv.sts.err := W#16#A4CC;
+      DB4.sensors[7].tag.sub[2] := B#16#F1;
+    7:
+      DB1.stations[3].sens[dx + 1].filt := INT_TO_REAL(DB9.comm.st.errs[3]);
+      DB8.stats[7].bucket.lim[2] := DB1.stations[2].sens[5].hist[3];
+    8:
+      DB9.comm.st.good := DB9.comm.st.good;
+      "StatsDb".stats[4].cnt[4] := DB8.stats[5].cnt[sx - 1] + 1;
+    9:
+      cell.totals.good := cell.totals.good + 1;
+      IF Mailboxes.comm.st.good THEN
+        cell.drv.sts.fault := FALSE;
+      ELSIF cell.drv.sts.ready THEN
+        IF NOT DB1.stations[1].drv[1].cmd.jog THEN
+          DB9.comm.st.good := TRUE;
+          LineData.stations[sx].sens[1].ain.alm.hiAlm := DB8.stats[7].avg <= 491.4;
+        ELSIF DB1.stations[1].drv[2].sts.cur.lim.enabled THEN
+          cell.drv.sts.ready := NOT cell.drv.sts.fault;
+        ELSIF SensorTable.sensors[vx + 2].ain.lim.enabled THEN
+          cell.chars[0] := '7';
+        ELSIF Mailboxes.comm.st.good OR DB9.comm.st.good THEN
+          DB1.stations[1].sens[sx + 2].ain.scaled := cell.drv.cfg.maxSpd * 4.0;
+          cell.dwl[sx - 1] := DW#16#002C180C;
+        ELSIF DB1.stations[2].drv[3].sts.cur.alm.hiAlm THEN
+          "StatsDb".stats[sx + 2].cnt[9] := cell.totals.bad + 1;
+          cell.id := "Mailboxes".comm.rx.hdr.bytes + 3;
+        ELSE
+          SensorTable.sensors[3].tag.sub[0] := "Mailboxes".comm.tx.hdr.kind;
+        END_IF;
+        cell.drv.sts.cur.lim.lo := cell.drv.cfg.maxSpd;
+      ELSIF cell.slots[4].choice = 97 THEN
+        DB1.stations[3].drv[4].sts.cur.alm.hiAlm := NOT DB4.sensors[5].ain.lim.enabled;
+        DB9.box[vx + 1].hdr.bytes := BYTE_TO_INT(cell.drv.sts.cur.qual);
+      ELSIF cell.drv.cmd.start THEN
+        cell.drv.sts.cur.alm.flag[3] := "StatsDb".stats[6].bucket.lim[2] <= 69;
+        DB9.comm.st.good := DB4.sensors[7].ain.alm.hiAlm OR cell.drv.sts.cur.alm.flag[3];
+      ELSE
+        DB8.stats[0].cnt[8] := INT_TO_DINT(DB4.sensors[20].tag.id);
+        DB4.sensors[6].ain.lim.hi := DINT_TO_REAL(DB8.stats[0].cnt[2]);
+      END_IF;
+  END_CASE;
+  r := r + 9;
+  CASE pick OF
+    1:
+      DB1.stations[3].sens[7].filt := DB8.stats[2].avg;
+    2:
+      IF "Mailboxes".comm.st.good THEN
+        "Mailboxes".comm.st.good := SensorTable.sensors[dx].ain.lim.hyst < 242.7;
+        DB9.comm.st.good := DB4.sensors[22].ain.alm.hiAlm;
+        DB1.stations[sx].seq.cur := 138;
+      END_IF;
+    3, 4:
+      CASE DB4.sensors[8].hist[1] OF
+        1:
+          DB9.comm.st.good := SensorTable.sensors[vx].ain.alm.hiAlm;
+        2:
+          DB1.stations[1].drv[3].sts.cur.lim.lo := LineData.stations[2].sens[vx].ain.lim.hyst;
+        3:
+          IF Mailboxes.comm.st.good THEN
+            DB9.box[nx - 1].hdr.bytes := "Mailboxes".comm.st.errs[1] + 2;
+            cell.drv.sts.hours := DB8.stats[3].cnt[4] + 1;
+          ELSIF cell.drv.sts.cur.lim.lo <= 833.2 THEN
+            DB1.stations[3].drv[1].sts.hours := DWORD_TO_DINT(cell.dwl[0]);
+            StatsDb.stats[6].minv := 974.1;
+          ELSE
+            LineData.stations[sx].drv[dx].cmd.reset := DB9.comm.st.good;
+          END_IF;
+          IF cell.slots[sx].act THEN
+            cell.drv.sts.cur.lim.lo := 962.9;
+            cell.drv.sts.cur.alm.flag[sx] := DB9.comm.tx.hdr.bytes = 40;
+            Mailboxes.comm.rx.hdr.id := Mailboxes.box[nx].hdr.id;
+          ELSIF "LineData".stations[1].valves[4].cmd.opn THEN
+            DB4.sensors[1].ain.lim.lo := DB4.sensors[20].ain.lim.hyst + DB8.stats[6].avg;
+          ELSIF "Mailboxes".comm.st.good THEN
+            DB1.stations[3].drv[4].sts.err := INT_TO_WORD(SensorTable.sensors[8].tag.id);
+            DB8.stats[1].bucket.lim[sx] := BYTE_TO_INT(DB1.stations[sx].sens[dx].ain.qual);
+          ELSIF DB9.comm.st.good THEN
+            LineData.prod.shf[sx - 1].good := INT_TO_DINT(pick);
+          ELSIF DB1.stations[3].drv[sx].sts.cur.lim.enabled THEN
+            DB1.stations[sx].drv[1].cfg.maxSpd := "SensorTable".sensors[23].ain.lim.hi * 1.8;
+          END_IF;
+        4:
+          IF cell.totals.rate >= 720.8 THEN
+            SensorTable.sensors[19].tag.id := DB4.sensors[17].hist[6] + 4;
+            cell.drv.cmd.ramp := DB1.stations[3].valves[vx].fbk.travel;
+            cell.drv.cfg.tab[2] := cell.drv.sts.cur.lim.lo;
+          END_IF;
+          IF NOT DB4.sensors[1].ain.lim.enabled THEN
+            "SensorTable".sensors[1].tag.grp := INT_TO_BYTE(LineData.id);
+          ELSIF DB4.scanIdx >= 85 THEN
+            cell.totals.bad := cell.totals.bad;
+          ELSIF pick = 47 THEN
+            DB9.comm.rx.hdr.bytes := cell.drv.cfg.poles + 9;
+          END_IF;
+        5:
+          IF "LineData".stations[sx].drv[hx + 1].cfg.ratio > 992.3 THEN
+            cell.drv.cfg.tab[vx] := DB4.sensors[vx].ain.lim.hyst * 3.2;
+          END_IF;
+      END_CASE;
+    5..7:
+      cell.drv.sts.err := INT_TO_WORD(LineData.stations[1].sens[6].tag.id);
+      "StatsDb".stats[6].bucket.hit[2] := DB9.comm.st.errs[0];
+    8:
+      IF NOT DB1.stations[3].sens[sx + 2].ain.lim.enabled THEN
+        DB1.stations[3].drv[2].sts.err := W#16#DD49;
+        IF cell.totals.rate > 594.6 THEN
+          cell.dwl[sx - 1] := DINT_TO_DWORD(StatsDb.stats[3].cnt[dx + 1]);
+          DB1.stations[3].drv[4].sts.cur.alm.flag[1] := DB1.stations[3].drv[1].sts.cur.alm.loAlm OR cell.drv.cmd.stop;
+        ELSIF DB4.sensors[4].ain.alm.flag[0] THEN
+          DB4.sensors[1].ain.raw := pick + 9;
+          cell.drv.cfg.tab[hx] := DINT_TO_REAL(cell.drv.sts.hours);
+        ELSIF cell.drv.sts.cur.lim.enabled THEN
+          DB1.prod.shf[2].bad := DWORD_TO_DINT(cell.dwl[sx]);
+          DB9.comm.st.good := cell.drv.cfg.poles > 15;
+        END_IF;
+        DB8.stats[hx].avg := DINT_TO_REAL(DB8.stats[dx].cnt[8]);
+      ELSIF DB1.stations[3].sens[1].tag.id <> 38 THEN
+        cell.drv.cmd.ramp := T#25MS;
+        cell.drv.cmd.stop := DB1.stations[3].drv[2].cfg.maxSpd < 619.2;
+      ELSE
+        DB1.stations[3].drv[1].sts.err := DB1.stations[2].drv[3].sts.err AND W#16#00FF;
+        IF NOT Mailboxes.comm.st.good THEN
+          "SensorTable".sensors[17].ain.lim.lo := StatsDb.stats[3].minv;
+        END_IF;
+      END_IF;
+    9:
+      IF "SensorTable".sensors[vx].ain.alm.loAlm THEN
+        "StatsDb".stats[3].maxv := 445.5;
+        DB1.stations[2].drv[1].sts.cur.lim.hi := cell.drv.sts.cur.lim.hi * 1.4;
+      END_IF;
+    10:
+      DB8.stats[4].avg := cell.drv.sts.speed + DB4.sensors[5].ain.lim.lo;
+      cell.drv.cmd.stop := FALSE;
+    11:
+      cell.drv.sts.speed := DB4.sensors[20].ain.lim.lo * 2.8;
+    12, 13:
+      SensorTable.sensors[sx + 1].ain.lim.lo := DB8.stats[hx].maxv + cell.drv.sts.cur.lim.lo;
+    14:
+      cell.chars[9] := 'x';
+    15:
+      LineData.stations[3].seq.hist[nx - 1] := "Mailboxes".box[0].hdr.bytes;
+    16:
+      "LineData".prod.shf[0].rate := SensorTable.sensors[3].filt * 0.7;
+  END_CASE;
+  r := r + 12;
+  CASE pick OF
+    1:
+      StatsDb.stats[4].bucket.hit[3] := "LineData".tot.bucket.lim[dx] + 8;
+      cell.drv.sts.cur.lim.lo := DB4.sensors[12].ain.lim.hi;
+    2:
+      DB8.stats[dx + 2].cnt[8] := "LineData".stations[2].drv[1].sts.hours;
+    3:
+      cell.chars[vx + 2] := 'B';
+      cell.drv.sts.cur.alm.hiAlm := "Mailboxes".comm.st.good;
+    4:
+      DB9.comm.tx.hdr.bytes := LineData.tot.bucket.lim[2];
+    5:
+      SensorTable.sensors[16].ain.lim.hi := DINT_TO_REAL(DB8.stats[sx].cnt[1]);
+      DB1.stations[3].drv[1].sts.err := cell.slots[3].tag.code;
+    6:
+      StatsDb.stats[2].bucket.lim[3] := cell.slots[2].choice;
+    7:
+      cell.id := BYTE_TO_INT(Mailboxes.comm.tx.hdr.flags);
+    8:
+      cell.totals.bad := INT_TO_DINT(StatsDb.stats[5].bucket.hit[4]);
+    9:
+      DB1.stations[sx].no := "SensorTable".scanIdx;
+      "SensorTable".sensors[nx].ain.lim.hyst := DB4.sensors[16].filt;
+    10:
+      DB4.scanIdx := BYTE_TO_INT(Mailboxes.comm.rx.hdr.flags);
+    11:
+      r := 66;
+      cell.totals.rate := 368.5;
+    12:
+      IF "SensorTable".sensors[18].ain.alm.hiAlm THEN
+        DB8.stats[1].maxv := INT_TO_REAL(cell.drv.cfg.poles);
+        IF cell.drv.sts.cur.lim.enabled THEN
+          cell.drv.cmd.jog := DB1.stations[2].mode > 90;
+        ELSIF "Mailboxes".box[nx].hdr.bytes >= 16 THEN
+          DB9.comm.st.errs[2] := DB4.sensors[14].tag.id;
+        ELSE
+          cell.drv.sts.cur.lim.hyst := 655.8;
+          SensorTable.sensors[sx].ain.alm.hiAlm := DB1.stations[3].drv[4].cmd.jog OR DB1.stations[1].enabled;
+        END_IF;
+        DB4.sensors[16].ain.scaled := 885.2;
+      END_IF;
+    13:
+      DB1.stations[2].drv[2].sts.hours := INT_TO_DINT(DB1.tot.bucket.hit[dx]);
+      LineData.stations[1].drv[4].sts.err := BYTE_TO_WORD(DB1.stations[3].sens[5].ain.qual);
+  END_CASE;
+  r := r + 13;
+  CASE pick OF
+    1:
+      DB1.prod.shf[1].good := LineData.prod.shf[0].bad + 1;
+    2:
+      DB1.stations[1].valves[1].cmd.opn := DB4.sensors[4].ain.lim.hyst < 493.5;
+    3:
+      cell.drv.cfg.poles := 176;
+    4:
+      DB8.stats[sx].avg := DB8.stats[6].avg;
+    5:
+      cell.drv.sts.cur.lim.enabled := TRUE;
+    6:
+      Mailboxes.comm.st.good := TRUE;
+    7:
+      DB1.stations[1].no := DB4.sensors[15].ain.raw;
+      DB4.sensors[5].hist[7] := "Mailboxes".comm.rx.hdr.bytes - 1;
+    8:
+      cell.totals.bad := "StatsDb".stats[hx].cnt[vx] + 1;
+      DB4.sensors[sx].ain.lim.enabled := DB4.sensors[13].ain.lim.enabled;
+    9:
+      Mailboxes.comm.tx.crc := DB9.box[5].hdr.id AND W#16#00FF;
+  ELSE
+      DB8.stats[7].bucket.hit[1] := WORD_TO_INT(cell.slots[dx].tag.code);
+  END_CASE;
+  r := r + 9;
+  FC309 := r;
+
+END_FUNCTION
+
+FUNCTION FC310 : INT
+VAR_INPUT
+  pick : INT;
+END_VAR
+VAR_IN_OUT
+  cell : UDT71;
+END_VAR
+VAR_TEMP
+  r : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := pick, MX := 3);
+  dx := LIMIT(MN := 1, IN := pick + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := pick + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := pick * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := pick - 1, MX := 3);
+  r := 0;
+  CASE pick OF
+    1:
+      IF cell.drv.sts.cur.lim.lo > 355.8 THEN
+        DB8.stats[dx].avg := cell.drv.sts.cur.lim.hyst + DB8.stats[hx].maxv;
+      ELSIF StatsDb.stats[1].minv > 33.1 THEN
+        DB9.comm.tx.hdr.bytes := 15;
+      END_IF;
+    2:
+      StatsDb.stats[hx + 2].minv := "StatsDb".stats[hx].maxv;
+      Mailboxes.comm.tx.hdr.flags := DB1.stations[3].sens[1].tag.grp;
+    3:
+      "Mailboxes".comm.rx.hdr.bytes := BYTE_TO_INT(cell.slots[4].tag.txt[sx]);
+    4:
+      cell.chars[nx + 1] := cell.chars[2];
+      IF "SensorTable".sensors[11].ain.scaled <= 217.3 THEN
+        "LineData".stations[2].enabled := FALSE;
+      ELSE
+        IF LineData.stations[2].sens[8].ain.alm.loAlm THEN
+          StatsDb.stats[3].minv := 434.1;
+        ELSIF cell.drv.sts.cur.alm.hiAlm XOR cell.drv.sts.fault THEN
+          DB9.comm.rx.data[3] := WORD_TO_BYTE(DB1.stations[1].drv[sx].sts.err);
+          cell.drv.sts.cur.lim.lo := "SensorTable".sensors[11].ain.scaled;
+        ELSIF DB8.stats[4].bucket.hit[sx + 1] < 84 THEN
+          cell.id := cell.drv.sts.cur.raw - 1;
+          cell.drv.sts.hours := DB1.stations[1].drv[1].sts.hours + 1;
+        ELSIF NOT DB1.stations[sx].valves[1].fbk.closeSw THEN
+          cell.drv.sts.hours := DB8.stats[5].cnt[hx] + 1;
+        END_IF;
+      END_IF;
+    5:
+      cell.drv.cmd.start := DB4.sensors[12].ain.alm.flag[sx];
+    6:
+      IF cell.drv.sts.cur.alm.loAlm XOR DB9.comm.st.good THEN
+        DB4.scanIdx := 176;
+        DB1.stations[3].sens[8].hist[2] := "SensorTable".sensors[24].ain.raw;
+      END_IF;
+    7:
+      DB8.stats[7].maxv := 446.9;
+    8:
+      cell.drv.cmd.ramp := DB1.stations[2].seq.inStep;
+    9:
+      cell.drv.sts.cur.raw := DB1.stations[1].no;
+    10:
+      SensorTable.sensors[11].ain.alm.loAlm := "LineData".stations[sx].valves[3].cmd.cls;
+    11:
+      CASE r OF
+        1:
+          cell.drv.cmd.reset := DB1.stations[2].valves[1].cmd.cls;
+          r := "StatsDb".stats[dx - 1].bucket.hit[dx] + 5;
+        2:
+          DB4.sensors[sx].ain.qual := DB4.sensors[7].ain.qual;
+          DB4.sensors[24].ain.scaled := cell.drv.cfg.tab[4];
+        3:
+          cell.slots[4].act := TRUE;
+        4:
+          DB9.comm.st.good := NOT LineData.stations[1].drv[2].sts.cur.alm.loAlm;
+        5:
+          DB4.sensors[24].tag.id := DB8.stats[1].bucket.hit[1];
+        6:
+          DB1.stations[sx].drv[3].sts.err := W#16#14F1;
+      END_CASE;
+    12:
+      IF "LineData".prod.shf[0].rate <= 875.7 THEN
+        CASE r OF
+          1:
+            cell.dwl[3] := WORD_TO_DWORD(DB9.box[8].crc);
+            cell.id := WORD_TO_INT(cell.slots[4].tag.code);
+          2:
+            DB8.stats[5].cnt[4] := INT_TO_DINT(DB1.stations[2].seq.cur);
+          3:
+            DB1.stations[sx].drv[3].cfg.tab[3] := 810.9;
+          4:
+            StatsDb.stats[0].bucket.hit[2] := DB9.comm.tx.hdr.bytes - 1;
+            cell.drv.cfg.tab[3] := DB4.sensors[dx].filt * 3.9;
+          5:
+            DB9.comm.st.good := "Mailboxes".comm.st.good;
+          6:
+            LineData.stations[1].valves[2].cmd.cls := DB4.sensors[21].ain.alm.hiAlm XOR LineData.stations[2].drv[2].sts.cur.lim.enabled;
+        END_CASE;
+        DB4.sensors[4].ain.scaled := DINT_TO_REAL(cell.drv.sts.hours);
+        LineData.stations[3].drv[2].sts.cur.lim.enabled := DB4.sensors[16].ain.alm.loAlm;
+      END_IF;
+      DB4.sensors[20].filt := DB1.stations[3].drv[1].sts.cur.lim.lo;
+    13:
+      DB8.stats[sx].bucket.hit[sx + 1] := DB4.sensors[21].tag.id;
+    14:
+      DB1.stations[2].drv[sx].sts.cur.lim.lo := 923.4;
+      "SensorTable".sensors[11].filt := DINT_TO_REAL(cell.totals.good);
+    15:
+      DB9.comm.st.good := DB8.stats[1].bucket.lim[dx + 1] < 26;
+      DB8.stats[5].bucket.hit[2] := DB1.stations[1].seq.cur - 1;
+  END_CASE;
+  r := r + 15;
+  CASE pick OF
+    1:
+      cell.drv.sts.cur.scaled := 344.8;
+      cell.drv.sts.err := INT_TO_WORD(DB1.stations[2].seq.cur);
+    2:
+      DB4.sensors[7].ain.scaled := 660.0;
+      DB9.comm.st.good := DB4.sensors[21].ain.alm.flag[3];
+    3:
+      LineData.stations[3].seq.nxt := LineData.id;
+      DB1.stations[1].drv[1].sts.ready := DB8.stats[0].bucket.hit[4] >= 48;
+    4:
+      cell.drv.sts.err := INT_TO_WORD(DB1.stations[1].sens[6].ain.raw);
+      cell.slots[1].tag.code := Mailboxes.comm.tx.hdr.id AND W#16#00FF;
+    5:
+      DB4.sensors[23].ain.lim.hyst := DINT_TO_REAL(DB8.stats[7].cnt[3]);
+      DB4.sensors[22].ain.scaled := "StatsDb".stats[7].maxv;
+    6:
+      DB4.sensors[nx + 2].ain.alm.hiAlm := FALSE;
+      cell.drv.cmd.ramp := T#75MS;
+    7:
+      DB9.comm.tx.hdr.flags := cell.slots[1].tag.txt[1];
+      LineData.stations[2].no := 73;
+    8:
+      DB4.sensors[24].tag.id := 106;
+      DB1.stations[3].drv[1].sts.cur.scaled := INT_TO_REAL(r);
+    9:
+      "SensorTable".sensors[15].hist[7] := DB9.comm.st.errs[2];
+    10:
+      cell.drv.sts.hours := StatsDb.stats[sx].cnt[3];
+      DB8.stats[6].bucket.hit[sx] := cell.slots[2].choice - 1;
+    11:
+      CASE StatsDb.stats[5].bucket.hit[4] OF
+        1:
+          DB9.comm.st.good := DB4.sensors[14].filt > 488.4;
+          IF DB9.comm.rx.hdr.bytes = 97 THEN
+            DB4.sensors[dx].ain.alm.hiAlm := LineData.stations[2].drv[1].sts.cur.alm.loAlm;
+            "SensorTable".sensors[22].ain.alm.hiAlm := TRUE;
+            DB1.stations[2].drv[1].sts.cur.lim.enabled := FALSE;
+          END_IF;
+        2:
+          cell.dwl[hx] := cell.dwl[sx];
+          cell.drv.cmd.jog := DB9.comm.st.good;
+        3:
+          cell.totals.good := cell.totals.bad + 1;
+        4:
+          StatsDb.stats[4].maxv := SensorTable.sensors[vx].ain.lim.hi + cell.drv.sts.speed;
+          IF cell.slots[4].val <= 558.3 THEN
+            cell.slots[dx].val := 490.0;
+          END_IF;
+        5:
+          DB9.comm.st.good := DB4.sensors[9].ain.alm.flag[2] OR DB4.sensors[4].ain.alm.hiAlm;
+        6:
+          "LineData".prod.shf[0].good := cell.totals.good + 1;
+          IF DB1.stations[3].drv[4].cmd.start THEN
+            DB1.tot.maxv := 339.6;
+          ELSE
+            cell.drv.cfg.tab[1] := DB8.stats[5].maxv;
+          END_IF;
+      END_CASE;
+    12:
+      DB8.stats[hx + 2].bucket.lim[2] := DB1.stations[2].sens[vx].ain.raw;
+    13:
+      IF "SensorTable".sensors[24].ain.lim.enabled THEN
+        CASE cell.id OF
+          1:
+            DB4.sensors[6].ain.lim.hi := DINT_TO_REAL("LineData".prod.shf[sx - 1].good);
+            DB1.stations[sx].drv[dx].sts.err := W#16#EA57;
+          2:
+            cell.totals.bad := cell.drv.sts.hours;
+            DB8.stats[5].bucket.lim[4] := DB4.sensors[6].ain.raw;
+          3:
+            LineData.prod.total := DB1.prod.shf[2].bad + 1;
+            DB1.stations[2].drv[sx].sts.cur.alm.hiAlm := DB1.stations[1].sens[5].ain.lim.enabled;
+          4:
+            DB4.sensors[9].ain.lim.lo := "StatsDb".stats[hx].avg;
+          5:
+            DB9.comm.tx.hdr.bytes := r + 9;
+            DB8.stats[3].bucket.lim[4] := cell.drv.sts.cur.raw - 1;
+        END_CASE;
+        cell.drv.cfg.maxSpd := DB1.stations[2].sens[vx + 2].filt * 1.6;
+        DB1.stations[2].drv[2].sts.speed := INT_TO_REAL(DB9.box[2].hdr.bytes);
+      END_IF;
+      DB9.comm.st.good := TRUE;
+    14:
+      DB9.comm.st.good := DB9.comm.st.good OR DB1.stations[2].valves[1].fbk.openSw;
+    15:
+      cell.totals.good := 31856;
+    16:
+      IF NOT cell.drv.cmd.jog THEN
+        cell.drv.sts.running := NOT DB1.stations[2].sens[8].ain.lim.enabled;
+        DB4.sensors[1].filt := cell.drv.sts.cur.lim.hi + DB1.stations[3].drv[sx + 1].sts.cur.lim.hi;
+      END_IF;
+      CASE cell.id OF
+        1:
+          cell.drv.sts.speed := INT_TO_REAL(DB9.comm.tx.hdr.bytes);
+          DB1.stations[sx].drv[2].cmd.ramp := cell.drv.cmd.ramp;
+        2:
+          DB4.sensors[18].ain.alm.hiAlm := NOT "SensorTable".sensors[23].ain.alm.flag[0];
+        3:
+          CASE cell.slots[dx].choice OF
+            1:
+              DB9.comm.rx.hdr.flags := B#16#C4;
+              "StatsDb".stats[3].maxv := INT_TO_REAL(LineData.stations[2].seq.nxt);
+            2:
+              cell.drv.cfg.maxSpd := StatsDb.stats[2].minv;
+            3:
+              DB1.stations[1].drv[2].sts.hours := DB1.stations[3].drv[dx].sts.hours + 1;
+            4:
+              "LineData".stations[sx].drv[1].cfg.ratio := 137.5;
+              DB4.sensors[2].filt := cell.drv.sts.cur.lim.hyst * 0.8;
+          END_CASE;
+          DB9.comm.rx.hdr.bytes := "Mailboxes".comm.rx.hdr.bytes + 8;
+        4:
+          cell.chars[7] := '7';
+          cell.drv.sts.err := DB1.stations[3].drv[4].sts.err AND W#16#00FF;
+        5:
+          Mailboxes.box[nx].crc := cell.drv.sts.err AND W#16#00FF;
+          IF cell.drv.sts.cur.alm.hiAlm THEN
+            "LineData".stations[2].drv[sx].sts.cur.scaled := DB1.stations[1].sens[7].ain.scaled;
+            cell.id := BYTE_TO_INT(DB9.comm.rx.hdr.flags);
+          ELSIF pick >= 40 THEN
+            DB1.stations[1].enabled := DB4.sensors[2].filt < 321.4;
+          END_IF;
+      END_CASE;
+  END_CASE;
+  r := r + 16;
+  CASE pick OF
+    1:
+      SensorTable.sensors[24].ain.lim.lo := DINT_TO_REAL(cell.totals.bad);
+    2:
+      CASE DB9.box[0].hdr.bytes OF
+        1:
+          CASE DB4.sensors[10].ain.raw OF
+            1:
+              cell.dwl[2] := DINT_TO_DWORD("StatsDb".stats[3].cnt[5]);
+              r := DB8.stats[hx].bucket.lim[sx + 1] + 6;
+            2:
+              DB9.comm.st.good := cell.drv.sts.cur.raw < 64;
+            3:
+              Mailboxes.comm.st.good := TRUE;
+            4:
+              DB9.comm.st.good := DB4.sensors[14].ain.lim.enabled;
+            5:
+              DB1.stations[2].seq.inStep := DB1.stations[3].drv[1].cmd.ramp;
+              StatsDb.stats[1].bucket.hit[2] := BYTE_TO_INT(DB4.sensors[14].tag.grp);
+            6:
+              "SensorTable".sensors[7].ain.raw := cell.slots[1].choice;
+              "LineData".stations[2].drv[3].cmd.ramp := DB1.stations[2].valves[5].fbk.travel;
+          END_CASE;
+        2:
+          cell.drv.sts.cur.lim.lo := 92.7;
+          "LineData".tot.cnt[5] := 86781;
+        3:
+          DB9.comm.st.good := DB9.comm.st.errs[0] > 63;
+          IF DB8.stats[4].minv > 137.1 THEN
+            DB1.stations[3].drv[sx].sts.cur.lim.enabled := FALSE;
+            DB1.stations[sx].sens[4].ain.qual := INT_TO_BYTE("Mailboxes".box[5].hdr.bytes);
+          END_IF;
+      END_CASE;
+    3:
+      cell.slots[dx].tag.code := BYTE_TO_WORD(LineData.stations[2].drv[2].sts.cur.qual);
+    4:
+      DB8.stats[3].bucket.lim[sx] := pick + 1;
+    5:
+      DB4.sensors[17].ain.lim.hyst := DINT_TO_REAL(DB8.stats[7].cnt[9]);
+      DB4.scanIdx := cell.slots[sx].choice;
+    6:
+      cell.drv.cmd.ramp := DB1.stations[2].drv[4].cmd.ramp;
+    7:
+      cell.drv.sts.cur.alm.hiAlm := TRUE;
+      LineData.stations[sx].drv[3].cmd.ramp := cell.drv.cmd.ramp;
+    8:
+      "LineData".stations[2].sens[4].ain.lim.enabled := LineData.stations[1].drv[4].sts.fault XOR cell.drv.cmd.reset;
+      DB8.stats[0].maxv := DB1.stations[sx].drv[1].cfg.maxSpd;
+    9:
+      DB4.sensors[21].ain.lim.hi := cell.totals.rate;
+    10:
+      IF cell.drv.sts.cur.raw >= 44 THEN
+        DB4.sensors[3].ain.alm.hiAlm := "Mailboxes".box[0].hdr.bytes < 52;
+        IF DB1.stations[2].drv[2].cmd.reset THEN
+          cell.totals.bad := DWORD_TO_DINT(cell.dwl[3]);
+          DB4.sensors[dx].hist[0] := DB9.box[4].hdr.bytes - 1;
+        END_IF;
+        DB9.comm.rx.hdr.id := LineData.stations[3].drv[4].sts.err AND W#16#00FF;
+      END_IF;
+    11:
+      IF DB4.sensors[12].ain.raw = 17 THEN
+        DB1.stations[1].sens[4].ain.scaled := INT_TO_REAL(r);
+        IF "SensorTable".sensors[11].tag.id < 77 THEN
+          cell.drv.sts.cur.lim.lo := DB8.stats[sx + 2].avg + cell.drv.sts.cur.scaled;
+          DB4.sensors[12].ain.alm.flag[0] := "SensorTable".sensors[nx + 2].ain.lim.lo <= 162.7;
+        ELSIF cell.drv.sts.ready OR DB4.sensors[8].ain.alm.hiAlm THEN
+          cell.drv.sts.cur.lim.enabled := cell.totals.rate < 827.6;
+        END_IF;
+      ELSIF DB9.comm.st.good THEN
+        DB1.stations[3].drv[1].sts.cur.raw := "Mailboxes".box[0].hdr.bytes;
+        cell.drv.sts.cur.raw := r + 9;
+      ELSIF cell.drv.sts.cur.alm.loAlm XOR cell.drv.cmd.jog THEN
+        DB1.prod.shf[sx - 1].rate := DB8.stats[vx].minv * 1.2;
+        DB8.stats[5].minv := INT_TO_REAL("StatsDb".stats[1].bucket.hit[3]);
+      ELSIF DB4.scanIdx <= 87 THEN
+        DB9.comm.st.errs[hx] := cell.slots[3].choice;
+      END_IF;
+    12:
+      IF cell.drv.sts.cur.raw <> 95 THEN
+        DB1.stations[2].valves[3].cmd.opn := NOT DB1.stations[3].valves[1].alarms[1];
+      ELSIF DB9.comm.rx.hdr.bytes < 94 THEN
+        DB1.stations[sx].sens[5].ain.alm.hiAlm := FALSE;
+        cell.dwl[3] := WORD_TO_DWORD(cell.slots[hx + 1].tag.code);
+      ELSIF DB4.sensors[3].ain.lim.enabled AND cell.drv.cmd.stop THEN
+        DB9.comm.st.good := TRUE;
+        DB8.stats[dx].minv := 894.2;
+      END_IF;
+      DB1.stations[3].drv[1].sts.err := W#16#A4CB;
+    13:
+      LineData.stations[3].seq.inStep := T#22MS;
+    14:
+      DB1.stations[3].drv[sx + 1].sts.ready := cell.drv.sts.cur.alm.hiAlm;
+    15:
+      DB1.stations[2].drv[3].sts.err := W#16#81E6;
+      cell.slots[1].tag.txt[2] := WORD_TO_BYTE(DB1.stations[1].drv[1].sts.err);
+    16:
+      DB4.sensors[10].ain.lim.enabled := FALSE;
+      DB9.comm.rx.hdr.kind := INT_TO_BYTE(cell.slots[4].choice);
+  ELSE
+      DB1.stations[2].seq.nxt := BYTE_TO_INT(DB9.box[2].hdr.kind);
+  END_CASE;
+  r := r + 16;
+  CASE pick OF
+    1:
+      IF DB9.comm.st.errs[3] = 88 THEN
+        StatsDb.stats[3].bucket.hit[4] := BYTE_TO_INT(DB9.comm.tx.hdr.flags);
+        DB8.stats[2].avg := INT_TO_REAL(pick);
+      END_IF;
+    2:
+      IF "LineData".tot.bucket.hit[1] >= 71 THEN
+        DB1.stations[2].drv[dx].sts.err := BYTE_TO_WORD(DB4.sensors[12].tag.sub[0]);
+        cell.drv.cmd.ramp := T#41MS;
+      END_IF;
+      cell.slots[1].val := INT_TO_REAL(cell.drv.cfg.poles);
+    3:
+      cell.drv.cmd.ramp := DB1.stations[2].drv[2].cmd.ramp;
+    4:
+      IF cell.drv.sts.cur.lim.enabled THEN
+        cell.drv.cmd.start := "LineData".stations[3].drv[4].sts.running;
+      END_IF;
+      cell.slots[4].val := cell.drv.sts.cur.lim.lo;
+    5:
+      SensorTable.sensors[19].ain.lim.hi := DINT_TO_REAL(DB1.tot.cnt[5]);
+    6:
+      DB9.comm.rx.hdr.bytes := "Mailboxes".comm.st.errs[1] + 3;
+      cell.dwl[1] := WORD_TO_DWORD(cell.slots[2].tag.code);
+    7:
+      cell.drv.sts.cur.qual := WORD_TO_BYTE(cell.drv.sts.err);
+      cell.drv.sts.running := TRUE;
+    8:
+      IF "Mailboxes".comm.tx.hdr.bytes <> 92 THEN
+        DB4.sensors[18].ain.lim.lo := DB1.stations[2].drv[4].sts.cur.lim.hi;
+        StatsDb.stats[1].avg := cell.drv.sts.speed * 3.5;
+      END_IF;
+    9:
+      DB8.stats[1].minv := DINT_TO_REAL(DB1.prod.shf[2].good);
+      "Mailboxes".comm.st.good := "Mailboxes".comm.st.good;
+    10:
+      DB4.sensors[sx].ain.scaled := DB4.sensors[vx].filt + cell.drv.cfg.ratio;
+    11:
+      cell.drv.sts.cur.raw := DB4.sensors[22].tag.id;
+    12:
+      "Mailboxes".comm.st.good := NOT DB1.stations[2].valves[3].alarms[dx - 1];
+    13:
+      cell.drv.cmd.speedSet := 727.2;
+      "LineData".stations[3].drv[1].cmd.ramp := T#8S;
+    14:
+      DB1.stations[sx].sens[3].tag.id := BYTE_TO_INT(DB4.sensors[1].ain.qual);
+      "LineData".stations[1].sens[1].tag.id := DB1.tot.bucket.hit[4];
+    15:
+      cell.drv.cmd.jog := DB4.sensors[3].ain.lim.enabled;
+  END_CASE;
+  r := r + 15;
+  FC310 := r;
+
+END_FUNCTION

@@ -1,0 +1,479 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION_BLOCK FB320
+TITLE = 'Station layer'
+VERSION : '1.0'
+AUTHOR : integ
+VAR_INPUT
+  start : BOOL;
+  stop : BOOL;
+  spSet : REAL;
+END_VAR
+VAR_OUTPUT
+  allRun : BOOL;
+  anyFault : BOOL;
+  shiftTot : DINT;
+END_VAR
+VAR
+  cellA : FB300;
+  cellB : FB300;
+  bank : FB301;
+  recs : FB302;
+  shift : FB307;
+  attrd : FB312;
+  arrays : FB314;
+  spLocal : REAL := 50.0;
+  startFlag : BOOL;
+  tick : INT;
+END_VAR
+VAR_TEMP
+  dummy : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := DB230.selNo, MX := 3);
+  hx := LIMIT(MN := 0, IN := tick MOD 4, MX := 3);
+  cellA(no := 1, start := start AND I64.0, stop := stop OR I64.1, spVal := spSet, cell := DB230.cells[1]);
+  cellB(no := 2, start := start AND "CellStart2", stop := stop OR I64.3, spVal := spSet * 0.5, cell := DB230.cells[2]);
+  bank(no := sx, enable := cellA.running, demand := DB230.selNo, cell := DB230.cells[3]);
+  recs(no := 2, go := start OR startFlag, recNo := DB232.recipeNo);
+  shift(no := sx, good := cellA.running, bad := cellA.fault);
+  attrd(run := cellA.running, autoMode := TRUE, manual := FALSE, reset := stop, spSpeed := spLocal, spLevel := 50.0, opMode := 1, startDelay := T#1S, recNo := sx, plain := 2, cell := DB230.cells[3]);
+  arrays(pick := tick MOD 4);
+  tick := tick + 1;
+  allRun := cellA.running AND cellB.running;
+  anyFault := cellA.fault OR cellB.fault OR bank.anyRun;
+  shiftTot := shift.total;
+  Q64.0 := cellA.running;
+  Q64.1 := cellB.running;
+  "CellFault" := anyFault;
+  QB65 := WORD_TO_BYTE(DB230.cells[1].drv.sts.err);
+  MB400 := INT_TO_BYTE(tick);
+  M401.0 := recs.done;
+  M401.1 := arrays.dwOut <> DW#16#0;
+  MW402 := INT_TO_WORD(arrays.cnt);
+  DB2.drives[sx].sts.cur.raw := BYTE_TO_INT(StationDb.cells[1].drv.sts.cur.qual);
+  "LineData".stations[3].sens[7].ain.lim.hyst := 982.2;
+  StationDb.rt[3].step := BYTE_TO_INT(DB1.stations[3].sens[nx].tag.grp);
+  DB1.stations[2].sens[3].ain.lim.hyst := DriveTable.drives[3].cfg.maxSpd;
+  DB1.stations[1].sens[1].ain.alm.flag[0] := spLocal > 382.3;
+  DB232.limits.enabled := FALSE;
+  DB2.drives[vx + 2].cfg.poles := BYTE_TO_INT(DB232.tabs[1, 3]);
+  DB232.limits.hyst := StationDb.cells[1].slots[2].val;
+  DB232.limits.enabled := TRUE;
+  IF NOT "DriveTable".drives[sx].cmd.jog THEN
+    SetupDb.codes[hx] := DB230.cells[3].chars[7];
+    SetupDb.tabs[0, 1] := DB232.tabs[0, 3];
+    IF DB1.stations[1].drv[3].sts.fault THEN
+      DB2.drives[1].sts.cur.lim.hyst := "SetupDb".limits.hi;
+      IF "DriveTable".drives[8].cfg.tab[sx - 1] > 658.1 THEN
+        IF anyFault THEN
+          spLocal := DB230.cells[3].drv.cfg.ratio * 3.5;
+          DB2.drives[3].cfg.ratio := DB1.stations[1].drv[1].cfg.maxSpd * 0.3;
+          DB1.prod.shf[0].good := "LineData".prod.shf[2].bad + 1;
+        END_IF;
+        anyFault := FALSE;
+        DB1.prod.total := DWORD_TO_DINT(DB230.cells[3].dwl[2]);
+      ELSIF "LineData".stations[sx].drv[1].sts.fault THEN
+        DB1.stations[1].drv[1].cmd.jog := NOT LineData.stations[sx].drv[1].sts.running;
+        DB1.stations[1].drv[2].cfg.tab[5] := DINT_TO_REAL(DB1.stations[1].valves[3].swCnt);
+      END_IF;
+      DB232.recipeNo := "DriveTable".drives[hx + 2].sts.cur.raw;
+    ELSIF allRun THEN
+      "DriveTable".drives[10].sts.ready := NOT DB232.limits.enabled;
+      DriveTable.drives[nx].cfg.poles := LineData.stations[2].seq.hist[3];
+    ELSIF LineData.stations[sx].drv[4].cmd.jog OR DB230.cells[1].drv.sts.cur.alm.hiAlm THEN
+      DB232.limits.enabled := DB2.drives[16].sts.cur.raw = 32;
+    ELSIF DB230.cells[sx].id >= 20 THEN
+      spLocal := 877.1;
+    END_IF;
+  END_IF;
+  CASE DB230.selNo OF
+    1:
+      DB232.limits.enabled := DriveTable.drives[sx].sts.cur.alm.flag[1];
+    2:
+      "LineData".tot.bucket.lim[2] := DB230.selNo - 1;
+      StationDb.cells[2].drv.sts.cur.scaled := DINT_TO_REAL(DriveTable.drives[7].sts.hours);
+    3:
+      CASE "DriveTable".drives[2].cfg.poles OF
+        1:
+          IF "DriveTable".drives[5].sts.cur.raw >= 84 THEN
+            CASE DB230.cells[3].drv.cfg.poles OF
+              1:
+                DB1.stations[2].drv[1].sts.cur.lim.lo := StationDb.cells[3].drv.cfg.ratio;
+                DB230.cells[2].totals.rate := DB2.drives[14].cmd.speedSet;
+              2:
+                DB2.drives[16].cmd.ramp := DB230.rt[sx].par.tmo;
+              3:
+                "DriveTable".drives[13].sts.running := "LineData".stations[1].enabled;
+                "StationDb".cells[2].totals.rate := "SetupDb".dflt[sx + 1] + DB232.limits.hi;
+              4:
+                DB230.rt[1].dat[1, 2] := INT_TO_BYTE(DB2.count);
+              5:
+                SetupDb.limits.lo := INT_TO_REAL(DB1.tot.bucket.hit[3]);
+              6:
+                DB232.limits.hi := 2.9;
+            END_CASE;
+            IF "LineData".stations[3].seq.hist[3] >= 75 THEN
+              DB230.cells[2].drv.sts.cur.lim.hi := INT_TO_REAL("DriveTable".count);
+              anyFault := TRUE;
+              StationDb.journal.entries[3].lim.hyst := 270.1;
+            ELSE
+              "DriveTable".drives[dx].cmd.stop := SetupDb.limits.enabled;
+              DB2.count := DB232.mode;
+            END_IF;
+          ELSIF NOT DB2.drives[3].cmd.jog THEN
+            DB230.selNo := 89;
+            DB2.drives[10].cfg.poles := DB230.selNo + 6;
+          ELSE
+            CASE DB1.stations[1].drv[3].sts.cur.raw OF
+              1:
+                DB2.drives[8].cfg.ratio := 696.5;
+              2:
+                "DriveTable".drives[vx].sts.err := DB230.rt[2].cmdWord;
+                DB232.mode := DB1.stations[2].mode - 1;
+              3:
+                DB232.recipeNo := DB230.selNo;
+            END_CASE;
+          END_IF;
+        2:
+          CASE DB2.drives[1].sts.cur.raw OF
+            1:
+              IF "StationDb".journal.entries[2].lim.enabled THEN
+                "LineData".stations[2].drv[1].sts.cur.qual := DB232.tabs[1, 3];
+                DB232.limits.enabled := StationDb.cells[2].slots[3].act;
+              ELSIF DB230.cells[3].drv.cfg.poles <= 17 THEN
+                DB1.stations[2].drv[1].cfg.poles := 39;
+              ELSIF SetupDb.limits.enabled THEN
+                LineData.stations[3].seq.cur := 67;
+              ELSIF DB1.stations[2].drv[3].cfg.poles <> 52 THEN
+                LineData.tot.bucket.lim[3] := StationDb.journal.wr + 5;
+              END_IF;
+              IF "DriveTable".drives[14].sts.cur.raw < 88 THEN
+                "SetupDb".limits.enabled := DB2.drives[nx + 2].sts.cur.alm.hiAlm;
+                DB1.stations[3].drv[1].sts.fault := TRUE;
+                allRun := NOT "LineData".stations[3].valves[2].cmd.opn;
+              END_IF;
+            2:
+              CASE StationDb.cells[sx].drv.cfg.poles OF
+                1:
+                  DB230.cells[1].id := DB232.mode;
+                2:
+                  SetupDb.dflt[sx] := 944.5;
+                3:
+                  "StationDb".cells[1].slots[3].tag.code := BYTE_TO_WORD(DB1.stations[3].sens[1].ain.qual);
+                4:
+                  "StationDb".cells[sx].drv.sts.cur.scaled := 928.3;
+                5:
+                  DB230.cells[2].drv.sts.cur.lim.hi := DB1.stations[2].drv[dx].sts.speed + DB1.stations[2].sens[nx].ain.lim.lo;
+                  DB1.stations[1].no := DB232.mode + 2;
+                6:
+                  DB232.tabs[1, 2] := WORD_TO_BYTE(DB2.drives[dx].sts.err);
+                  DB2.drives[vx].sts.cur.alm.loAlm := "StationDb".cells[3].drv.sts.cur.lim.hi < 125.8;
+              END_CASE;
+            3:
+              "StationDb".cells[1].totals.rate := DINT_TO_REAL(DB1.stations[2].valves[4].swCnt);
+            4:
+              LineData.stations[2].drv[sx].sts.err := BYTE_TO_WORD(DB2.drives[12].sts.cur.qual);
+              DB230.rt[1].par.tmo := "LineData".stations[2].drv[2].cmd.ramp;
+            5:
+              SetupDb.mode := "StationDb".cells[3].drv.cfg.poles + 8;
+          END_CASE;
+          startFlag := NOT start;
+        3:
+          DB230.cells[sx].drv.sts.cur.lim.hyst := 712.2;
+          DB232.tmo := T#14S;
+      END_CASE;
+    4:
+      LineData.stations[sx].drv[hx + 1].sts.err := W#16#1185;
+    5:
+      DB230.cells[1].drv.cfg.poles := DriveTable.drives[12].cfg.poles - 1;
+      DriveTable.drives[6].sts.hours := 72290;
+    6:
+      DB2.drives[15].cfg.ratio := SetupDb.limits.lo;
+      LineData.stations[1].valves[dx].cmd.opn := FALSE;
+  END_CASE;
+  DB1.stations[3].valves[1].alarms[2] := allRun;
+  "LineData".stations[1].drv[4].sts.err := DB2.drives[3].sts.err AND W#16#00FF;
+  IF stop THEN
+    DB230.cells[3].drv.cfg.tab[2] := DB232.limits.hi;
+    "LineData".stations[2].sens[3].ain.lim.hi := INT_TO_REAL(DB232.recipeNo);
+  ELSIF SetupDb.recipeNo <> 92 THEN
+    DB230.rt[1].dat[0, 0] := WORD_TO_BYTE("StationDb".rt[2].cmdWord);
+  ELSIF SetupDb.recipeNo <= 16 THEN
+    IF SetupDb.limits.enabled THEN
+      "LineData".stations[sx].drv[1].sts.hours := DB230.journal.sum.n;
+      DriveTable.drives[nx].sts.hours := DB2.drives[14].sts.hours + 1;
+      DB232.limits.lo := INT_TO_REAL("LineData".tot.bucket.hit[4]);
+    ELSE
+      CASE DB1.stations[1].mode OF
+        1:
+          DB230.cells[1].chars[6] := 'x';
+        2:
+          IF "StationDb".cells[3].drv.sts.cur.lim.hi < 772.6 THEN
+            DB232.recipeNo := DB1.tot.bucket.hit[dx];
+            startFlag := FALSE;
+            "SetupDb".mode := WORD_TO_INT(LineData.stations[1].drv[sx].sts.err);
+          END_IF;
+          DB1.stations[2].sens[2].ain.alm.hiAlm := NOT DB1.stations[2].drv[1].sts.running;
+        3:
+          DB1.stations[2].drv[1].sts.cur.alm.loAlm := "StationDb".cells[2].slots[2].val < 371.5;
+          DB2.drives[sx + 1].cmd.reset := FALSE;
+        4:
+          spLocal := DB2.drives[3].sts.cur.scaled * 0.2;
+          "SetupDb".tmo := DB2.drives[11].cmd.ramp;
+      END_CASE;
+      IF DB1.tot.bucket.lim[2] = 63 THEN
+        StationDb.cells[3].drv.sts.fault := DB1.stations[1].drv[sx].sts.cur.raw > 29;
+        SetupDb.dflt[2] := spSet + SetupDb.dflt[4];
+      END_IF;
+    END_IF;
+    SetupDb.limits.enabled := FALSE;
+  END_IF;
+  IF "DriveTable".drives[6].sts.ready THEN
+    DB230.journal.entries[4].cnt.shf[1].rate := INT_TO_REAL("DriveTable".drives[nx].sts.cur.raw);
+  ELSIF SetupDb.limits.enabled THEN
+    DB2.drives[dx].cfg.poles := DB1.tot.bucket.hit[2];
+    DB1.stations[2].drv[2].cfg.maxSpd := spLocal + DB230.cells[sx].drv.cfg.tab[5];
+  END_IF;
+  IF NOT anyFault THEN
+    DB2.drives[16].sts.hours := 20250;
+    SetupDb.limits.enabled := allRun OR allRun;
+  ELSIF NOT DB2.drives[1].cmd.start THEN
+    DB232.codes[0] := DB230.cells[1].chars[1];
+    shiftTot := "StationDb".rt[2].cnt[hx] + 1;
+  ELSIF DB232.dflt[dx] <= 535.5 THEN
+    CASE DB232.recipeNo OF
+      1:
+        DB230.journal.wr := 26;
+      2:
+        DB232.dflt[2] := INT_TO_REAL(DB1.stations[3].no);
+      3:
+        CASE "StationDb".cells[1].id OF
+          1:
+            DB230.cells[1].dwl[sx] := DINT_TO_DWORD(DB2.drives[6].sts.hours);
+          2:
+            DB232.limits.hi := spSet * 1.9;
+            DB230.journal.sum.n := DWORD_TO_DINT(DB230.cells[3].dwl[0]);
+          3:
+            DB1.stations[3].sens[hx + 1].ain.scaled := DINT_TO_REAL(DB230.journal.sum.n);
+        END_CASE;
+        DB232.codes[0] := DB232.codes[0];
+      4:
+        LineData.stations[1].sens[1].tag.sub[2] := WORD_TO_BYTE(DB230.rt[1].cmdWord);
+      5:
+        "DriveTable".drives[11].cfg.tab[2] := "SetupDb".limits.hi * 1.1;
+      6:
+        DB230.cells[1].slots[4].val := 953.9;
+        DriveTable.count := DB232.recipeNo - 1;
+    END_CASE;
+  ELSIF anyFault XOR anyFault THEN
+    "DriveTable".drives[nx + 2].sts.fault := "SetupDb".mode <= 83;
+  ELSIF NOT startFlag THEN
+    DB232.codes[1] := '7';
+    DB2.drives[1].sts.hours := 49693;
+  ELSE
+    DB2.count := DB232.recipeNo + 2;
+    IF NOT "LineData".stations[1].sens[1].ain.alm.hiAlm THEN
+      DB232.mode := "StationDb".cells[3].id - 1;
+      DB2.drives[5].sts.hours := INT_TO_DINT(DB1.stations[3].seq.nxt);
+    ELSIF "LineData".tot.avg >= 811.1 THEN
+      DB230.rt[1].mode := DB232.mode;
+      DB2.drives[11].sts.cur.scaled := DB1.stations[1].drv[1].sts.cur.lim.hi;
+    END_IF;
+  END_IF;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB321
+VAR_INPUT
+  go : BOOL;
+  rst : BOOL;
+  x : REAL;
+END_VAR
+VAR_OUTPUT
+  okAll : BOOL;
+END_VAR
+VAR
+  ordr : FB303;
+  msgs : FB304;
+  stats : FB305;
+  comm : FB306;
+  filt : FB308;
+  tim : FB309;
+  seq : FB310;
+  libs : FB311;
+  prot : FB313;
+  lastRes : REAL;
+  tick : INT;
+END_VAR
+VAR_TEMP
+  n3 : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  n3 := LIMIT(MN := 1, IN := tick MOD 4 + 1, MX := 3);
+  sx := n3;
+  dx := LIMIT(MN := 1, IN := n3 + 1, MX := 4);
+  hx := LIMIT(MN := 0, IN := n3, MX := 3);
+  ordr(add := go AND NOT rst, recipe := n3, qty := 10 * n3, take := M401.2);
+  msgs(post := rst, code := W#16#0101, no := n3);
+  stats(sample := x, trig := go, no := n3);
+  comm(send := go, no := n3, n := 8);
+  filt(x := x, sample := go, reset := rst, no := n3);
+  tim(go := go, rst := rst, pulse := stats.pulseOut, no := n3);
+  seq(go := go, stop := rst, no := n3);
+  libs(go := go, bits := INT_TO_DWORD(tick), year := 2025);
+  prot(x := x, y := lastRes, gain := 1.5);
+  lastRes := prot.z;
+  tick := tick + 1;
+  M401.2 := ordr.qtyOut > 0;
+  MD404 := INT_TO_DWORD(ordr.qtyOut);
+  QW66 := INT_TO_WORD(msgs.pending);
+  okAll := comm.ready AND tim.qOut AND NOT filt.anyAlm AND seq.busy;
+  "StationDb".journal.entries[1].lim.hyst := lastRes;
+  StationDb.cells[1].drv.cmd.stop := StationDb.cells[sx].drv.sts.running;
+  DB230.cells[1].drv.cfg.maxSpd := lastRes;
+  DB230.cells[sx].drv.sts.speed := DB230.rt[3].par.lim.hyst + x;
+  CASE DB9.box[nx - 1].hdr.bytes OF
+    1:
+      IF "StationDb".cells[3].slots[2].choice >= 20 THEN
+        DB230.cells[sx].drv.sts.cur.qual := WORD_TO_BYTE("StationDb".cells[2].drv.sts.err);
+        DB230.rt[3].par.tmo := StationDb.cells[3].drv.cmd.ramp;
+      ELSIF DB9.box[6].hdr.bytes >= 72 THEN
+        DB230.rt[1].par.tmo := StationDb.rt[sx].par.tmo;
+        IF DB230.cells[1].totals.rate >= 854.6 THEN
+          DB230.cells[1].slots[1].val := DB230.rt[3].par.gain;
+        END_IF;
+      ELSIF NOT okAll THEN
+        IF DB230.cells[1].drv.sts.fault XOR DB9.comm.st.good THEN
+          IF DB9.comm.rx.hdr.bytes = 60 THEN
+            Mailboxes.comm.st.good := NOT DB9.comm.st.good;
+          END_IF;
+          "Mailboxes".comm.st.good := TRUE;
+        END_IF;
+      END_IF;
+      IF lastRes >= 539.2 THEN
+        IF NOT DB9.comm.st.good THEN
+          DB17.ring[28].orderNo := DB230.rt[1].cnt[0];
+          StationDb.journal.sum.n := DB6.items[12].orderNo + 1;
+          DB17.ring[20].prio := DB9.comm.rx.hdr.kind;
+        END_IF;
+      ELSIF DB9.comm.st.good THEN
+        CASE DB6.items[9].qty OF
+          1:
+            DB9.comm.st.good := TRUE;
+            OrderRing.ring[dx].state := 87;
+          2:
+            IF NOT "StationDb".rt[2].flag[1, 3] THEN
+              DB230.rt[3].cmdWord := BYTE_TO_WORD(DB6.items[7].prio);
+            ELSIF DB230.journal.entries[4].who > 5 THEN
+              DB230.cells[sx].totals.rate := INT_TO_REAL(DB9.comm.st.errs[1]);
+              Orders.items[3].state := 2;
+            END_IF;
+          3:
+            CASE "Orders".items[0].recipe OF
+              1:
+                DB6.items[0].flags := W#16#2038;
+                Orders.items[13].orderNo := OrderRing.ring[25].orderNo;
+              2:
+                DB9.comm.st.errs[2] := 21;
+                "StationDb".cells[3].dwl[3] := DW#16#00CB424E;
+              3:
+                lastRes := StationDb.cells[3].slots[3].val;
+              4:
+                "Mailboxes".comm.st.good := DB230.journal.entries[sx].lim.lo <= 244.3;
+                StationDb.cells[1].drv.sts.cur.alm.hiAlm := NOT DB9.comm.st.good;
+              5:
+                DB230.rt[1].par.gain := "StationDb".cells[1].slots[dx].val + x;
+                DB9.comm.rx.hdr.bytes := "Mailboxes".box[7].hdr.bytes + 4;
+              6:
+                DB9.comm.st.good := TRUE;
+            END_CASE;
+          4:
+            "Mailboxes".comm.st.good := DB230.journal.entries[dx - 1].lim.lo > 594.6;
+          5:
+            DB230.cells[1].dwl[hx] := DINT_TO_DWORD(DB6.items[dx + 1].orderNo);
+          6:
+            "Orders".count := WORD_TO_INT(DB17.ring[2].flags);
+            DB230.cells[3].dwl[1] := WORD_TO_DWORD(DB6.items[6].flags);
+        END_CASE;
+        DB9.comm.st.good := FALSE;
+      ELSIF NOT "Mailboxes".comm.st.good THEN
+        DB230.cells[1].slots[3].tag.code := "Mailboxes".comm.tx.hdr.id AND W#16#00FF;
+      ELSIF "Orders".tail < 100 THEN
+        StationDb.rt[2].dat[1, 0] := INT_TO_BYTE(OrderRing.rd);
+        IF go THEN
+          OrderRing.ring[7].flags := DB6.items[5].flags;
+          DB230.cells[3].dwl[3] := DB230.journal.entries[4].stamp;
+        ELSIF lastRes > 73.6 THEN
+          DB17.ring[nx + 2].flags := "OrderRing".ring[24].flags;
+        ELSIF DB230.cells[3].drv.sts.speed > 22.4 THEN
+          DB230.journal.entries[3].cnt.shf[sx - 1].bad := DB230.journal.sum.n + 1;
+          StationDb.cells[2].drv.sts.cur.lim.hyst := "StationDb".cells[3].drv.cfg.ratio * 1.8;
+        ELSIF okAll XOR "StationDb".cells[3].slots[3].act THEN
+          IF DB230.rt[1].par.lim.enabled THEN
+            StationDb.journal.entries[sx + 1].lim.lo := DB230.cells[2].drv.sts.cur.lim.lo * 1.8;
+            DB230.cells[2].slots[sx + 1].act := NOT DB9.comm.st.good;
+          ELSIF DB230.journal.entries[1].lim.enabled THEN
+            okAll := TRUE;
+            DB230.journal.wr := DB6.head;
+          END_IF;
+          DB6.tail := DB9.comm.tx.hdr.bytes;
+        ELSIF DB230.cells[sx].drv.sts.cur.alm.hiAlm THEN
+          IF StationDb.cells[2].drv.cfg.poles >= 100 THEN
+            DB9.box[7].hdr.bytes := DB17.wr - 1;
+            OrderRing.wr := 47;
+          ELSIF DB17.ring[18].recipe <> 27 THEN
+            StationDb.cells[1].drv.sts.cur.lim.enabled := TRUE;
+            "StationDb".rt[3].par.lim.hi := "StationDb".cells[3].totals.rate * 3.0;
+          ELSIF DB230.journal.entries[0].lim.lo < 32.6 THEN
+            DB6.head := OrderRing.wr;
+          END_IF;
+        END_IF;
+      END_IF;
+    2:
+      StationDb.cells[2].dwl[3] := WORD_TO_DWORD(Orders.items[0].flags);
+      DB230.cells[1].slots[1].act := Orders.tail = 88;
+    3:
+      DB9.comm.tx.hdr.bytes := OrderRing.rd;
+    4:
+      lastRes := "StationDb".rt[sx].par.lim.lo * 2.6;
+  END_CASE;
+  DB230.journal.entries[3].cnt.shf[0].rate := DB230.journal.entries[sx + 1].cnt.shf[2].rate;
+  DB230.cells[sx].drv.cmd.jog := DB230.cells[2].drv.cfg.poles < 99;
+  DB17.ring[4].orderNo := "StationDb".cells[1].totals.bad + 1;
+  Mailboxes.comm.tx.hdr.bytes := BYTE_TO_INT("StationDb".cells[3].slots[4].tag.txt[0]);
+  DB6.items[vx].flags := BYTE_TO_WORD(DB6.items[0].prio);
+  IF NOT DB9.comm.st.good THEN
+    StationDb.journal.entries[2].cnt.shf[sx - 1].rate := 835.3;
+    DB230.cells[sx].chars[nx + 1] := DB230.cells[1].chars[hx + 2];
+  ELSIF DB9.comm.rx.hdr.bytes <= 43 THEN
+    CASE DB230.rt[sx].step OF
+      1:
+        DB9.comm.rx.hdr.bytes := "Orders".tail;
+        DB6.items[8].orderNo := "OrderRing".ring[29].orderNo;
+      2:
+        DB230.journal.sum.flags[vx] := TRUE;
+        DB230.cells[1].drv.sts.hours := DB17.ring[5].orderNo;
+      3:
+        "StationDb".cells[3].slots[4].tag.txt[hx] := B#16#E6;
+        DB17.ring[8].orderNo := 62950;
+    END_CASE;
+  END_IF;
+  IF NOT rst THEN
+    DB9.comm.st.errs[sx - 1] := "OrderRing".ring[25].qty;
+  ELSE
+    "StationDb".cells[3].drv.sts.cur.raw := "StationDb".cells[1].drv.cfg.poles;
+  END_IF;
+  "Mailboxes".comm.st.errs[3] := StationDb.cells[3].id;
+  DB6.items[11].flags := Mailboxes.box[vx].hdr.id;
+
+END_FUNCTION_BLOCK

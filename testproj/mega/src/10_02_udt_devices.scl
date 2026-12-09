@@ -1,0 +1,52 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+TYPE UDT3
+  STRUCT
+    start : BOOL;
+    stop : BOOL;
+    reset : BOOL;
+    jog : BOOL;
+    speedSet : REAL;
+    ramp : TIME := T#2S;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT4
+  STRUCT
+    running : BOOL;
+    fault : BOOL;
+    ready : BOOL;
+    speed : REAL;
+    cur : UDT2;
+    hours : DINT;
+    err : WORD;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT6
+  STRUCT
+    cmd : STRUCT
+      opn : BOOL;
+      cls : BOOL;
+    END_STRUCT;
+    fbk : STRUCT
+      openSw : BOOL;
+      closeSw : BOOL;
+      travel : TIME;
+    END_STRUCT;
+    swCnt : DINT;
+    alarms : ARRAY[0..3] OF BOOL;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT7
+  STRUCT
+    ain : UDT2;
+    filt : REAL;
+    hist : ARRAY[0..7] OF INT;
+    tag : STRUCT
+      id : INT;
+      grp : BYTE;
+      sub : ARRAY[0..2] OF BYTE;
+    END_STRUCT;
+  END_STRUCT
+END_TYPE

@@ -1,0 +1,71 @@
+// One doubtful construct per block.
+// FC98: AT view over a VAR_IN_OUT array (the manual shows AT over VAR_INPUT)
+FUNCTION FC98 : BYTE
+VAR_IN_OUT
+  words : ARRAY[0..15] OF WORD;
+  bytes AT words : ARRAY[0..31] OF BYTE;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  res : BYTE;
+END_VAR
+BEGIN
+  res := B#16#0;
+  FOR idx := 0 TO 31 DO
+    res := res XOR bytes[idx];
+  END_FOR;
+  FC98 := res;
+END_FUNCTION
+
+// FC99: EN input on a call and ENO read after it (SCL manual: Result := FC85(EN := ..., ...); IF ENO THEN)
+FUNCTION FC99 : INT
+VAR_INPUT
+  enable : BOOL;
+  value : REAL;
+END_VAR
+VAR_TEMP
+  res : REAL;
+END_VAR
+BEGIN
+  res := FC430(EN := enable, x := value, inlo := 0.0, inhi := 10.0, outlo := 0.0, outhi := 100.0, clamp := TRUE);
+  IF ENO THEN
+    FC99 := 1;
+  ELSE
+    FC99 := 0;
+  END_IF;
+END_FUNCTION
+
+// FC88: CHAR arguments where a STRING is expected
+FUNCTION FC88 : STRING[2]
+VAR_INPUT
+  hi : CHAR;
+  lo : CHAR;
+END_VAR
+VAR_TEMP
+  r : STRING[2];
+END_VAR
+BEGIN
+  r := CONCAT(IN1 := hi, IN2 := lo);
+  FC88 := r;
+END_FUNCTION
+
+// FB48: system time from SFC64 TIME_TCK called without parameters, TIME difference
+FUNCTION_BLOCK FB48
+VAR_OUTPUT
+  elapsed : TIME;
+END_VAR
+VAR
+  started : TIME;
+  primed : BOOL;
+END_VAR
+VAR_TEMP
+  now : TIME;
+END_VAR
+BEGIN
+  now := SFC64();
+  IF NOT primed THEN
+    started := now;
+    primed := TRUE;
+  END_IF;
+  elapsed := now - started;
+END_FUNCTION_BLOCK

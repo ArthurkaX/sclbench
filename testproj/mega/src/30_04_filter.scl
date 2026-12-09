@@ -1,0 +1,247 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT filter/STO_LowPass
+FUNCTION_BLOCK FB1
+VAR_INPUT
+  x : REAL;
+  tau : REAL;
+  dtime : REAL;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  y : REAL;
+END_VAR
+VAR
+  state : REAL;
+  primed : BOOL;
+END_VAR
+VAR_TEMP
+  alpha : REAL;
+END_VAR
+BEGIN
+  IF reset OR NOT primed THEN
+    state := x;
+    primed := TRUE;
+  ELSIF tau <= 0.0 THEN
+    state := x;
+  ELSE
+    alpha := dtime / (tau + dtime);
+    state := state + alpha * (x - state);
+  END_IF;
+  y := state;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT filter/STO_MovingAverage
+FUNCTION_BLOCK FB2
+VAR_INPUT
+  x : REAL;
+  width : INT;
+END_VAR
+VAR_OUTPUT
+  avg : REAL;
+END_VAR
+VAR
+  buf : ARRAY[0..15] OF REAL;
+  head : INT;
+  filled : INT;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  cnt : INT;
+  sum : REAL;
+END_VAR
+BEGIN
+  cnt := LIMIT(MN := 1, IN := width, MX := 16);
+  buf[head] := x;
+  head := (head + 1) MOD cnt;
+  IF filled < cnt THEN
+    filled := filled + 1;
+  END_IF;
+  sum := 0.0;
+  FOR idx := 0 TO filled - 1 DO
+    sum := sum + buf[idx];
+  END_FOR;
+  avg := sum / INT_TO_REAL(filled);
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT filter/STO_Median (median of the last five)
+FUNCTION_BLOCK FB3
+VAR_INPUT
+  x : REAL;
+END_VAR
+VAR_OUTPUT
+  med : REAL;
+END_VAR
+VAR
+  hist : ARRAY[0..4] OF REAL;
+  head : INT;
+  filled : INT;
+END_VAR
+VAR_TEMP
+  work : ARRAY[0..15] OF REAL;
+  idx : INT;
+END_VAR
+BEGIN
+  hist[head] := x;
+  head := (head + 1) MOD 5;
+  IF filled < 5 THEN
+    filled := filled + 1;
+  END_IF;
+  FOR idx := 0 TO 4 DO
+    work[idx] := hist[idx];
+  END_FOR;
+  FC420(n := filled, arr := work);
+  med := work[filled DIV 2];
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT filter/STO_RateLimit
+FUNCTION_BLOCK FB4
+VAR_INPUT
+  x : REAL;
+  rise : REAL;
+  fall : REAL;
+  dtime : REAL;
+END_VAR
+VAR_OUTPUT
+  y : REAL;
+END_VAR
+VAR
+  primed : BOOL;
+END_VAR
+VAR_TEMP
+  delta : REAL;
+END_VAR
+BEGIN
+  IF NOT primed THEN
+    y := x;
+    primed := TRUE;
+    RETURN;
+  END_IF;
+  delta := x - y;
+  IF delta > rise * dtime THEN
+    delta := rise * dtime;
+  ELSIF delta < -fall * dtime THEN
+    delta := -fall * dtime;
+  END_IF;
+  y := y + delta;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT filter/STO_SpikeFilter (a low pass of the accepted samples)
+FUNCTION_BLOCK FB5
+VAR_INPUT
+  x : REAL;
+  threshold : REAL;
+  tau : REAL;
+  dtime : REAL;
+END_VAR
+VAR_OUTPUT
+  y : REAL;
+  rejected : BOOL;
+END_VAR
+VAR
+  lp : FB1;
+  last : REAL;
+  primed : BOOL;
+END_VAR
+BEGIN
+  rejected := primed AND (ABS(x - last) > threshold);
+  IF NOT rejected THEN
+    last := x;
+  END_IF;
+  primed := TRUE;
+  lp(x := last, tau := tau, dtime := dtime, reset := FALSE);
+  y := lp.y;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT filter/STO_Statistics (running mean and variance)
+FUNCTION_BLOCK FB6
+VAR_INPUT
+  x : REAL;
+  sample : BOOL;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  count : DINT;
+  mean : REAL;
+  sdev : REAL;
+  vmin : REAL;
+  vmax : REAL;
+END_VAR
+VAR
+  msq : REAL;
+  prev : BOOL;
+END_VAR
+VAR_TEMP
+  delta : REAL;
+  edge : BOOL;
+END_VAR
+BEGIN
+  edge := sample AND NOT prev;
+  prev := sample;
+  IF reset THEN
+    count := 0;
+    mean := 0.0;
+    msq := 0.0;
+    sdev := 0.0;
+    vmin := 0.0;
+    vmax := 0.0;
+  ELSIF edge THEN
+    count := count + 1;
+    IF count = 1 THEN
+      vmin := x;
+      vmax := x;
+    ELSE
+      IF x < vmin THEN
+        vmin := x;
+      END_IF;
+      IF x > vmax THEN
+        vmax := x;
+      END_IF;
+    END_IF;
+    delta := x - mean;
+    mean := mean + delta / DINT_TO_REAL(count);
+    msq := msq + delta * (x - mean);
+    IF count > 1 THEN
+      sdev := SQRT(msq / DINT_TO_REAL(count - 1));
+    END_IF;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// Trend: moving average, low pass and a ring of the smoothed values, slope over the ring
+FUNCTION_BLOCK FB7
+VAR_INPUT
+  x : REAL;
+  sample : BOOL;
+  dtime : REAL;
+END_VAR
+VAR_OUTPUT
+  smooth : REAL;
+  slope : REAL;
+END_VAR
+VAR
+  mavg : FB2;
+  lp : FB1;
+  ring : UDT40;
+  prev : BOOL;
+END_VAR
+VAR_TEMP
+  newest : REAL;
+  oldest : REAL;
+  span : INT;
+END_VAR
+BEGIN
+  mavg(x := x, width := 8);
+  lp(x := mavg.avg, tau := 2.0, dtime := dtime, reset := FALSE);
+  smooth := lp.y;
+  IF sample AND NOT prev THEN
+    FC424(value := smooth, ring := ring);
+  END_IF;
+  prev := sample;
+  newest := FC425(age := 0, ring := ring);
+  span := ring.count - 1;
+  oldest := FC425(age := span, ring := ring);
+  IF span > 0 THEN
+    slope := (newest - oldest) / (INT_TO_REAL(span) * dtime);
+  ELSE
+    slope := 0.0;
+  END_IF;
+END_FUNCTION_BLOCK

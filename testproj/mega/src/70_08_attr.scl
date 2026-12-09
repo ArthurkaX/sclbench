@@ -1,0 +1,546 @@
+FUNCTION_BLOCK FB312
+{S7_m_c := 'true'; S7_blockview := 'big'}
+TITLE = 'Attributes on variables'
+VERSION : '1.1'
+AUTHOR : integ
+NAME : AttrDemo
+FAMILY : Station
+VAR_INPUT
+  run {S7_m_c := 'true'} : BOOL;
+  autoMode {S7_m_c := 'true'} : BOOL;
+  manual {S7_m_c := 'true'} : BOOL;
+  reset {S7_m_c := 'true'} : BOOL;
+  spSpeed {S7_m_c := 'true'; S7_unit := 'rpm'} : REAL;
+  spLevel {S7_m_c := 'true'; S7_unit := '%'} : REAL;
+  opMode {S7_m_c := 'true'} : INT;
+  startDelay {S7_m_c := 'true'} : TIME;
+  recNo {S7_m_c := 'true'} : INT;
+  plain : INT;
+END_VAR
+VAR_OUTPUT
+  running {S7_m_c := 'true'} : BOOL;
+  alarm {S7_m_c := 'true'} : BOOL;
+  warn {S7_m_c := 'true'} : BOOL;
+  speedAct {S7_m_c := 'true'; S7_unit := 'rpm'} : REAL;
+  levelAct {S7_m_c := 'true'; S7_unit := '%'} : REAL;
+  state {S7_m_c := 'true'} : INT;
+  runHours {S7_m_c := 'true'} : DINT;
+END_VAR
+VAR_IN_OUT
+  cell {S7_m_c := 'true'} : UDT71;
+END_VAR
+VAR
+  stepNo : INT;
+  stepTime : TIME;
+  timerOn : BOOL;
+  edgeRun : BOOL;
+  hold : BOOL;
+  ramp : REAL;
+  target : REAL;
+  faultCode : WORD;
+  cnt : DINT;
+  mode : INT;
+  hidden : BOOL;
+  dwFlags : DWORD;
+  byState : BYTE;
+  arr : ARRAY[0..3] OF REAL;
+  lim : UDT1;
+  local : INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := recNo, MX := 3);
+  dx := LIMIT(MN := 1, IN := opMode, MX := 4);
+  vx := LIMIT(MN := 1, IN := plain, MX := 6);
+  nx := LIMIT(MN := 1, IN := plain * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := opMode - 1, MX := 3);
+  IF run AND NOT edgeRun THEN
+    cnt := cnt + 1;
+  END_IF;
+  edgeRun := run;
+  cell.drv.cmd.start := run;
+  cell.drv.cmd.speedSet := spSpeed;
+  cell.drv.sts.speed := ramp;
+  ramp := ramp + (target - ramp) * 0.1;
+  IF NOT run OR manual THEN
+    target := 0.0;
+  ELSE
+    target := spSpeed;
+  END_IF;
+  speedAct := ramp;
+  levelAct := spLevel * 0.9;
+  running := run AND NOT alarm;
+  state := mode;
+  runHours := runHours + cnt;
+  arr[hx] := ramp;
+  lim.hi := DB14.limits[1].hi;
+  lim.lo := DB14.limits[1].lo;
+  alarm := ramp > lim.hi;
+  warn := ramp > lim.hi * 0.8;
+  DB2.drives[12].sts.cur.alm.loAlm := state > 75;
+  IF DB2.count = 27 THEN
+    IF DB1.stations[3].drv[2].sts.cur.alm.loAlm THEN
+      DB1.stations[1].sens[1].ain.scaled := LineData.stations[3].drv[sx + 1].sts.speed * 2.1;
+      IF DB230.journal.wr > 77 THEN
+        IF DriveTable.drives[11].sts.cur.raw >= 12 THEN
+          target := cell.drv.sts.cur.scaled * 3.0;
+        ELSIF edgeRun THEN
+          "ParamsDb".names.shortId := WORD_TO_INT(faultCode);
+          DB1.stations[1].valves[3].fbk.openSw := lim.lo > 0.0;
+        ELSE
+          speedAct := INT_TO_REAL("ParamsDb".names.shortId);
+          cell.drv.sts.running := LineData.stations[sx].drv[hx + 1].sts.cur.lim.lo > 870.4;
+        END_IF;
+      END_IF;
+      IF NOT autoMode THEN
+        DB2.drives[15].sts.cur.raw := "ParamsDb".names.shortId;
+      ELSIF DB14.names.shortId > 98 THEN
+        "StationDb".rt[3].par.lim.lo := DB230.rt[3].par.lim.hyst * 0.7;
+      ELSIF lim.enabled THEN
+        DB230.cells[sx].slots[3].val := INT_TO_REAL(LineData.stations[1].no);
+      END_IF;
+    ELSE
+      cell.slots[4].choice := DB230.selNo;
+    END_IF;
+    StationDb.cells[2].drv.sts.cur.alm.hiAlm := state >= 82;
+  ELSIF lim.enabled THEN
+    cell.drv.cfg.poles := stepNo;
+  ELSIF NOT "DriveTable".drives[10].sts.cur.lim.enabled THEN
+    DB14.gain := DINT_TO_REAL(runHours);
+    DB230.journal.entries[4].stamp := DW#16#003FA796;
+  END_IF;
+  "DriveTable".drives[vx].cmd.reset := DB2.drives[dx + 2].cfg.poles = 70;
+  DB2.drives[sx].sts.cur.raw := DB1.stations[1].seq.hist[4] + 6;
+  "ParamsDb".names.mask := cell.drv.sts.err AND W#16#00FF;
+  cell.drv.sts.running := arr[sx - 1] <= 905.3;
+  IF warn THEN
+    lim.lo := LineData.stations[2].drv[hx + 1].cfg.tab[5];
+  ELSIF "StationDb".cells[1].drv.sts.ready AND lim.enabled THEN
+    DB1.stations[3].drv[2].cmd.ramp := T#83S;
+    IF "DriveTable".drives[13].sts.fault THEN
+      IF cell.drv.sts.running THEN
+        DB2.drives[6].sts.cur.qual := B#16#49;
+        "StationDb".rt[2].dat[0, 2] := INT_TO_BYTE(DB230.cells[1].drv.sts.cur.raw);
+        DB2.drives[8].sts.cur.scaled := speedAct;
+      END_IF;
+      LineData.prod.shf[0].good := 66196;
+      mode := DB230.cells[1].drv.sts.cur.raw;
+    ELSIF lim.hi >= 603.9 THEN
+      CASE cell.slots[2].choice OF
+        1:
+          "DriveTable".drives[4].cfg.ratio := DB1.tot.minv * 1.5;
+          "ParamsDb".gain := DB1.stations[1].sens[4].filt;
+        2:
+          DB2.drives[1].sts.cur.lim.hyst := 521.4;
+          DB14.limits[1].enabled := reset OR ParamsDb.limits[1].enabled;
+        3:
+          IF DB2.drives[vx].sts.cur.lim.hyst >= 172.6 THEN
+            ParamsDb.names.shortId := cell.drv.cfg.poles;
+          END_IF;
+          target := INT_TO_REAL(DB230.cells[3].drv.cfg.poles);
+      END_CASE;
+      IF "DriveTable".drives[6].cfg.poles <> 55 THEN
+        DB1.stations[2].sens[5].hist[3] := BYTE_TO_INT(DB1.stations[sx].sens[6].ain.qual);
+        IF NOT alarm THEN
+          DB230.rt[3].cnt[2] := DB2.drives[11].sts.hours + 1;
+          LineData.tot.maxv := 877.1;
+        ELSIF hidden THEN
+          DB1.stations[1].drv[hx + 1].sts.fault := alarm AND lim.enabled;
+          DB2.drives[1].cmd.stop := cell.drv.sts.cur.lim.hyst < 713.4;
+        ELSIF DB14.limits[1].hyst <= 839.9 THEN
+          DB230.journal.entries[0].cnt.shf[0].rate := speedAct;
+          DB1.stations[2].sens[5].tag.id := 179;
+        ELSIF lim.enabled AND "StationDb".rt[1].flag[0, 4] THEN
+          cell.dwl[0] := DINT_TO_DWORD(DB230.journal.entries[1].cnt.total);
+        ELSIF NOT timerOn THEN
+          speedAct := cell.drv.cfg.maxSpd * 4.0;
+          cell.dwl[sx - 1] := DW#16#00FEE6EC;
+        ELSE
+          DB1.stations[2].sens[6].hist[nx - 1] := "ParamsDb".names.shortId - 1;
+        END_IF;
+      END_IF;
+    ELSIF warn XOR lim.enabled THEN
+      alarm := arr[2] <= 579.9;
+      CASE opMode OF
+        1:
+          DB230.journal.entries[0].stamp := cell.dwl[1];
+        2:
+          DriveTable.drives[nx + 1].cfg.poles := DB2.drives[8].sts.cur.raw;
+          target := levelAct * 0.9;
+        3:
+          cell.drv.cmd.ramp := DB230.cells[3].drv.cmd.ramp;
+        4:
+          cell.drv.sts.cur.raw := opMode;
+          DB230.cells[3].drv.cmd.start := NOT "LineData".stations[2].sens[5].ain.alm.loAlm;
+        5:
+          DB2.drives[16].sts.ready := mode > 47;
+          cell.drv.cfg.poles := StationDb.cells[3].drv.cfg.poles;
+        6:
+          DB1.stations[sx].drv[4].sts.speed := lim.hi;
+          "ParamsDb".names.mask := faultCode;
+      END_CASE;
+    ELSIF DB2.drives[14].cfg.poles >= 67 THEN
+      lim.enabled := "LineData".stations[1].drv[3].sts.cur.lim.enabled;
+    END_IF;
+  END_IF;
+  IF manual OR cell.drv.sts.cur.alm.loAlm THEN
+    IF mode = 88 THEN
+      DB230.journal.entries[1].cnt.total := cell.totals.bad + 1;
+      DB2.drives[15].cfg.poles := "LineData".stations[3].drv[1].sts.cur.raw;
+      lim.enabled := stepNo >= 55;
+    END_IF;
+  END_IF;
+  mode := 137;
+  DriveTable.drives[vx].cfg.poles := DB1.stations[1].sens[3].tag.id;
+  cell.drv.sts.speed := DINT_TO_REAL(LineData.prod.total);
+  timerOn := timerOn OR DB230.cells[3].drv.cmd.stop;
+  IF plain <> 65 THEN
+    hidden := levelAct <= 833.2;
+    DB2.drives[13].sts.cur.qual := INT_TO_BYTE(DB14.names.shortId);
+  ELSIF NOT StationDb.cells[3].drv.cmd.stop THEN
+    DB2.drives[1].sts.cur.lim.enabled := reset XOR cell.drv.cmd.stop;
+  ELSIF DB14.limits[sx].hyst < 852.3 THEN
+    cell.id := WORD_TO_INT(DB14.names.mask);
+    lim.enabled := NOT DB2.drives[vx + 2].sts.ready;
+  END_IF;
+  StationDb.cells[3].drv.cmd.stop := lim.enabled XOR LineData.stations[sx].enabled;
+  cell.dwl[1] := DB14.names.big;
+  DriveTable.drives[11].cmd.start := cell.slots[dx].act;
+  running := spSpeed < 912.5;
+  IF DB14.limits[3].enabled THEN
+    DB2.drives[9].sts.hours := DB230.cells[2].totals.bad + 1;
+    DB1.id := opMode - 1;
+    DB1.stations[sx].sens[dx].ain.qual := "DriveTable".drives[16].sts.cur.qual;
+  ELSIF autoMode THEN
+    "StationDb".journal.entries[2].lim.hi := "LineData".stations[3].sens[sx].ain.lim.hyst;
+    DB1.stations[3].sens[dx].ain.raw := 168;
+  END_IF;
+  stepNo := ParamsDb.names.shortId;
+  DB230.cells[2].drv.cmd.ramp := cell.drv.cmd.ramp;
+  DB230.cells[3].drv.cfg.tab[vx - 1] := DINT_TO_REAL(DB230.rt[1].cnt[2]);
+  DB1.stations[sx].sens[1].ain.lim.lo := spLevel * 2.0;
+  cell.slots[dx].choice := cell.id - 1;
+  cell.drv.sts.ready := FALSE;
+  IF plain <> 30 THEN
+    stepNo := cell.id;
+    cell.drv.sts.cur.lim.enabled := NOT ParamsDb.names.flag[3];
+    cell.totals.bad := cell.totals.bad;
+  END_IF;
+  DB2.drives[8].cmd.start := stepNo < 94;
+  ramp := speedAct + target;
+  ParamsDb.gain := INT_TO_REAL(DB1.stations[sx].seq.cur);
+  IF NOT "DriveTable".drives[13].cmd.start THEN
+    DB1.stations[1].drv[1].sts.err := DB2.drives[9].sts.err;
+    lim.hyst := INT_TO_REAL(DB230.journal.wr);
+    running := TRUE;
+  ELSIF lim.enabled THEN
+    "StationDb".cells[3].drv.sts.cur.scaled := levelAct;
+  END_IF;
+  IF ParamsDb.limits[sx].hyst <= 576.0 THEN
+    mode := DB1.tot.bucket.lim[dx];
+  ELSIF ParamsDb.names.shortId <> 83 THEN
+    "StationDb".cells[2].drv.sts.cur.raw := mode + 5;
+    IF hidden AND hold THEN
+      "LineData".stations[1].sens[2].ain.qual := WORD_TO_BYTE(DB1.stations[2].drv[3].sts.err);
+    ELSIF NOT "StationDb".journal.entries[1].lim.enabled THEN
+      lim.enabled := DriveTable.drives[11].cfg.poles <= 81;
+      "StationDb".cells[3].drv.sts.cur.scaled := DB230.journal.entries[0].cnt.shf[sx - 1].rate;
+    END_IF;
+  END_IF;
+  cell.drv.sts.err := cell.drv.sts.err;
+  IF StationDb.journal.entries[1].lim.lo > 658.8 THEN
+    DB14.offs := DINT_TO_REAL(DB2.drives[6].sts.hours);
+    cell.dwl[dx - 1] := DB230.cells[sx].dwl[3];
+    IF NOT reset THEN
+      IF cell.slots[4].choice <> 73 THEN
+        state := 148;
+        IF NOT StationDb.cells[2].drv.sts.running THEN
+          "ParamsDb".names.shortId := StationDb.cells[2].drv.sts.cur.raw;
+          runHours := DriveTable.drives[8].sts.hours + 1;
+        END_IF;
+      END_IF;
+      "ParamsDb".offs := 660.3;
+    END_IF;
+  ELSIF DB14.limits[2].hyst < 267.6 THEN
+    mode := 170;
+  ELSIF timerOn THEN
+    DB2.drives[4].sts.cur.raw := recNo + 3;
+  END_IF;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB313
+TITLE = 'Protected block'
+VERSION : '1.0'
+KNOW_HOW_PROTECT
+AUTHOR : integ
+VAR_INPUT
+  x : REAL;
+  y : REAL;
+  gain : REAL := 1.0;
+END_VAR
+VAR_OUTPUT
+  z : REAL;
+  big : BOOL;
+END_VAR
+VAR
+  acc : REAL;
+  cnt : INT;
+  hist : ARRAY[0..3] OF REAL;
+END_VAR
+VAR_TEMP
+  i : INT;
+END_VAR
+BEGIN
+  acc := acc * 0.99 + (x - y) * gain;
+  cnt := cnt + 1;
+  hist[cnt MOD 4] := acc;
+  z := hist[0] + hist[1] + hist[2] + hist[3];
+  big := ABS(z) > 100.0;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB314
+VAR_INPUT
+  pick : INT;
+END_VAR
+VAR_OUTPUT
+  dwOut : DWORD;
+  firstChar : CHAR;
+  charCode : INT;
+  cnt : INT;
+END_VAR
+VAR
+  chars : ARRAY[0..9] OF CHAR;
+  dwArr : ARRAY[0..3] OF DWORD;
+  grid : ARRAY[0..3, 0..7] OF BOOL;
+  bytes2 : ARRAY[0..1, 0..3] OF BYTE;
+  mask : ARRAY[0..7] OF BOOL;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  i : INT;
+  j : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  idx := LIMIT(MN := 0, IN := pick, MX := 3);
+  sx := LIMIT(MN := 1, IN := idx + 1, MX := 3);
+  dx := LIMIT(MN := 1, IN := idx + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := idx + 1, MX := 6);
+  nx := LIMIT(MN := 1, IN := idx + 1, MX := 8);
+  hx := idx;
+  FOR i := 0 TO 9 DO
+    chars[i] := INT_TO_CHAR(65 + i);
+  END_FOR;
+  FOR i := 0 TO 3 DO
+    dwArr[i] := SHL(IN := DW#16#00000001, N := i * 8) OR WORD_TO_DWORD(INT_TO_WORD(i));
+    bytes2[0, i] := WORD_TO_BYTE(INT_TO_WORD(i * 3));
+    bytes2[1, i] := bytes2[0, i];
+    FOR j := 0 TO 7 DO
+      grid[i, j] := (i + j) MOD 3 = 0;
+      IF grid[i, j] THEN
+        dwArr[i] := dwArr[i] OR SHL(IN := DW#16#00000001, N := j);
+      END_IF;
+    END_FOR;
+  END_FOR;
+  cnt := 0;
+  FOR i := 0 TO 3 DO
+    FOR j := 0 TO 7 DO
+      IF grid[i, j] AND NOT mask[j] THEN
+        cnt := cnt + 1;
+      END_IF;
+    END_FOR;
+  END_FOR;
+  dwOut := dwArr[idx] AND SHR(IN := dwArr[(idx + 1) MOD 4], N := 4);
+  firstChar := chars[idx];
+  charCode := CHAR_TO_INT(chars[idx + 1]);
+  dwArr[idx] := ROL(IN := dwArr[idx], N := 1);
+  bytes2[idx MOD 2, idx] := INT_TO_BYTE(cnt);
+  mask[idx] := NOT mask[idx];
+  grid[idx, idx + 4] := dwArr[idx] <> DW#16#0;
+  chars[9 - idx] := firstChar;
+  chars[4] := DB232.codes[0];
+  DB232.limits.lo := 126.5;
+  IF mask[5] THEN
+    SetupDb.recipeNo := BYTE_TO_INT("SetupDb".tabs[0, sx]);
+  ELSIF GridDb.real2[1, 4] < 689.6 THEN
+    DB232.limits.hyst := DINT_TO_REAL(DB13.dint2[sx - 2, 1]);
+    SetupDb.dflt[1] := DB232.limits.hyst + DB13.real2[2, 2];
+  ELSIF DB232.recipeNo = 97 THEN
+    DB13.grid.flags[sx, 2] := "SetupDb".limits.enabled;
+    IF SetupDb.limits.enabled THEN
+      DB13.grid.temps[2, 1] := 715.2;
+    ELSE
+      CASE cnt OF
+        1:
+          charCode := cnt - 1;
+          DB13.flag2[2, 1] := mask[6] OR mask[7];
+        2:
+          IF "SetupDb".limits.enabled AND DB232.limits.enabled THEN
+            dwArr[0] := DW#16#000C601C;
+            DB13.grid.map[0, 0] := INT_TO_BYTE(cnt);
+          ELSIF charCode <= 14 THEN
+            "GridDb".real2[1, 2] := DB13.real2[1, 2] * 1.2;
+            DB13.flag2[0, 2] := DB232.limits.enabled;
+          ELSIF DB232.limits.enabled THEN
+            "GridDb".real2[1, 4] := "GridDb".grid.temps[2, 3];
+          END_IF;
+          DB232.mode := DB232.recipeNo;
+        3:
+          SetupDb.mode := BYTE_TO_INT("GridDb".grid.map[1, 1]);
+        4:
+          mask[4] := mask[dx];
+          "SetupDb".seed := DW#16#00CE6F04;
+      END_CASE;
+      IF SetupDb.limits.enabled THEN
+        SetupDb.dflt[3] := DINT_TO_REAL("GridDb".grid.cnt[1, 2]);
+        DB13.real2[1, 5] := SetupDb.limits.lo;
+        IF idx > 74 THEN
+          grid[1, 6] := TRUE;
+        END_IF;
+      END_IF;
+    END_IF;
+  ELSIF charCode < 64 THEN
+    cnt := SetupDb.mode + 5;
+  ELSIF DB232.limits.enabled THEN
+    DB13.flag2[2, 1] := cnt < 76;
+    DB232.mode := DB232.recipeNo - 1;
+  END_IF;
+  IF NOT DB232.limits.enabled THEN
+    charCode := "SetupDb".recipeNo;
+    IF DB13.flag2[1, 1] THEN
+      IF grid[0, nx - 1] THEN
+        DB232.recipeNo := charCode;
+        DB232.dflt[1] := DB13.grid.temps[3, 3];
+      END_IF;
+    END_IF;
+  END_IF;
+  mask[0] := TRUE;
+  DB13.real2[2, 5] := GridDb.real2[1, 5] * 0.6;
+  cnt := BYTE_TO_INT(DB232.tabs[1, sx]);
+  mask[3] := SetupDb.mode <= 71;
+  DB232.tmo := DB232.tmo;
+  charCode := idx;
+  "GridDb".flag2[dx - 1, 3] := idx > 41;
+  "SetupDb".limits.hyst := 133.4;
+  "SetupDb".limits.lo := DB232.limits.lo;
+  DB232.dflt[4] := DB13.real2[2, dx + 1];
+  DB232.mode := idx - 1;
+  DB232.tabs[1, 0] := B#16#06;
+  "SetupDb".tmo := DB232.tmo;
+  IF grid[3, 6] THEN
+    DB232.limits.hyst := 364.0;
+  ELSIF "GridDb".grid.temps[1, dx] >= 643.1 THEN
+    mask[7] := grid[sx, sx];
+    CASE DB232.mode OF
+      1:
+        CASE cnt OF
+          1:
+            IF DB232.limits.enabled OR mask[hx] THEN
+              DB13.grid.cnt[0, 2] := DB13.dint2[0, 1];
+              grid[0, 2] := grid[sx - 1, 1] AND DB232.limits.enabled;
+            ELSIF DB232.dflt[2] < 104.6 THEN
+              charCode := 7;
+            END_IF;
+          2:
+            cnt := SetupDb.recipeNo;
+          3:
+            CASE DB232.recipeNo OF
+              1:
+                DB232.limits.enabled := grid[1, 3] AND DB232.limits.enabled;
+              2:
+                SetupDb.mode := idx + 6;
+              3:
+                DB232.limits.hi := DB13.real2[2, 2] + DB13.grid.temps[3, 1];
+                DB13.dint2[-1, 0] := INT_TO_DINT(charCode);
+              4:
+                DB232.recipeNo := 51;
+              5:
+                DB13.grid.temps[3, 4] := DINT_TO_REAL(DB13.grid.cnt[1, 0]);
+                GridDb.flag2[0, 0] := DB13.real2[1, 3] >= 968.3;
+              6:
+                DB13.real2[1, 2] := GridDb.grid.temps[3, 3] * 1.1;
+                DB13.flag2[1, 1] := FALSE;
+            END_CASE;
+            mask[1] := FALSE;
+          4:
+            DB232.limits.enabled := DB232.mode <= 83;
+          5:
+            grid[hx, 7] := mask[sx] AND mask[7];
+            DB13.grid.cnt[1, 0] := DB13.grid.cnt[0, 2];
+          6:
+            SetupDb.limits.enabled := mask[4];
+            DB232.tmo := T#87S;
+        END_CASE;
+      2:
+        GridDb.real2[1, hx + 2] := INT_TO_REAL(idx);
+        DB13.grid.temps[3, 2] := DB13.real2[1, 4] * 0.5;
+      3:
+        DB232.limits.hi := SetupDb.limits.hyst;
+        SetupDb.limits.enabled := TRUE;
+      4:
+        CASE DB232.mode OF
+          1:
+            IF DB232.limits.enabled THEN
+              "SetupDb".limits.enabled := idx > 45;
+            END_IF;
+          2:
+            CASE idx OF
+              1:
+                SetupDb.mode := 20;
+              2:
+                "GridDb".flag2[0, 3] := cnt <> 46;
+                DB232.mode := DB232.recipeNo;
+              3:
+                DB13.flag2[0, 0] := mask[2];
+            END_CASE;
+            DB232.recipeNo := idx;
+          3:
+            "SetupDb".tmo := T#9MS;
+          4:
+            DB232.limits.lo := "GridDb".grid.temps[1, 1] + DB232.limits.hyst;
+            grid[sx, sx + 1] := NOT mask[2];
+          5:
+            "SetupDb".mode := SetupDb.recipeNo;
+        END_CASE;
+        grid[sx, 6] := TRUE;
+      5:
+        IF grid[0, hx] THEN
+          GridDb.grid.temps[2, 3] := DB13.real2[2, sx];
+        END_IF;
+        IF DB232.recipeNo >= 14 THEN
+          IF cnt > 35 THEN
+            DB232.limits.hyst := "GridDb".grid.temps[3, 3] * 3.1;
+            DB232.dflt[2] := DB232.limits.hi * 1.6;
+            DB232.tmo := DB232.tmo;
+          END_IF;
+        ELSIF NOT mask[dx] THEN
+          "GridDb".real2[2, hx + 1] := DINT_TO_REAL(DB13.grid.cnt[0, 0]);
+        ELSIF SetupDb.dflt[2] <= 45.8 THEN
+          DB232.seed := dwArr[1];
+        ELSIF DB13.grid.flags[sx, 3] AND grid[2, 5] THEN
+          SetupDb.tmo := DB232.tmo;
+        END_IF;
+      6:
+        GridDb.grid.flags[3, 4] := charCode < 58;
+        DB232.dflt[3] := INT_TO_REAL(charCode);
+    END_CASE;
+  ELSIF cnt <= 87 THEN
+    DB232.mode := DB232.recipeNo;
+  END_IF;
+  "SetupDb".mode := DB232.mode - 1;
+  "GridDb".real2[2, 1] := DB13.real2[2, 3];
+
+END_FUNCTION_BLOCK

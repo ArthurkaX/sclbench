@@ -1,0 +1,60 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT events/STO_EventAdd
+FUNCTION FC104 : VOID
+VAR_INPUT
+  code : INT;
+  value : REAL;
+  stamp : DINT;
+END_VAR
+VAR_IN_OUT
+  evlog : UDT54;
+END_VAR
+BEGIN
+  evlog.items[evlog.head].code := code;
+  evlog.items[evlog.head].value := value;
+  evlog.items[evlog.head].stamp := stamp;
+  evlog.items[evlog.head].flags := B#16#1;
+  evlog.head := (evlog.head + 1) MOD 16;
+  IF evlog.count < 16 THEN
+    evlog.count := evlog.count + 1;
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT events/STO_EventCount
+FUNCTION FC105 : INT
+VAR_INPUT
+  code : INT;
+END_VAR
+VAR_IN_OUT
+  evlog : UDT54;
+END_VAR
+VAR_TEMP
+  i : INT;
+  n : INT;
+END_VAR
+BEGIN
+  n := 0;
+  FOR i := 0 TO 15 DO
+    IF evlog.items[i].code = code AND evlog.items[i].flags <> B#16#0 THEN
+      n := n + 1;
+    END_IF;
+  END_FOR;
+  FC105 := n;
+END_FUNCTION
+
+// adapted from stkit/STOUT events/STO_EventClear
+FUNCTION FC106 : VOID
+VAR_IN_OUT
+  evlog : UDT54;
+END_VAR
+VAR_TEMP
+  i : INT;
+END_VAR
+BEGIN
+  FOR i := 15 TO 0 BY -1 DO
+    evlog.items[i].code := 0;
+    evlog.items[i].flags := B#16#0;
+  END_FOR;
+  evlog.count := 0;
+  evlog.head := 0;
+END_FUNCTION

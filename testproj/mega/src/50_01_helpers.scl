@@ -1,0 +1,213 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC140 : REAL
+VAR_INPUT
+  raw : INT;
+  lo : REAL;
+  hi : REAL;
+END_VAR
+VAR_TEMP
+  span : REAL;
+END_VAR
+BEGIN
+  span := hi - lo;
+  FC140 := lo + INT_TO_REAL(raw) * span / 27648.0;
+END_FUNCTION
+
+FUNCTION FC141 : BOOL
+VAR_INPUT
+  x : INT;
+  lo : INT;
+  hi : INT;
+END_VAR
+BEGIN
+  FC141 := (x >= lo) AND (x <= hi);
+END_FUNCTION
+
+FUNCTION FC142 : INT
+VAR_INPUT
+  x : INT;
+  lo : INT;
+  hi : INT;
+END_VAR
+BEGIN
+  IF x < lo THEN
+    FC142 := lo;
+  ELSIF x > hi THEN
+    FC142 := hi;
+  ELSE
+    FC142 := x;
+  END_IF;
+END_FUNCTION
+
+FUNCTION FC143 : VOID
+VAR_INPUT
+  setBit : INT;
+  val : BOOL;
+END_VAR
+VAR_IN_OUT
+  w : WORD;
+  wb AT w : ARRAY[0..15] OF BOOL;
+END_VAR
+VAR_OUTPUT
+  cntSet : INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+END_VAR
+BEGIN
+  IF setBit >= 0 AND setBit <= 15 THEN
+    wb[setBit] := val;
+  END_IF;
+  cntSet := 0;
+  FOR i := 0 TO 15 DO
+    IF wb[i] THEN
+      cntSet := cntSet + 1;
+    END_IF;
+  END_FOR;
+END_FUNCTION
+
+FUNCTION FC144 : VOID
+VAR_INPUT
+  dw : DWORD;
+  dwb AT dw : ARRAY[0..3] OF BYTE;
+END_VAR
+VAR_OUTPUT
+  b0 : BYTE;
+  b1 : BYTE;
+  b2 : BYTE;
+  b3 : BYTE;
+  lowW : WORD;
+END_VAR
+BEGIN
+  b0 := dwb[0];
+  b1 := dwb[1];
+  b2 := dwb[2];
+  b3 := dwb[3];
+  lowW := DWORD_TO_WORD(dw);
+END_FUNCTION
+
+FUNCTION FC145 : VOID
+VAR_INPUT
+  b0 : BYTE;
+  b1 : BYTE;
+  b2 : BYTE;
+  b3 : BYTE;
+END_VAR
+VAR_OUTPUT
+  d : DWORD;
+  dv AT d : ARRAY[0..3] OF BYTE;
+END_VAR
+BEGIN
+  d := DW#16#0;
+  dv[0] := b0;
+  dv[1] := b1;
+  dv[2] := b2;
+  dv[3] := b3;
+END_FUNCTION
+
+FUNCTION FC146 : VOID
+VAR_INPUT
+  code : BYTE;
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  c : CHAR;
+  b : BYTE;
+  ci : INT;
+  digit : CHAR;
+END_VAR
+VAR_TEMP
+  s : STRING[4];
+END_VAR
+BEGIN
+  c := BYTE_TO_CHAR(code);
+  b := CHAR_TO_BYTE(c);
+  ci := CHAR_TO_INT(c);
+  digit := INT_TO_CHAR(FC142(x := n, lo := 0, hi := 9) + 48);
+  s := 'Q';
+  IF c = STRING_TO_CHAR(s) THEN
+    ci := ci + 1;
+  END_IF;
+END_FUNCTION
+
+FUNCTION FC147 : VOID
+VAR_INPUT
+  n : INT;
+  d : DINT;
+  w : WORD;
+END_VAR
+VAR_OUTPUT
+  bw : WORD;
+  bd : DWORD;
+  ni : INT;
+  nd : DINT;
+END_VAR
+BEGIN
+  bw := INT_TO_BCD_WORD(n);
+  bd := DINT_TO_BCD_DWORD(d);
+  ni := WORD_BCD_TO_INT(w);
+  nd := DWORD_BCD_TO_DINT(bd);
+END_FUNCTION
+
+FUNCTION FC148 : VOID
+VAR_INPUT
+  t : TIME;
+  d : DINT;
+  da : DATE;
+END_VAR
+VAR_OUTPUT
+  ms : DINT;
+  tOut : TIME;
+  days : DINT;
+  d2 : DATE;
+  sec : DINT;
+END_VAR
+VAR_TEMP
+  tdv : TIME_OF_DAY;
+END_VAR
+BEGIN
+  ms := TIME_TO_DINT(t);
+  tOut := DINT_TO_TIME(d * 2);
+  days := DATE_TO_DINT(da);
+  d2 := DINT_TO_DATE(days + 7);
+  tdv := DINT_TO_TOD(ABS(d));
+  sec := TOD_TO_DINT(tdv) / 1000;
+END_FUNCTION
+
+FUNCTION FC149 : VOID
+VAR_INPUT
+  i : INT;
+  d : DINT;
+  r : REAL;
+  w : WORD;
+  dw : DWORD;
+  b : BYTE;
+  bo : BOOL;
+END_VAR
+BEGIN
+  DB61.ints[0] := WORD_TO_INT(w);
+  DB61.ints[1] := REAL_TO_INT(r);
+  DB61.ints[2] := BYTE_TO_INT(b);
+  DB61.ints[3] := DINT_TO_INT(d);
+  DB61.ints[4] := DWORD_TO_INT(dw);
+  DB61.raw[0] := INT_TO_WORD(i);
+  DB61.raw[1] := BYTE_TO_WORD(b);
+  DB61.raw[2] := DWORD_TO_WORD(dw);
+  DB61.raw[3] := DINT_TO_WORD(d);
+  DB61.bytes[0] := WORD_TO_BYTE(w);
+  DB61.bytes[1] := INT_TO_BYTE(i);
+  DB61.bytes[2] := DWORD_TO_BYTE(dw);
+  DB61.bytes[3] := BOOL_TO_BYTE(bo);
+  DB61.dwords[0] := DINT_TO_DWORD(d);
+  DB61.dwords[1] := BYTE_TO_DWORD(b);
+  DB61.dwords[2] := REAL_TO_DWORD(r);
+  DB61.dwords[3] := WORD_TO_DWORD(w);
+  DB61.dwords[4] := INT_TO_DWORD(i);
+  DB61.reals[0] := DINT_TO_REAL(d);
+  DB61.reals[1] := INT_TO_REAL(i);
+  DB61.reals[2] := DWORD_TO_REAL(dw);
+  DB62.rec[0] := DB61.bytes[0];
+  DB10.dVal := INT_TO_DINT(i);
+  DB10.total := DWORD_TO_DINT(dw) + WORD_TO_DINT(w) + REAL_TO_DINT(r);
+  DB10.bVal := BYTE_TO_BOOL(b) OR DWORD_TO_BOOL(dw) OR WORD_TO_BOOL(w);
+END_FUNCTION

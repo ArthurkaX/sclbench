@@ -1,0 +1,823 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='n'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION_BLOCK FB308
+VAR_INPUT
+  x : REAL;
+  sample : BOOL;
+  reset : BOOL;
+  no : INT;
+END_VAR
+VAR_OUTPUT
+  smooth : REAL;
+  anyAlm : BOOL;
+END_VAR
+VAR
+  rlim : FB4;
+  spike : FB5;
+  runStat : FB6;
+  trend : FB7;
+  ana : FB62;
+  alm : FB63;
+  tot : FB64;
+  pm : FB65;
+  keep : ARRAY[1..4] OF REAL;
+END_VAR
+VAR_TEMP
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  rlim(x := x, rise := 5.0, fall := 5.0, dtime := 0.1);
+  spike(x := rlim.y, threshold := 10.0, tau := 0.5, dtime := 0.1);
+  runStat(x := spike.y, sample := sample, reset := reset);
+  trend(x := runStat.mean, sample := sample, dtime := 0.1);
+  smooth := trend.smooth;
+  DB51.scaled := smooth;
+  DB51.limits[1] := runStat.vmin;
+  DB51.limits[2] := runStat.vmax;
+  DB51.limits[3] := runStat.sdev;
+  DB51.limits[4] := trend.slope;
+  keep[sx] := runStat.mean;
+  ana(raw := DB51.raw_in, lo_eng := 0.0, hi_eng := 150.0, filt_s := 0.5, cycle_s := 0.1);
+  alm(value := ana.value, hh := DB51.limits[2], hi := DB51.limits[1], lo := 10.0, ll := 5.0, hyst := 1.0, delay := T#1S);
+  DB51.flags.alarm := alm.a_hh OR alm.a_hi;
+  DB51.flags.warn := alm.a_lo OR alm.a_ll;
+  anyAlm := DB51.flags.alarm OR DB51.flags.warn;
+  tot(flow := DB51.scaled, cycle_s := 0.1, reset := reset);
+  DB51.total := tot.total_int;
+  pm(pulse := sample, cycle_s := 0.1, window_s := 10.0, per_unit := 100.0);
+  DB50.pulses[hx] := DINT_TO_INT(pm.count);
+  DB63.mirror.avg := pm.rate;
+  CASE MirrorDb.mirror.bucket.lim[1] OF
+    1:
+      DB51.flags.alarm := NOT sample;
+      DB50.pulses[0] := WORD_TO_INT(DB50.drum.rows[3].outs);
+    2:
+      CASE no OF
+        1:
+          DB63.heartbeat := FALSE;
+        2:
+          "SensorTable".sensors[23].ain.qual := DB50.elog.items[4].flags;
+          DB4.sensors[14].ain.alm.hiAlm := FALSE;
+        3:
+          "MirrorDb".mirror.bucket.hit[1] := BYTE_TO_INT(DB50.elog.items[5].flags);
+          "SensorTable".sensors[15].tag.id := 123;
+        4:
+          anyAlm := DB4.sensors[3].ain.lim.enabled;
+        5:
+          DB51.flags.alarm := DB51.limits[2] > 632.0;
+      END_CASE;
+      DB50.motors[sx].run := "MirrorDb".mirror.bucket.lim[1] <> 22;
+    3:
+      DB51.raw_in := DB50.elog.head;
+    4:
+      "SensorTable".sensors[17].tag.sub[0] := DB50.elog.items[8].flags;
+      DB51.raw_in := DB50.elog.count;
+    5:
+      IF no > 85 THEN
+        IF DB4.sensors[7].tag.id > 20 THEN
+          IF DB50.elog.head < 0 THEN
+            AnalogData.raw_in := DB63.mirror.bucket.lim[3];
+            "DevData".drum.rows[5].dur_ms := 93890;
+          END_IF;
+        ELSIF NOT anyAlm THEN
+          anyAlm := MirrorDb.heartbeat OR sample;
+          SensorTable.sensors[nx].tag.id := 141;
+        END_IF;
+        "SensorTable".sensors[1].ain.lim.enabled := SensorTable.sensors[sx].ain.alm.hiAlm;
+      ELSIF NOT DevData.gains.enable THEN
+        MirrorDb.mirror.bucket.hit[3] := DB4.sensors[5].ain.raw - 1;
+      END_IF;
+  END_CASE;
+  DB63.ticks := no;
+  DB51.flags.alarm := DB4.sensors[2].ain.raw <= 23;
+  IF NOT DB4.sensors[23].ain.alm.flag[3] THEN
+    IF anyAlm THEN
+      DB51.flags.alarm := "AnalogData".raw_in < 49;
+      AnalogData.raw_in := 118;
+    END_IF;
+  END_IF;
+  MirrorDb.mirror.bucket.hit[2] := AnalogData.raw_in;
+  DB51.limits[3] := DB4.sensors[21].ain.scaled;
+  "MirrorDb".heartbeat := DB50.elog.items[vx - 1].value < 642.6;
+  "SensorTable".scanIdx := DB63.selIdx;
+  smooth := keep[4] * 2.8;
+  DB4.sensors[7].ain.alm.hiAlm := DB4.sensors[18].ain.alm.flag[1];
+  DB50.motors[2].fault := DB63.selIdx > 3;
+  DB50.elog.head := DB51.raw_in;
+  IF DB50.motors[2].run THEN
+    DB63.selIdx := "MirrorDb".mirror.bucket.hit[5] + 6;
+  END_IF;
+  DB63.mirror.avg := 407.2;
+  IF "MirrorDb".heartbeat OR DB4.sensors[13].ain.alm.hiAlm THEN
+    AnalogData.total := 41248;
+  END_IF;
+  DB63.heartbeat := "MirrorDb".heartbeat XOR "MirrorDb".heartbeat;
+  DB50.elog.items[3].code := "AnalogData".raw_in;
+  DB51.limits[sx] := keep[1] * 3.3;
+  DB63.selIdx := 87;
+  IF NOT DB4.sensors[13].ain.alm.flag[3] THEN
+    DB63.selIdx := DB51.raw_in;
+  ELSIF DB63.mirror.bucket.hit[1] > 3 THEN
+    IF MirrorDb.heartbeat AND DB50.motors[2].run THEN
+      IF DevData.motors[3].run THEN
+        "MirrorDb".heartbeat := DB63.heartbeat XOR DB51.flags.warn;
+        DB50.motors[1].starts := "AnalogData".total;
+      ELSIF DB63.heartbeat THEN
+        DB51.flags.alarm := FALSE;
+        AnalogData.raw_in := DevData.prof.cur_step;
+      ELSIF DB63.mirror.maxv > 531.1 THEN
+        DB51.limits[3] := DB51.limits[4];
+      ELSIF reset THEN
+        AnalogData.flags.alarm := DevData.motors[2].run;
+        DB50.setpoint := DB4.sensors[9].ain.lim.hi;
+      ELSIF DB4.sensors[4].ain.alm.loAlm THEN
+        keep[4] := keep[2] * 0.9;
+      END_IF;
+    END_IF;
+    DB50.drum.rows[4].outs := DB50.drum.rows[3].outs;
+  END_IF;
+  DB50.drum.rows[6].outs := BYTE_TO_WORD(DevData.elog.items[14].flags);
+  AnalogData.raw_in := WORD_TO_INT(DB50.drum.rows[4].outs);
+  SensorTable.sensors[10].ain.raw := "SensorTable".sensors[sx].ain.raw;
+  DevData.gains.kp := "DevData".gains.td_s + keep[2];
+  DB50.drum.rows[vx].outs := BYTE_TO_WORD(DB4.sensors[dx].tag.sub[0]);
+  DB4.sensors[vx].ain.lim.enabled := TRUE;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB309
+VAR_INPUT
+  go : BOOL;
+  rst : BOOL;
+  pulse : BOOL;
+  no : INT;
+END_VAR
+VAR_OUTPUT
+  qOut : BOOL;
+  cntOut : INT;
+END_VAR
+VAR
+  tk : FB70;
+  s5k : FB71;
+  ck : FB72;
+  dly : FB75;
+  flt : FB67;
+  blk : FB68;
+  hb : FB69;
+  tgl : FB11;
+  blnk : FB12;
+  pext : FB13;
+  alf : FB14;
+  pbtn : FB16;
+  evc : FB17;
+  ts : S5TIME;
+  bi : WORD;
+  cvBin : WORD;
+  cw : WORD;
+  bsy : BOOL;
+  qa : BOOL;
+  qb : BOOL;
+  qc : BOOL;
+  arr : ARRAY[0..7] OF BOOL;
+  cntv : INT;
+END_VAR
+VAR_TEMP
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  tk(go := go, pt := T#2S);
+  s5k(start := go, rst := rst, tv := T#3S);
+  ck(up := pulse, down := rst, load := FALSE, rst := rst);
+  dly(go := go);
+  flt(eye := pulse, on_delay := T#100MS, off_delay := T#300MS);
+  blk(eye := flt.clean, belt_run := go, lim := T#5S, reset := rst);
+  hb(beat := DB52.beat, timeout := T#3S);
+  tgl(clk := pulse, reset := rst);
+  blnk(run := go, phase := T#500MS);
+  pext(trig := pulse, width := T#1S);
+  alf(cond := blk.blocked, ack := rst, delay := T#2S);
+  arr[hx] := tk.q_on;
+  arr[hx + 4] := pext.q;
+  pbtn(btn := pulse, longtime := T#2S);
+  evc(pulse := blnk.q, reset := rst, target := 100);
+  ts := S_ODT(T_NO := T71, S := go, TV := T#2S, R := rst, BI := bi, Q := qa);
+  ts := S_OFFDT(T_NO := T72, S := go, TV := T#1S, R := rst, BI := bi, Q := qb);
+  cw := S_CU(C_NO := C41, CU := pulse, S := FALSE, PV := 50, R := rst, CV := cvBin, Q := qc);
+  FC107(tmr := T70, cnt := C40, start := go, up := pulse, preset := T#3S, busy := bsy, count := cw);
+  DB52.beat := NOT DB52.beat;
+  DB52.seq_last := WORD_TO_INT(cvBin);
+  DB50.pulses[sx] := evc.total;
+  cntv := ck.cv_ctu;
+  IF dly.q_any THEN
+    cntv := cntv + 1;
+  END_IF;
+  qOut := tk.q_on OR s5k.q_odt OR qa OR qb OR hb.alive;
+  cntOut := evc.total;
+  StationDb.cells[3].slots[2].tag.code := cvBin;
+  cvBin := DB230.rt[3].cmdWord;
+  DB230.cells[3].drv.cfg.poles := DB52.seq_last + 5;
+  DB50.motors[3].run_s := 823.4;
+  arr[5] := qc;
+  "StationDb".rt[3].par.tmo := T#80S;
+  "LinkData".seq_last := WORD_TO_INT(DB50.drum.rows[4].outs);
+  DB50.gains.out_min := DINT_TO_REAL("DevData".prof.steps[4].ramp_ms);
+  DB50.drum.rows[5].outs := "StationDb".cells[1].drv.sts.err;
+  IF NOT DevData.gains.enable THEN
+    DB230.cells[1].drv.sts.cur.alm.flag[1] := arr[3];
+    StationDb.rt[2].cmdWord := BYTE_TO_WORD(DB50.elog.items[11].flags);
+  ELSIF NOT LinkData.beat THEN
+    "DevData".prof.cur_step := WORD_TO_INT(DB230.cells[3].drv.sts.err);
+    DB230.cells[1].chars[8] := StationDb.cells[3].chars[3];
+  END_IF;
+  qOut := NOT arr[4];
+  DB230.cells[3].chars[vx + 1] := "StationDb".cells[3].chars[4];
+  DB230.cells[1].drv.cmd.reset := cntv < 59;
+  DB230.cells[3].drv.sts.cur.lim.lo := 225.7;
+  DB50.gains.kp := "DevData".gains.out_max + DB230.journal.entries[hx].lim.hyst;
+  arr[2] := FALSE;
+  "StationDb".journal.entries[2].cnt.shf[2].rate := 775.6;
+  DevData.setpoint := DB50.setpoint + "DevData".prof.steps[4].target;
+  IF "LinkData".beat AND qb THEN
+    "StationDb".cells[3].drv.sts.cur.scaled := DINT_TO_REAL(StationDb.cells[3].totals.bad);
+    CASE cntv OF
+      1:
+        IF rst THEN
+          CASE DB50.pulses[2] OF
+            1:
+              DevData.elog.items[dx].flags := INT_TO_BYTE(LinkData.seq_last);
+              "LinkData".seq_last := DB52.seq_last;
+            2:
+              arr[2] := LinkData.seq_last = 27;
+              DB50.gains.out_min := DB50.gains.out_max * 3.1;
+            3:
+              StationDb.cells[2].drv.cmd.ramp := DB230.rt[3].par.tmo;
+              StationDb.journal.entries[1].stamp := StationDb.journal.entries[sx + 1].stamp;
+            4:
+              cntOut := "DevData".elog.count + 9;
+              StationDb.rt[1].cnt[sx] := DB50.drum.rows[7].dur_ms + 1;
+            5:
+              DB230.cells[2].drv.cmd.reset := DB50.gains.enable AND arr[0];
+              DB230.cells[2].slots[2].tag.code := cw;
+            6:
+              "DevData".motors[3].fault := TRUE;
+              DB230.rt[2].cmdWord := cvBin;
+          END_CASE;
+          "StationDb".rt[1].flag[1, 2] := NOT qOut;
+        END_IF;
+        DB230.cells[1].drv.cmd.ramp := DB230.cells[3].drv.cmd.ramp;
+      2:
+        DB50.prof.nsteps := 37;
+        "DevData".prof.steps[4].ramp_ms := 40815;
+      3:
+        DevData.gains.enable := TRUE;
+        DB230.journal.entries[sx].lim.lo := DB50.gains.out_max;
+      4:
+        IF DB230.cells[2].drv.cmd.start OR DB50.gains.enable THEN
+          LinkData.seq_last := BYTE_TO_INT("DevData".elog.items[2].flags);
+        ELSE
+          bsy := DB230.rt[1].par.lim.lo < 638.8;
+        END_IF;
+    END_CASE;
+    "StationDb".rt[3].par.gain := DB230.cells[3].drv.sts.speed * 1.9;
+  ELSIF DB50.prof.steps[dx].target <= 43.9 THEN
+    qb := "StationDb".cells[1].totals.rate > 49.8;
+  ELSIF qa THEN
+    DB50.gains.ti_s := 348.0;
+    DevData.drum.rows[1].outs := INT_TO_WORD(LinkData.seq_last);
+  ELSIF DB230.cells[3].drv.sts.cur.alm.hiAlm THEN
+    CASE "StationDb".cells[1].slots[dx].choice OF
+      1:
+        DB50.gains.kp := DINT_TO_REAL(StationDb.rt[sx].cnt[0]);
+      2:
+        DB230.rt[2].mode := BYTE_TO_INT("StationDb".cells[1].drv.sts.cur.qual);
+        DB230.cells[2].dwl[2] := DINT_TO_DWORD(DevData.prof.steps[8].ramp_ms);
+      3:
+        DB50.gains.td_s := DB230.rt[3].par.lim.hyst * 3.6;
+      4:
+        DB50.drum.rows[3].dur_ms := INT_TO_DINT(cntv);
+        "DevData".gains.enable := TRUE;
+      5:
+        DevData.elog.items[vx].value := DevData.gains.out_min + DB230.cells[sx].drv.sts.cur.lim.hyst;
+        DB230.cells[1].drv.cmd.start := FALSE;
+    END_CASE;
+  ELSIF arr[2] THEN
+    "LinkData".beat := FALSE;
+  END_IF;
+  IF NOT arr[vx] THEN
+    "StationDb".cells[3].totals.good := DB50.prof.steps[3].hold_ms;
+    "StationDb".rt[1].mode := BYTE_TO_INT(DB50.elog.items[7].flags);
+  END_IF;
+  CASE no OF
+    1:
+      "DevData".gains.out_min := 148.1;
+      DB230.rt[1].flag[0, 5] := DB52.beat;
+    2:
+      CASE no OF
+        1:
+          DB230.rt[3].par.lim.enabled := DB52.seq_last > 85;
+          IF DB50.prof.nsteps = 15 THEN
+            "StationDb".rt[1].par.tmo := StationDb.cells[3].drv.cmd.ramp;
+            DB50.prof.steps[2].target := INT_TO_REAL(DB52.seq_last);
+            DB230.cells[3].slots[hx + 1].val := StationDb.cells[1].slots[3].val * 0.1;
+          END_IF;
+        2:
+          IF DB50.motors[3].fault_code > 98 THEN
+            StationDb.cells[1].drv.sts.hours := DB50.motors[sx].starts;
+          ELSE
+            DB230.cells[2].drv.sts.cur.lim.hyst := 68.0;
+          END_IF;
+          IF qc THEN
+            DevData.gains.kp := DB230.journal.entries[0].lim.hi;
+            "StationDb".journal.entries[1].stamp := DW#16#00684D94;
+          END_IF;
+        3:
+          DB50.drum.nrows := WORD_TO_INT(StationDb.rt[2].cmdWord);
+          qc := FALSE;
+      END_CASE;
+    3:
+      DB50.elog.items[4].value := DB50.prof.steps[sx + 2].target + DevData.gains.kp;
+      CASE DB50.drum.nrows OF
+        1:
+          DevData.gains.kp := DINT_TO_REAL(DB50.elog.items[5].stamp);
+          bsy := qa;
+        2:
+          IF NOT DB50.motors[2].run THEN
+            DB230.cells[3].drv.sts.fault := StationDb.cells[3].slots[3].choice < 17;
+          END_IF;
+        3:
+          IF DB230.cells[1].drv.cfg.maxSpd >= 716.1 THEN
+            DB230.cells[sx].drv.sts.cur.alm.hiAlm := qb;
+          ELSE
+            DB230.rt[2].mode := 162;
+            DB50.drum.rows[6].outs := INT_TO_WORD(cntOut);
+          END_IF;
+        4:
+          CASE DB230.selNo OF
+            1:
+              DB230.rt[1].dat[0, 0] := WORD_TO_BYTE(cvBin);
+              DB230.cells[1].slots[2].val := INT_TO_REAL("StationDb".rt[3].step);
+            2:
+              DB230.journal.sum.flags[0] := FALSE;
+              DevData.setpoint := DINT_TO_REAL(DB50.prof.steps[vx + 1].ramp_ms);
+            3:
+              StationDb.journal.entries[2].lim.hi := INT_TO_REAL(StationDb.rt[sx].step);
+          END_CASE;
+          "StationDb".cells[1].drv.cfg.tab[1] := DB230.cells[1].drv.sts.cur.lim.lo * 2.9;
+      END_CASE;
+    4:
+      StationDb.cells[2].totals.good := DB230.journal.entries[0].cnt.total + 1;
+    5:
+      DB230.rt[1].par.tmo := T#22S;
+  END_CASE;
+  IF "StationDb".cells[sx].drv.sts.cur.raw <> 93 THEN
+    DB50.motors[2].starts := DevData.drum.rows[6].dur_ms + 1;
+  END_IF;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB310
+VAR_INPUT
+  go : BOOL;
+  stop : BOOL;
+  no : INT;
+END_VAR
+VAR_OUTPUT
+  busy : BOOL;
+  stepNo : INT;
+END_VAR
+VAR
+  sq : FB59;
+  drum : FB60;
+  mach : FB61;
+  prof : FB66;
+  evCnt : INT;
+  yHeat : REAL;
+  yCool : REAL;
+  midv : REAL;
+  rampV : REAL;
+  dms : DINT;
+  seqOk : BOOL;
+  lastStep : INT;
+END_VAR
+VAR_TEMP
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  sq(start := go, step_ok := DB1.stations[sx].seq.cur > 0, abort := stop, cycle_s := 0.1);
+  DB1.stations[sx].seq.cur := sq.step;
+  DB1.stations[sx].seq.nxt := WORD_TO_INT(sq.cmd);
+  busy := sq.busy;
+  stepNo := sq.step;
+  drum(run := go, cycle_s := 0.1, tab := DB50.drum);
+  DB50.drum.rows[nx].outs := drum.outs;
+  DB50.drum.nrows := drum.row;
+  mach(start := go, stop := stop, hold := FALSE, fault_in := DB1.stations[sx].drv[1].sts.fault, reset := stop, cycle_s := 0.1, clean := FALSE);
+  DB1.stations[sx].mode := mach.state;
+  prof(run := go, cycle_s := 0.1, prof := DB50.prof);
+  DB50.setpoint := prof.setpoint;
+  FC104(code := mach.state, value := prof.setpoint, stamp := DB63.runSecs, evlog := DB50.elog);
+  evCnt := FC105(code := mach.state, evlog := DB50.elog);
+  IF stop THEN
+    FC106(evlog := DB50.elog);
+  END_IF;
+  seqOk := FC103(seq := sq.step, last := lastStep, wrap := 255);
+  lastStep := sq.step;
+  FC101(y_in := DB50.setpoint, split := 50.0, y_heat := yHeat, y_cool := yCool);
+  midv := FC102(a := yHeat, b := yCool, c := DB51.scaled);
+  rampV := FC108(cur := rampV, target := midv, rate := 2.0, cycle_s := 0.1);
+  dms := FC109(a := DB1.stations[sx].seq.inStep, b := T#2S);
+  DB1.stations[sx].seq.inStep := DINT_TO_TIME(dms);
+  DB50.prof.steps[nx].target := rampV;
+  DB50.motors[sx].fault_code := evCnt;
+  IF stepNo = 75 THEN
+    DB1.stations[2].no := DB1.stations[2].no;
+    DB1.prod.shf[1].rate := DB50.gains.td_s;
+    "DevData".elog.head := "LineData".stations[3].no - 1;
+  ELSIF DB230.cells[1].drv.cmd.reset THEN
+    DB230.cells[sx].drv.sts.err := INT_TO_WORD(evCnt);
+    DB50.motors[2].fault := "DevData".gains.enable;
+  ELSIF DevData.gains.enable XOR DB230.journal.entries[0].lim.enabled THEN
+    IF stop AND "LineData".stations[3].drv[4].sts.cur.alm.hiAlm THEN
+      rampV := DB50.gains.ti_s + rampV;
+      IF NOT seqOk THEN
+        DB1.stations[3].valves[6].fbk.closeSw := midv < 553.7;
+        IF NOT DB230.cells[2].drv.sts.running THEN
+          StationDb.cells[1].drv.sts.cur.lim.hi := rampV * 1.7;
+          LineData.stations[1].seq.hist[8] := 133;
+          DB230.cells[2].slots[2].tag.code := "LineData".stations[2].drv[1].sts.err;
+        ELSE
+          DB50.motors[1].run := NOT DevData.gains.enable;
+          DB230.journal.entries[2].cnt.shf[sx - 1].good := 60491;
+        END_IF;
+        IF StationDb.rt[2].step < 90 THEN
+          StationDb.cells[2].drv.cmd.speedSet := DB1.stations[3].drv[dx].cfg.tab[sx + 2];
+          DB50.prof.cur_step := WORD_TO_INT("LineData".stations[1].drv[3].sts.err);
+          DB230.cells[sx].totals.rate := INT_TO_REAL(DB50.elog.count);
+        END_IF;
+      ELSIF go XOR DevData.motors[2].fault THEN
+        CASE no OF
+          1:
+            DB230.cells[sx].drv.sts.cur.lim.enabled := TRUE;
+            DB1.stations[2].sens[vx + 2].ain.raw := "StationDb".cells[1].drv.sts.cur.raw + 9;
+          2:
+            stepNo := DB1.id;
+            DB230.journal.entries[2].cnt.shf[0].good := DWORD_TO_DINT(DB230.cells[2].dwl[hx]);
+          3:
+            DB50.gains.td_s := "LineData".prod.shf[sx - 1].rate;
+            dms := 3119;
+          4:
+            DB230.cells[3].slots[4].tag.code := DB230.cells[3].drv.sts.err;
+          5:
+            DB1.prod.total := LineData.prod.shf[sx - 1].good;
+            busy := TRUE;
+        END_CASE;
+        DB1.stations[2].sens[3].ain.alm.hiAlm := "StationDb".cells[2].drv.sts.cur.lim.hyst >= 661.4;
+      ELSIF DB230.journal.entries[3].who = 74 THEN
+        DB1.stations[2].drv[sx].cfg.ratio := DB50.elog.items[0].value * 0.7;
+        "StationDb".rt[1].cmdWord := BYTE_TO_WORD(DB1.stations[1].sens[4].tag.grp);
+      ELSE
+        DB50.gains.enable := DB50.motors[3].run;
+      END_IF;
+      DB50.elog.items[10].flags := B#16#E9;
+    ELSIF NOT DB1.stations[2].drv[4].sts.cur.alm.flag[0] THEN
+      DB1.stations[1].sens[1].ain.qual := LineData.stations[sx].sens[7].ain.qual;
+    ELSIF DB50.motors[3].run OR go THEN
+      IF DB50.prof.cur_step <= 91 THEN
+        CASE stepNo OF
+          1:
+            evCnt := "DevData".prof.cur_step + 6;
+          2:
+            DB50.prof.steps[7].target := DINT_TO_REAL(DB1.tot.cnt[nx]);
+          3:
+            LineData.tot.bucket.lim[3] := 176;
+            yHeat := "DevData".gains.kp * 1.4;
+          4:
+            evCnt := 196;
+          5:
+            LineData.stations[1].drv[1].sts.cur.scaled := 600.7;
+            DB230.cells[sx].slots[4].tag.code := "StationDb".rt[2].cmdWord AND W#16#00FF;
+        END_CASE;
+      ELSIF go THEN
+        DB50.prof.steps[dx].target := rampV;
+        DB50.motors[3].run := NOT DB230.cells[1].drv.cmd.start;
+      ELSIF LineData.tot.maxv >= 560.8 THEN
+        IF busy THEN
+          DB230.rt[sx].mode := 38;
+          StationDb.cells[2].dwl[hx] := WORD_TO_DWORD(DB50.drum.rows[2].outs);
+        ELSE
+          "StationDb".cells[2].drv.sts.cur.alm.loAlm := NOT DB50.motors[sx].fault;
+        END_IF;
+        DB1.stations[2].no := 97;
+      END_IF;
+    ELSIF DB230.cells[3].drv.cmd.jog OR DB1.stations[2].valves[1].cmd.cls THEN
+      DB230.rt[3].par.tmo := T#81S;
+      LineData.stations[sx].drv[4].cmd.jog := NOT "LineData".stations[sx].valves[2].fbk.closeSw;
+    ELSIF NOT DB1.stations[3].drv[4].sts.cur.alm.hiAlm THEN
+      CASE DB230.cells[1].drv.sts.cur.raw OF
+        1:
+          "StationDb".cells[2].drv.sts.cur.lim.hi := 330.3;
+        2:
+          rampV := DB1.stations[3].sens[sx].ain.scaled + midv;
+        3:
+          DevData.gains.kp := yHeat;
+        4:
+          "DevData".prof.steps[1].hold_ms := INT_TO_DINT(evCnt);
+          CASE DB230.rt[3].step OF
+            1:
+              DB50.motors[2].run := TRUE;
+              StationDb.cells[2].drv.sts.running := TRUE;
+            2:
+              DB1.stations[1].valves[5].cmd.opn := TRUE;
+            3:
+              LineData.stations[3].no := DevData.elog.count - 1;
+              DB230.cells[2].slots[4].choice := 94;
+            4:
+              "StationDb".cells[2].dwl[2] := WORD_TO_DWORD(DevData.drum.rows[2].outs);
+          END_CASE;
+        5:
+          IF stop AND DB230.cells[2].drv.sts.running THEN
+            DB1.stations[1].seq.cur := DB1.stations[sx].sens[sx].tag.id - 1;
+            DB50.gains.enable := DB230.cells[3].drv.sts.fault;
+            DB50.motors[2].fault_code := "DevData".motors[3].fault_code + 4;
+          ELSIF stop THEN
+            seqOk := DB1.stations[1].mode <> 7;
+          ELSIF DB50.motors[1].run XOR "DevData".motors[1].run THEN
+            DB230.journal.entries[3].lim.hi := DB1.stations[3].sens[1].ain.scaled + DB230.journal.entries[1].lim.lo;
+            "LineData".prod.shf[1].rate := 924.1;
+          END_IF;
+          DB50.elog.items[3].value := DB50.gains.td_s + LineData.stations[2].drv[4].sts.cur.lim.hyst;
+        6:
+          DB1.stations[1].sens[dx + 2].ain.scaled := INT_TO_REAL(DB230.cells[sx].drv.sts.cur.raw);
+          IF DB230.rt[3].par.gain < 675.0 THEN
+            DB1.stations[3].drv[1].sts.cur.raw := BYTE_TO_INT(DB1.stations[3].sens[4].ain.qual);
+            DB230.rt[3].par.lim.hi := DINT_TO_REAL(DB50.prof.steps[7].hold_ms);
+          END_IF;
+      END_CASE;
+      DB50.gains.enable := TRUE;
+    ELSE
+      DB230.selNo := BYTE_TO_INT(DB230.cells[2].slots[3].tag.txt[2]);
+      DB1.stations[2].sens[7].ain.raw := DB1.stations[1].seq.nxt;
+    END_IF;
+  END_IF;
+  DB50.prof.cur_step := BYTE_TO_INT("LineData".stations[3].sens[3].tag.grp);
+  LineData.stations[3].drv[2].cmd.speedSet := "StationDb".journal.entries[1].lim.hi * 2.6;
+  DB50.elog.head := 38;
+  seqOk := DevData.gains.td_s <= 72.1;
+  DB1.stations[2].drv[sx].sts.err := DB1.stations[3].drv[1].sts.err AND W#16#00FF;
+  DB1.stations[2].sens[6].ain.qual := INT_TO_BYTE(DB1.stations[3].sens[sx].hist[1]);
+  IF stop THEN
+    DB1.stations[sx].valves[3].cmd.opn := DB50.setpoint < 90.0;
+    "LineData".stations[3].sens[4].ain.lim.enabled := FALSE;
+  END_IF;
+  DB50.setpoint := DB230.cells[1].drv.cfg.ratio;
+  DevData.gains.enable := DevData.gains.enable;
+  DevData.gains.out_max := midv;
+  "LineData".id := stepNo;
+  CASE no OF
+    1:
+      seqOk := TRUE;
+    2:
+      DB230.rt[1].par.lim.hi := DINT_TO_REAL(DB230.journal.sum.n);
+      LineData.stations[2].drv[2].sts.err := W#16#0EB8;
+    3:
+      CASE DB50.prof.nsteps OF
+        1:
+          DB230.rt[3].flag[0, 5] := "LineData".stations[2].valves[6].cmd.cls OR seqOk;
+        2:
+          DB1.stations[2].sens[1].ain.alm.hiAlm := FALSE;
+        3:
+          DB1.stations[1].drv[4].sts.err := BYTE_TO_WORD(DB1.stations[2].sens[2].ain.qual);
+        4:
+          IF NOT "StationDb".cells[3].drv.sts.cur.alm.loAlm THEN
+            DB230.cells[sx].drv.sts.cur.alm.loAlm := TRUE;
+          END_IF;
+          DB1.stations[2].drv[1].cfg.tab[2] := yCool;
+      END_CASE;
+    4:
+      DB50.gains.kp := DB230.journal.entries[hx].lim.hi + "LineData".tot.maxv;
+      IF go THEN
+        DB50.elog.items[15].flags := DB50.elog.items[11].flags;
+        DevData.motors[3].run := DB1.stations[3].drv[1].sts.cur.lim.enabled XOR DevData.motors[3].fault;
+        DB50.prof.nsteps := 39;
+      END_IF;
+  END_CASE;
+  LineData.stations[1].sens[5].ain.alm.loAlm := DB50.motors[sx].run OR LineData.stations[1].drv[sx + 1].sts.cur.lim.enabled;
+  IF DB50.gains.enable THEN
+    CASE stepNo OF
+      1:
+        yHeat := DINT_TO_REAL(DB50.motors[1].starts);
+        "DevData".motors[sx].fault := go;
+      2:
+        StationDb.journal.entries[2].cnt.shf[2].rate := DB50.gains.td_s * 1.1;
+        "StationDb".rt[2].par.tmo := T#55S;
+      3:
+        "LineData".stations[2].drv[1].sts.err := DB50.drum.rows[2].outs;
+      4:
+        CASE evCnt OF
+          1:
+            DB50.prof.nsteps := DB230.journal.entries[0].who;
+            DB230.cells[1].drv.cfg.poles := WORD_TO_INT(DB50.drum.rows[3].outs);
+          2:
+            "StationDb".cells[3].drv.cmd.jog := DB50.motors[sx].fault;
+            CASE "StationDb".journal.entries[4].who OF
+              1:
+                DB50.motors[1].fault := LineData.stations[2].drv[2].sts.cur.lim.hyst < 439.9;
+              2:
+                yHeat := DB230.journal.entries[1].lim.lo + midv;
+                DB230.cells[sx].drv.sts.cur.lim.lo := DB50.elog.items[10].value * 3.1;
+              3:
+                stepNo := WORD_TO_INT("StationDb".rt[2].cmdWord);
+                "LineData".stations[sx].valves[2].cmd.cls := FALSE;
+              4:
+                DevData.gains.enable := DB50.elog.head <> 29;
+                DevData.drum.rows[4].outs := "LineData".stations[1].drv[1].sts.err AND W#16#00FF;
+              5:
+                DB1.stations[1].valves[1].fbk.closeSw := "LineData".stations[3].seq.nxt > 43;
+            END_CASE;
+          3:
+            CASE evCnt OF
+              1:
+                DB230.journal.entries[1].stamp := DW#16#00DE659F;
+                DB1.stations[3].sens[6].ain.lim.hi := 287.1;
+              2:
+                DevData.gains.kp := DINT_TO_REAL(DB50.prof.steps[1].hold_ms);
+              3:
+                DB50.motors[3].fault_code := DB230.rt[1].mode;
+              4:
+                evCnt := 1;
+              5:
+                DB1.stations[1].valves[5].fbk.travel := T#60MS;
+                DB1.stations[2].sens[vx].ain.scaled := DINT_TO_REAL("StationDb".cells[1].totals.bad);
+            END_CASE;
+          4:
+            IF LineData.stations[2].sens[2].ain.raw <= 0 THEN
+              DB50.motors[3].fault := DevData.gains.enable;
+            END_IF;
+            DB230.cells[3].totals.good := DB1.tot.cnt[5] + 1;
+        END_CASE;
+      5:
+        yHeat := DevData.setpoint;
+    END_CASE;
+    CASE stepNo OF
+      1:
+        DB1.stations[3].drv[hx + 1].cmd.reset := yHeat >= 32.2;
+      2:
+        DB230.cells[1].slots[1].tag.txt[2] := DB1.stations[3].sens[2].tag.sub[0];
+      3:
+        StationDb.cells[2].drv.sts.speed := StationDb.cells[3].drv.sts.cur.scaled;
+        "DevData".motors[1].fault := seqOk XOR "StationDb".cells[1].drv.cmd.stop;
+      4:
+        DB230.cells[3].drv.cmd.ramp := DB230.cells[1].drv.cmd.ramp;
+      5:
+        DB1.id := 120;
+      6:
+        DB230.cells[sx].drv.sts.fault := go;
+    END_CASE;
+  END_IF;
+  DB230.cells[3].drv.cmd.ramp := DB1.stations[sx].valves[4].fbk.travel;
+  DB50.elog.items[vx].flags := WORD_TO_BYTE(DB50.drum.rows[8].outs);
+  DB50.motors[3].fault := TRUE;
+  DB1.stations[1].sens[nx].tag.sub[2] := INT_TO_BYTE(DevData.drum.nrows);
+  DB230.cells[2].slots[2].tag.txt[dx - 1] := DB50.elog.items[sx + 1].flags;
+  yHeat := DB1.stations[3].drv[sx].cmd.speedSet * 3.3;
+  DevData.motors[1].fault := "DevData".elog.items[13].code <= 39;
+  evCnt := evCnt + 7;
+  StationDb.rt[1].par.tmo := DB230.cells[2].drv.cmd.ramp;
+
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB311
+VAR_INPUT
+  go : BOOL;
+  bits : DWORD;
+  year : INT;
+END_VAR
+VAR_OUTPUT
+  nBits : INT;
+  crc : WORD;
+END_VAR
+VAR
+  flags : ARRAY[0..31] OF BOOL;
+  dl : ARRAY[0..15] OF DINT;
+  rl : ARRAY[0..15] OF REAL;
+  xs : ARRAY[0..15] OF REAL;
+  ys : ARRAY[0..15] OF REAL;
+  tab : ARRAY[0..3, 0..3] OF DINT;
+  sums : ARRAY[0..3] OF DINT;
+  vmin : REAL;
+  vmax : REAL;
+  mean : REAL;
+  sdev : REAL;
+  slope : REAL;
+  offs : REAL;
+  yr : INT;
+  mon : INT;
+  dayv : INT;
+  hr : INT;
+  mi : INT;
+  se : INT;
+  stamp : DATE_AND_TIME;
+END_VAR
+VAR_TEMP
+  i : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := year, MX := 3);
+  nBits := FC401(bits := bits);
+  FC409(bits := bits, flags := flags);
+  FOR i := 0 TO 15 DO
+    dl[i] := INT_TO_DINT(16 - i) * 3;
+    rl[i] := INT_TO_REAL(i);
+    xs[i] := INT_TO_REAL(i);
+    ys[i] := INT_TO_REAL(i) * 2.0 + 1.0;
+  END_FOR;
+  FC421(n := 16, arr := dl);
+  FC422(n := 16, vmin := vmin, vmax := vmax, mean := mean, sdev := sdev, arr := rl);
+  FC81(n := 16, slope := slope, offset := offs, xs := xs, ys := ys);
+  FOR i := 0 TO 3 DO
+    tab[i, i] := dl[i];
+    tab[0, i] := dl[i + 4];
+  END_FOR;
+  FC426(table := tab, sums := sums);
+  FC67(year := year, month := mon, day := dayv);
+  FC65(year := year, month := mon, day := dayv, hour := 12, minute := 30, second := 0, stamp := stamp);
+  FC64(stamp := stamp, year := yr, month := mon, day := dayv, hour := hr, minute := mi, second := se);
+  crc := FC413(size := 32, buf := DB44.buf);
+  FC439(value := mean);
+  DB42.xs[sx] := slope;
+  DB42.ys[sx] := offs;
+  DB44.coef[sx] := FC438(x := mean) + FC49(x := vmin, y := vmax);
+  DB44.pos := yr + mon + dayv;
+  DB43.z[sx, sx] := sdev;
+  "StationDb".cells[1].drv.cmd.ramp := "StationDb".cells[1].drv.cmd.ramp;
+  IF ys[13] >= 268.1 THEN
+    IF "StationDb".cells[sx].drv.cmd.stop THEN
+      DB230.cells[3].drv.cmd.start := go;
+    END_IF;
+    DB42.count := DB230.cells[2].drv.cfg.poles;
+    DB230.cells[3].drv.sts.fault := FALSE;
+  END_IF;
+  DB42.count := mon;
+  IF NOT flags[27] THEN
+    IF DB230.rt[3].step >= 21 THEN
+      DB42.count := DB44.pos - 1;
+      DB42.count := hr;
+    ELSIF "StationDb".journal.sum.flags[sx] THEN
+      IF DB230.rt[3].par.lim.hi >= 211.3 THEN
+        DB230.cells[3].drv.sts.cur.alm.loAlm := NOT DB230.cells[2].slots[2].act;
+        DB230.cells[2].drv.sts.cur.alm.loAlm := NOT flags[sx];
+      END_IF;
+    ELSIF NOT "StationDb".cells[2].drv.sts.cur.alm.flag[0] THEN
+      xs[5] := vmax;
+      flags[hx] := TRUE;
+    END_IF;
+    "StationDb".cells[2].drv.sts.fault := "StationDb".journal.wr > 7;
+  ELSIF year = 34 THEN
+    flags[16] := go OR StationDb.journal.entries[2].lim.enabled;
+    "StationDb".journal.entries[3].stamp := WORD_TO_DWORD(DB230.rt[2].cmdWord);
+  ELSE
+    StationDb.cells[sx].slots[3].tag.code := "StationDb".cells[1].drv.sts.err;
+    DB230.cells[3].slots[4].act := NOT StationDb.cells[1].drv.cmd.reset;
+  END_IF;
+  DB230.cells[sx].dwl[sx] := WORD_TO_DWORD(DB230.rt[2].cmdWord);
+  dayv := 86;
+  DB230.cells[sx].drv.sts.fault := DB230.cells[3].drv.cmd.stop;
+  IF NOT "StationDb".cells[1].slots[4].act THEN
+    se := 27;
+    flags[0] := DB230.cells[1].drv.sts.cur.alm.flag[2] OR flags[8];
+  END_IF;
+  DB230.rt[1].dat[1, sx] := DB230.cells[1].slots[2].tag.txt[0];
+  sums[sx] := "StationDb".journal.entries[0].cnt.shf[2].bad;
+
+END_FUNCTION_BLOCK

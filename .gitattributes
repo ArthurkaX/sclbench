@@ -1,0 +1,8 @@
+* text=auto eol=lf
+# STEP 7 exports keep their own bytes (CRLF, Windows-1252)
+*.awl -text
+*.AWL -text
+*.scl -text
+*.SCL -text
+*.sdf -text
+*.SDF -text

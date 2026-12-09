@@ -1,0 +1,128 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='y'; Scl_SetOKFlag:='y'}
+// GOTO to a user label, REPEAT, WHILE, FOR with BY, EXIT, CONTINUE
+FUNCTION_BLOCK FB77
+VAR_INPUT
+  data : ARRAY[1..10] OF INT;
+  lim : INT := 100;
+END_VAR
+VAR_OUTPUT
+  sum : INT;
+  first_big : INT;
+  steps : INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+  j : INT;
+  k : INT;
+END_VAR
+LABEL
+  skip_rest;
+END_LABEL
+BEGIN
+  sum := 0;
+  first_big := 0;
+  FOR i := 1 TO 10 DO
+    IF data[i] < 0 THEN
+      CONTINUE;
+    END_IF;
+    IF data[i] > lim THEN
+      first_big := i;
+      EXIT;
+    END_IF;
+    sum := sum + data[i];
+  END_FOR;
+  FOR i := 10 TO 1 BY -3 DO
+    sum := sum + data[i] DIV 2;
+  END_FOR;
+  k := 0;
+  REPEAT
+    k := k + 1;
+    FOR j := 1 TO 3 DO
+      sum := sum + j;
+    END_FOR;
+  UNTIL k >= 3 OR sum > 1000
+  END_REPEAT;
+  steps := k;
+  i := 1;
+  WHILE i <= 10 DO
+    IF data[i] = 0 THEN
+      GOTO skip_rest;
+    END_IF;
+    steps := steps + 1;
+    i := i + 1;
+  END_WHILE;
+skip_rest:
+  sum := LIMIT(MN := -30000, IN := sum, MX := 30000);
+END_FUNCTION_BLOCK
+
+// REAL arithmetic with standard functions
+FUNCTION_BLOCK FB78
+VAR_INPUT
+  x : REAL;
+  y : REAL;
+  sel_hi : BOOL;
+END_VAR
+VAR_OUTPUT
+  r_abs : REAL;
+  r_sqrt : REAL;
+  r_exp : REAL;
+  r_ln : REAL;
+  r_lim : REAL;
+  r_mm : REAL;
+  r_sel : REAL;
+  r_pow : REAL;
+  n_round : INT;
+  n_trunc : DINT;
+END_VAR
+VAR_TEMP
+  ax : REAL;
+  d : DINT;
+END_VAR
+BEGIN
+  ax := ABS(x);
+  r_abs := ax;
+  r_sqrt := SQRT(ax);
+  r_exp := EXP(LIMIT(MN := -20.0, IN := x, MX := 20.0));
+  IF ax > 0.0 THEN
+    r_ln := LN(ax);
+  ELSE
+    r_ln := 0.0;
+  END_IF;
+  r_lim := LIMIT(MN := -10.0, IN := y, MX := 10.0);
+  r_mm := MAX(IN1 := MIN(IN1 := x, IN2 := y), IN2 := -1.0) + MIN(IN1 := MAX(IN1 := x, IN2 := y), IN2 := 1.0);
+  r_sel := SEL(G := sel_hi, IN0 := x, IN1 := y);
+  r_pow := SQR(x) + EXPD(0.5) - SIN(x) * COS(y);
+  d := ROUND(x);
+  n_round := DINT_TO_INT(d);
+  n_trunc := TRUNC(y);
+END_FUNCTION_BLOCK
+
+// absolute M flags MB200..MB249 and a call without arguments
+FUNCTION FC110 : VOID
+BEGIN
+  M220.0 := NOT M220.0;
+  M220.1 := M220.0 AND M200.0;
+  MB221 := BOOL_TO_BYTE(M220.0);
+  MW222 := INT_TO_WORD(DWORD_TO_INT(MD224) + 1);
+  IF M200.0 OR M201.0 THEN
+    M230.7 := TRUE;
+  END_IF;
+END_FUNCTION
+
+FUNCTION_BLOCK FB79
+VAR_INPUT
+  clear : BOOL;
+END_VAR
+VAR_OUTPUT
+  flags : BYTE;
+  any_flag : BOOL;
+END_VAR
+BEGIN
+  FC110();
+  IF clear THEN
+    M200.0 := FALSE;
+    M230.7 := FALSE;
+  END_IF;
+  flags := MB200;
+  any_flag := M200.0 OR M230.7 OR (MW222 <> W#16#0);
+END_FUNCTION_BLOCK

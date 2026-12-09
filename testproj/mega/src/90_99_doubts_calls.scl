@@ -1,0 +1,39 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC313 : VOID
+BEGIN
+  "LineMgr"."LineMgrDb"(enable := TRUE);
+  "DiagMgr"."DiagMgrDb"(req := FALSE);
+END_FUNCTION
+
+ORGANIZATION_BLOCK OB30
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  x : INT;
+  b : BOOL;
+  r : REAL;
+  w : WORD;
+  dd : DINT;
+  dw : DWORD;
+END_VAR
+BEGIN
+  FB315.DB317(no := 1, start := I64.0);
+  FB316.DB318(no := 2, start := I64.1);
+  FB148.DB320();
+  FB149.DB321(trig := I64.2, setp := 3);
+  FC190(x := 1);
+  x := FC191();
+  FC192(n := 12, w := W#16#0012, d := 12, r1 := x, r2 := w, r3 := dd, r4 := dw);
+  FC198();
+  FC313();
+END_ORGANIZATION_BLOCK

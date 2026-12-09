@@ -1,0 +1,130 @@
+// adapted from stkit/STOUT drive/STO_OnOff
+FUNCTION_BLOCK FB56
+VAR_INPUT
+  pv_val : REAL;
+  sp_val : REAL;
+  hyst : REAL := 1.0;
+  heating : BOOL := TRUE;
+  min_on : TIME := T#5S;
+  min_off : TIME := T#5S;
+END_VAR
+VAR_OUTPUT
+  y_on : BOOL;
+END_VAR
+VAR
+  want : BOOL;
+  hold_on : SFB4;
+  hold_off : SFB4;
+END_VAR
+VAR_TEMP
+  below : BOOL;
+  above : BOOL;
+END_VAR
+BEGIN
+  below := pv_val < sp_val - hyst;
+  above := pv_val > sp_val + hyst;
+  IF NOT heating THEN
+    below := pv_val > sp_val + hyst;
+    above := pv_val < sp_val - hyst;
+  END_IF;
+  hold_on(IN := y_on, PT := min_on);
+  hold_off(IN := NOT y_on, PT := min_off);
+  IF below THEN
+    want := TRUE;
+  ELSIF above THEN
+    want := FALSE;
+  END_IF;
+  IF want AND NOT y_on AND hold_off.Q THEN
+    y_on := TRUE;
+  ELSIF NOT want AND y_on AND hold_on.Q THEN
+    y_on := FALSE;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT drive/STO_PulseWidth
+FUNCTION_BLOCK FB57
+VAR_INPUT
+  y_in : REAL;
+  cycle_s : REAL;
+  period_s : REAL := 10.0;
+  enable : BOOL := TRUE;
+END_VAR
+VAR_OUTPUT
+  y_on : BOOL;
+  applied : REAL;
+END_VAR
+VAR
+  t_s : REAL;
+  on_s : REAL;
+  started : BOOL;
+END_VAR
+BEGIN
+  IF NOT enable OR cycle_s <= 0.0 THEN
+    y_on := FALSE;
+    applied := 0.0;
+    started := FALSE;
+    RETURN;
+  END_IF;
+  IF NOT started OR t_s >= period_s THEN
+    t_s := 0.0;
+    on_s := LIMIT(MN := 0.0, IN := y_in, MX := 100.0) / 100.0 * period_s;
+    applied := LIMIT(MN := 0.0, IN := y_in, MX := 100.0);
+    started := TRUE;
+  END_IF;
+  y_on := t_s < on_s;
+  t_s := t_s + cycle_s;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT drive/STO_SplitRange
+FUNCTION FC101 : VOID
+VAR_INPUT
+  y_in : REAL;
+  split : REAL;
+END_VAR
+VAR_OUTPUT
+  y_heat : REAL;
+  y_cool : REAL;
+END_VAR
+BEGIN
+  IF y_in < split THEN
+    y_heat := LIMIT(MN := 0.0, IN := (split - y_in) / split * 100.0, MX := 100.0);
+    y_cool := 0.0;
+  ELSE
+    y_heat := 0.0;
+    y_cool := LIMIT(MN := 0.0, IN := (y_in - split) / (100.0 - split) * 100.0, MX := 100.0);
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT drive/STO_StepDrive
+FUNCTION_BLOCK FB58
+VAR_INPUT
+  sp_val : REAL;
+  pos_fb : REAL;
+  deadband : REAL := 1.0;
+  pulse_t : TIME := T#500MS;
+  pause_t : TIME := T#1S;
+END_VAR
+VAR_OUTPUT
+  up : BOOL;
+  down : BOOL;
+END_VAR
+VAR
+  pulse : SFB3;
+  pause : SFB4;
+  go_up : BOOL;
+END_VAR
+VAR_TEMP
+  err_val : REAL;
+END_VAR
+BEGIN
+  err_val := sp_val - pos_fb;
+  IF NOT pulse.Q AND NOT pause.Q AND ABS(err_val) > deadband THEN
+    go_up := err_val > 0.0;
+    pulse(IN := TRUE, PT := pulse_t);
+  ELSE
+    pulse(IN := FALSE, PT := pulse_t);
+  END_IF;
+  pause(IN := pulse.Q, PT := pause_t);
+  up := pulse.Q AND go_up;
+  down := pulse.Q AND NOT go_up;
+END_FUNCTION_BLOCK

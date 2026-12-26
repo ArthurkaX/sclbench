@@ -1,0 +1,275 @@
+FUNCTION FC160 : INT
+VAR_INPUT
+  state : INT;
+  arg : INT;
+END_VAR
+VAR_TEMP
+  r : INT;
+END_VAR
+BEGIN
+  r := 0;
+  CASE state OF
+    0:
+      r := 10;
+    1:
+      r := arg + 1;
+    2:
+      r := arg * 2;
+      DB16.seq.cur := 3;
+    3:
+      IF arg > 5 THEN
+        r := 30;
+      ELSE
+        r := 31;
+      END_IF;
+    4:
+      r := -arg;
+    5:
+      DB63.ticks := DB63.ticks + 1;
+      r := DB63.ticks;
+    6:
+      r := arg MOD 7;
+    7:
+      r := arg DIV 3;
+    8:
+      DB16.seq.nxt := 0;
+      r := 80;
+    9:
+      r := FC142(x := arg, lo := 0, hi := 9);
+    10:
+      r := 100;
+  END_CASE;
+  FC160 := r;
+END_FUNCTION
+
+FUNCTION FC161 : INT
+CONST
+  CmdStop := 1;
+  CmdStart := 2;
+  CmdReset := 3;
+  CmdJog := 4;
+  CmdHome := 5;
+END_CONST
+VAR_INPUT
+  cmd : INT;
+  arg : INT;
+END_VAR
+VAR_TEMP
+  r : INT;
+END_VAR
+BEGIN
+  r := 0;
+  CASE cmd OF
+    CmdStop:
+      DB61.ints[0] := 0;
+    CmdStart:
+      DB61.ints[1] := DB61.ints[0] + arg;
+    CmdReset:
+      DB16.seq.hist[2] := arg;
+      r := 2;
+    CmdJog:
+      IF arg > 3 THEN
+        r := r + 1;
+      END_IF;
+    CmdHome:
+      DB61.ints[4] := 12;
+    6:
+      DB61.ints[5] := DB61.ints[4] + arg;
+    7:
+      DB16.seq.hist[6] := arg;
+      r := 6;
+    8:
+      IF arg > 7 THEN
+        r := r + 1;
+      END_IF;
+    9:
+      DB61.ints[8] := 24;
+    10..12:
+      DB61.ints[9] := DB61.ints[8] + arg;
+    13, 14:
+      DB16.seq.hist[0] := arg;
+      r := 10;
+    15:
+      IF arg > 11 THEN
+        r := r + 1;
+      END_IF;
+    16:
+      DB61.ints[12] := 36;
+    17..19:
+      DB61.ints[13] := DB61.ints[12] + arg;
+    20:
+      DB16.seq.hist[4] := arg;
+      r := 14;
+    21:
+      IF arg > 15 THEN
+        r := r + 1;
+      END_IF;
+    22, 23:
+      DB61.ints[16] := 48;
+    24:
+      DB61.ints[17] := DB61.ints[16] + arg;
+    25:
+      DB16.seq.hist[8] := arg;
+      r := 18;
+    26..27:
+      IF arg > 19 THEN
+        r := r + 1;
+      END_IF;
+    28:
+      DB61.ints[20] := 60;
+    29:
+      DB61.ints[21] := DB61.ints[20] + arg;
+    30:
+      DB16.seq.hist[2] := arg;
+      r := 22;
+    31..39:
+      IF arg > 23 THEN
+        r := r + 1;
+      END_IF;
+  ELSE
+    r := -1;
+  END_CASE;
+  FC161 := r;
+END_FUNCTION
+
+FUNCTION FC162 : INT
+VAR_INPUT
+  mode : INT;
+  lvl : REAL;
+END_VAR
+VAR_TEMP
+  r : INT;
+  s : STRING[8];
+END_VAR
+BEGIN
+  IF mode = 0 THEN
+    r := 1;
+  ELSIF mode = 1 THEN
+    r := 2;
+  ELSIF mode = 2 AND lvl > 10.0 THEN
+    r := 3;
+  ELSIF mode = 3 OR lvl < -1.0 THEN
+    r := 4;
+  ELSIF mode >= 4 AND mode <= 8 THEN
+    r := 5;
+  ELSIF mode <> 9 THEN
+    r := 6;
+  END_IF;
+  IF lvl > 90.0 THEN
+    r := r + 100;
+  ELSIF lvl > 70.0 THEN
+    r := r + 70;
+  ELSIF lvl > 50.0 THEN
+    r := r + 50;
+  ELSIF lvl > 30.0 THEN
+    r := r + 30;
+  ELSIF lvl > 10.0 THEN
+    r := r + 10;
+  ELSE
+    r := r - 1;
+  END_IF;
+  IF DB16.enabled THEN
+    r := r + 1;
+  END_IF;
+  IF r > 100 THEN
+    s := 'high';
+  ELSE
+    s := 'low';
+  END_IF;
+  DB11.line1 := s;
+  FC162 := r;
+END_FUNCTION
+
+FUNCTION FC163 : INT
+VAR_TEMP
+  i : INT;
+  j : INT;
+  k : INT;
+  n : INT;
+END_VAR
+BEGIN
+  n := 0;
+  FOR i := 1 TO 3 DO
+    IF DB1.stations[i].enabled THEN
+      FOR j := 1 TO 4 DO
+        CASE DB1.stations[i].drv[j].sts.cur.raw OF
+          0:
+            IF DB1.stations[i].drv[j].cmd.start THEN
+              k := 0;
+              WHILE k < 3 DO
+                IF DB1.stations[i].drv[j].sts.cur.alm.flag[k] THEN
+                  REPEAT
+                    n := n + 1;
+                  UNTIL n >= 5
+                  END_REPEAT;
+                ELSE
+                  n := n + 2;
+                END_IF;
+                k := k + 1;
+              END_WHILE;
+            END_IF;
+          1, 2:
+            n := n + 10;
+        END_CASE;
+      END_FOR;
+    END_IF;
+  END_FOR;
+  FC163 := n;
+END_FUNCTION
+
+FUNCTION FC164 : INT
+LABEL
+  Retry;
+END_LABEL
+VAR_TEMP
+  n : INT;
+END_VAR
+BEGIN
+  n := 0;
+Retry:
+  n := n + 1;
+  DB61.ints[10] := n;
+  IF n < 3 AND DB61.rc = 0 THEN
+    GOTO Retry;
+  END_IF;
+  FC164 := n;
+END_FUNCTION
+
+FUNCTION FC165 : BOOL
+VAR_INPUT
+  i : INT;
+END_VAR
+BEGIN
+  FC165 := FALSE;
+  IF i < 1 OR i > 16 THEN
+    RETURN;
+  END_IF;
+  IF NOT DB2.drives[i].sts.ready THEN
+    RETURN;
+  END_IF;
+  FC165 := DB2.drives[i].sts.running;
+END_FUNCTION
+
+FUNCTION FC166 : VOID
+VAR_INPUT
+  a : INT;
+  b : INT;
+  x : REAL;
+  y : REAL;
+  p : BOOL;
+  q : BOOL;
+  dd : DINT;
+END_VAR
+BEGIN
+  DB61.ints[20] := (a + b) * 2 - a DIV 3 MOD 5;
+  DB61.ints[21] := -a + b;
+  DB61.ints[22] := a / 2 - b MOD 4;
+  DB61.reals[10] := (x - y) / 2.0 + x * y;
+  DB61.reals[11] := -x;
+  DB10.bVal := (a > b) AND (x <= y) OR NOT p XOR q;
+  DB10.bVal := DB10.bVal OR (a <> b) OR (x >= y) OR (a < b) OR (a = b);
+  DB10.total := dd / 3 + INT_TO_DINT(a) - dd * 2;
+  DB61.bytes[20] := INT_TO_BYTE(a MOD 100);
+  DB61.raw[20] := INT_TO_WORD(a) AND W#16#00FF OR W#16#0100;
+  DB61.dwords[20] := DINT_TO_DWORD(dd) XOR DW#16#FFFF0000;
+END_FUNCTION

@@ -1,0 +1,608 @@
+//! The source a build writes for one block when no edit of it is in force, for
+//! `sclbench edit`: computed as `build` does ([`generated`], the whole
+//! program prepared and built), or read from a build already written
+//! ([`from_build`], no lift).
+
+use super::{
+    Built, COPY, Edits, LIBRARY, ORDER, PUT_BACK, Prepared, RECORD, REGENERATE, Stale, TextCache,
+    build_with_prepared, chosen, default_stl_sources, patch, prepare, stored_edits, wrap,
+};
+use crate::exit::Failure;
+use crate::project::{
+    platform::canonicalize,
+    rendered::{hash_of, io, plcs, read_record},
+    view::{PreparedLifted, ProgramView, ProjectView},
+};
+use sclbench_s7p::BlockType;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
+
+/// The source a build writes for one block without its own edit.
+pub struct Generated {
+    /// The block folder holding the block.
+    pub folder: String,
+    pub kind: BlockType,
+    /// The file name in the program's folder of the build.
+    pub file: String,
+    /// The text, LF line ends.
+    pub text: String,
+    /// Upper-case symbol -> block, as the build reads the program's symbols.
+    pub symbols: BTreeMap<String, String>,
+}
+
+/// A block `generated` found in one folder, with the source the build writes for it.
+struct Found {
+    folder: String,
+    kind: BlockType,
+    /// Compiled from its source for its users, the original put back after.
+    put_back: bool,
+    /// The file and its text, LF line ends; none for a block the build copies.
+    source: Option<(String, String)>,
+    symbols: BTreeMap<String, String>,
+}
+
+/// What the build of `path` writes for `block` when no edit of it is in force,
+/// for `sclbench edit`: refused for a block the build copies, as there is
+/// no source to edit (the lifter refuses it, or it is STL, an OB, a system
+/// block, a DB copied for its values). It prepares and builds the whole
+/// program as `build` does: a block's text depends on the others (the UDTs
+/// the calls show, the member names of the DBs passed whole, the names left
+/// out of a copied block, the cycles), so on a real upload it takes ~11 s; [`from_build`]
+/// reads a build already written instead.
+pub fn generated(
+    path: &Path,
+    folder: Option<&str>,
+    block: &str,
+    proposed: bool,
+) -> Result<Generated, Failure> {
+    Session::open(path, folder, proposed)?.generated(block)
+}
+
+/// The programs of a `.sclb` prepared once as `build` prepares them, for the
+/// questions `edit` asks of one block: its generated source, and what
+/// `build` would refuse with a new text of it.
+pub struct Session {
+    project: ProjectView,
+    folder: Option<String>,
+    /// The edits in force, by block folder.
+    edits: BTreeMap<String, Edits>,
+    /// By block folder and block, the copied blocks the build without that
+    /// block's own edit leaves stale (the other edits'): what
+    /// [`Session::generated`] built already.
+    before: BTreeMap<(String, String), Vec<Stale>>,
+    /// Build with `--stl-sources`: how the `.sclb`'s last build was made,
+    /// or the build folder a command reads.
+    stl_sources: bool,
+    /// The lifted blocks and refusals preparation read, by block folder.
+    lifted: BTreeMap<String, crate::project::view::PreparedLifted>,
+    /// The texts the first build of a block folder read, by block folder.
+    texts: BTreeMap<String, Option<TextCache>>,
+}
+
+impl Session {
+    pub fn open(path: &Path, folder: Option<&str>, proposed: bool) -> Result<Self, Failure> {
+        let path = &canonicalize(path).map_err(|e| io(path, e))?;
+        let stl_sources = default_stl_sources(path);
+        Self::open_with(path, folder, proposed, stl_sources)
+    }
+
+    /// [`Session::open`] with the mode a build folder was built in.
+    pub fn open_with(
+        path: &Path,
+        folder: Option<&str>,
+        proposed: bool,
+        stl_sources: bool,
+    ) -> Result<Self, Failure> {
+        let path = &canonicalize(path).map_err(|e| io(path, e))?;
+        let Prepared {
+            project, lifted, ..
+        } = prepare(path, folder, proposed, stl_sources)?;
+        Ok(Self {
+            project,
+            folder: folder.map(str::to_owned),
+            edits: stored_edits(path)?,
+            before: BTreeMap::new(),
+            stl_sources,
+            lifted,
+            texts: BTreeMap::new(),
+        })
+    }
+
+    /// The mode this session builds with (`--stl-sources`).
+    pub fn stl_sources(&self) -> bool {
+        self.stl_sources
+    }
+
+    /// The edits in force of program `id` but `block`'s own.
+    fn others(&self, id: &str, block: &str) -> Edits {
+        let mut others = self.edits.get(id).cloned().unwrap_or_default();
+        others.remove(block);
+        others
+    }
+
+    /// The declaration texts of program `folder`'s UDTs, the restored ones included:
+    /// what resolves UDT references in a DB text laid out for comparison.
+    pub fn udts(&self, folder: &str) -> BTreeMap<u16, String> {
+        self.project
+            .programs
+            .iter()
+            .find(|p| p.id() == folder)
+            .map(|p| p.all_udts())
+            .unwrap_or_default()
+    }
+
+    /// [`generated`] on the prepared programs.
+    pub fn generated(&mut self, block: &str) -> Result<Generated, Failure> {
+        let mut found = Vec::new();
+        for (_, program) in chosen(&self.project, self.folder.as_deref())? {
+            // a UDT the build writes from a DB's layout or from the calls is no
+            // block of the folder, and a source the build writes all the same
+            let kind = match program.entry(block) {
+                Some(entry) => entry.kind,
+                None if block.starts_with("UDT") => BlockType::Udt,
+                None => continue,
+            };
+            // the other blocks' edits in force, as `build` writes the block: an
+            // instance DB's values follow its FB's edited declarations
+            let mut edits = self.edits.get(program.id()).cloned().unwrap_or_default();
+            edits.remove(block);
+            let id = program.id().to_owned();
+            let (program, prepared) = prepared_program(&self.project, &self.lifted, &id)?;
+            let texts = self.texts.entry(id).or_default();
+            let built = build_with_prepared(program, &edits, self.stl_sources, prepared, texts);
+            // a DB compiled from its source only for the SCL naming it goes back
+            // as the original after: an edit of it would not stay
+            let put_back = built.puts_back(block);
+            let source = built.source_of(block).filter(|_| !put_back);
+            if program.entry(block).is_none() && source.is_none() {
+                continue;
+            }
+            let key = (program.id().to_owned(), block.to_owned());
+            self.before.insert(key, built.stale);
+            found.push(Found {
+                folder: program.id().to_owned(),
+                kind,
+                put_back,
+                source,
+                symbols: program.blocks_by_symbol(),
+            });
+        }
+        let Found {
+            folder,
+            kind,
+            put_back,
+            source,
+            symbols,
+        } = one(found, block)?;
+        let Some((file, text)) = source else {
+            return Err(Failure::input(not_editable(block, put_back)));
+        };
+        Ok(Generated {
+            folder,
+            kind,
+            file,
+            text,
+            symbols,
+        })
+    }
+
+    /// What `text` as the edit of `block` would do: the copied blocks it would
+    /// leave compiled against what it changes, and the build without it does
+    /// not (`build` refuses without `--allow-stale-callers` because of this
+    /// edit; those of the other edits in force are theirs), and the blocks a
+    /// patch compiling only it would generate first. `generated` is the
+    /// block's generated source, the edit's base.
+    pub fn candidate(
+        &mut self,
+        generated: &Generated,
+        block: &str,
+        text: &str,
+    ) -> Result<Candidate, Failure> {
+        let id = &generated.folder;
+        let key = (id.clone(), block.to_owned());
+        let before = self.before.remove(&key);
+        let mut edits = self.others(id, block);
+        let stl_sources = self.stl_sources;
+        let (program, prepared) = prepared_program(&self.project, &self.lifted, id)?;
+        let texts = self.texts.entry(id.clone()).or_default();
+        let before = match before {
+            Some(before) => before,
+            None => {
+                build_with_prepared(program, &edits, stl_sources, prepared.clone(), texts).stale
+            }
+        };
+        let candidate = sclbench_db::Edit {
+            id: 0,
+            folder: id.clone(),
+            block: block.to_owned(),
+            text: Some(text.to_owned()),
+            base: generated.text.clone(),
+            note: String::new(),
+            at: String::new(),
+        };
+        edits.insert(block.to_owned(), candidate);
+        let after = build_with_prepared(program, &edits, stl_sources, prepared, texts);
+        let call_error = after.call_refusal_of(block);
+        let first = after.generate_first(block);
+        let stale = after
+            .into_stale()
+            .into_iter()
+            .filter(|s| !before.contains(s));
+        Ok(Candidate {
+            stale: stale.collect(),
+            first,
+            call_error,
+        })
+    }
+
+    /// Whether `text` as the edit of `block` names a parameter a called
+    /// block, as this session builds, does not have.
+    pub fn call_error(
+        &mut self,
+        generated: &Generated,
+        block: &str,
+        text: &str,
+    ) -> Result<Option<String>, Failure> {
+        let id = &generated.folder;
+        let mut edits = self.others(id, block);
+        edits.insert(
+            block.to_owned(),
+            sclbench_db::Edit {
+                id: 0,
+                folder: id.clone(),
+                block: block.to_owned(),
+                text: Some(text.to_owned()),
+                base: generated.text.clone(),
+                note: String::new(),
+                at: String::new(),
+            },
+        );
+        let stl_sources = self.stl_sources;
+        let (program, prepared) = prepared_program(&self.project, &self.lifted, id)?;
+        let texts = self.texts.entry(id.clone()).or_default();
+        let after = build_with_prepared(program, &edits, stl_sources, prepared, texts);
+        Ok(after.call_refusal_of(block))
+    }
+}
+
+/// What a new text of a block does to the build, see [`Session::candidate`].
+pub struct Candidate {
+    pub stale: Vec<Stale>,
+    /// What a patch compiling only the block generates first, in the order
+    /// the build compiles them, and the instance DBs put back with them.
+    pub first: GenerateOrder,
+    /// The source names a parameter the called block, as this build
+    /// compiles it, does not have.
+    pub call_error: Option<String>,
+}
+
+/// The blocks a patch of one block generates first, and the put-back
+/// instance DBs that compile with them, each in compile order.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GenerateOrder {
+    pub generate_first: Vec<String>,
+    pub with_them: Vec<String>,
+}
+
+impl Built {
+    /// [`patch::generate_first`] for a patch compiling only `block`, the
+    /// blocks in the order of the build (an FB after the FBs it holds).
+    pub(super) fn generate_first(&self, block: &str) -> GenerateOrder {
+        let compiles = BTreeSet::from([block.to_owned()]);
+        let first =
+            patch::generate_first(&self.order, &self.regenerated, &self.put_back, &compiles);
+        GenerateOrder {
+            generate_first: self.in_order(|b| first.generated.contains(b)),
+            with_them: self.in_order(|b| first.back.iter().any(|x| x == b)),
+        }
+    }
+
+    fn in_order(&self, keep: impl Fn(&str) -> bool) -> Vec<String> {
+        (self.order.iter())
+            .filter(|i| keep(&i.block))
+            .map(|i| i.block.clone())
+            .collect()
+    }
+}
+
+/// Why `block` has no source to edit: the build copies it, or compiles it
+/// only for its users and puts the original back.
+fn not_editable(block: &str, put_back: bool) -> String {
+    match put_back {
+        true => format!(
+            "{block} compiles from its source only for the blocks naming it, and the import \
+             puts the original back after (a DB another package made, an F-DB): an edit of it \
+             would not reach the PLC"
+        ),
+        false => format!(
+            "{block} is copied as the project holds it (the lifter refuses it, or it is not \
+             SCL, an OB, a system block, a DB copied for its values): the build writes no \
+             source of it to edit"
+        ),
+    }
+}
+
+/// `text` as a build writes it, LF line ends: a line too long for STEP 7
+/// wrapped ([`wrap::crlf`]). An edit built is in the build in this form.
+pub fn as_written(text: &str) -> String {
+    wrap::crlf(text).replace("\r\n", "\n")
+}
+
+/// What the build in `dir` wrote for `block` (as [`generated`], without a
+/// lift): the build's record names this `.sclb` and the same `proposed`,
+/// `order.txt` gives the block a source of its own, and the file is as the
+/// build wrote it. A build that took an edit holds the edit's text: the
+/// caller takes the generated text from that edit's row. The build may be
+/// older than the names: the next build says so (an edit made over another
+/// generated text). `None` for a UDT the build copies: an unchanged one has a
+/// generated source the build wrote nowhere, which [`Session::generated`]
+/// gives (and refuses for a UDT copied for another reason).
+pub fn from_build(
+    path: &Path,
+    dir: &Path,
+    folder: Option<&str>,
+    block: &str,
+    proposed: bool,
+) -> Result<Option<Generated>, Failure> {
+    let path = &canonicalize(path).map_err(|e| io(path, e))?;
+    let record = dir.join(RECORD);
+    let text = fs::read_to_string(&record)
+        .map_err(|e| Failure::input(format!("{}: {e}: not a build", record.display())))?;
+    check_record(&text, path, proposed)
+        .map_err(|why| Failure::input(format!("{}: {why}", dir.display())))?;
+    let hashes = read_record(&text);
+    let project = super::super::context::open(path, false)?;
+    let mut found = Vec::new();
+    for (plc, program) in plcs(&project) {
+        if folder.is_some_and(|f| !program.id().eq_ignore_ascii_case(f)) {
+            continue;
+        }
+        let kind = match program.entry(block) {
+            Some(entry) => entry.kind,
+            // written by the build, not a block of the folder: in its order
+            None if block.starts_with("UDT") && written(dir, &plc, block) => BlockType::Udt,
+            None => continue,
+        };
+        found.push((
+            plc,
+            program.id().to_owned(),
+            kind,
+            program.blocks_by_symbol(),
+        ));
+    }
+    let (plc, folder, kind, symbols) = one(found, block)?;
+    let order = dir.join(&plc).join(ORDER);
+    let order = fs::read_to_string(&order).map_err(|e| io(&order, e))?;
+    let Some((file, put_back)) = order_line(&order, block) else {
+        return Err(Failure::input(format!(
+            "{block}: not in {plc}/{ORDER} of {}: a build of another project or before the \
+             block was there",
+            dir.display()
+        )));
+    };
+    let Some(file) = file.filter(|_| !put_back) else {
+        if kind == BlockType::Udt && !put_back {
+            return Ok(None);
+        }
+        return Err(Failure::input(not_editable(block, put_back)));
+    };
+    let at = dir.join(&plc).join(&file);
+    let bytes = fs::read(&at).map_err(|e| io(&at, e))?;
+    if hashes.get(&format!("{plc}/{file}")) != Some(&hash_of(&bytes)) {
+        return Err(Failure::input(format!(
+            "{}: not as the build wrote it (changed in place?): build again, or edit a copy",
+            at.display()
+        )));
+    }
+    Ok(Some(Generated {
+        folder,
+        kind,
+        file,
+        text: crate::text::read(&bytes).text,
+        symbols,
+    }))
+}
+
+/// Whether the build in `dir` compiles `block` from a source in folder `plc`.
+fn written(dir: &Path, plc: &str, block: &str) -> bool {
+    fs::read_to_string(dir.join(plc).join(ORDER))
+        .is_ok_and(|order| order_line(&order, block).is_some_and(|(file, _)| file.is_some()))
+}
+
+/// Whether a build's record is of the `.sclb` at `path`, built with or
+/// without the proposals as `proposed` asks.
+fn check_record(text: &str, path: &Path, proposed: bool) -> Result<(), String> {
+    let value = |key: &str| {
+        text.lines()
+            .take_while(|line| line.trim() != "[files]")
+            .find_map(|line| line.strip_prefix(key)?.trim_start().strip_prefix("= "))
+            .map(|v| v.trim().trim_matches('"').to_owned())
+    };
+    let built = value("project").unwrap_or_default();
+    let same = canonicalize(Path::new(&built)).is_ok_and(|built| built == path);
+    if !same {
+        return Err(format!("built from {built}, not from {}", path.display()));
+    }
+    let was = value("proposed").is_some_and(|v| v == "true");
+    match (was, proposed) {
+        (true, false) => Err("built with --proposed: give --proposed too".to_owned()),
+        (false, true) => Err("built without --proposed: leave --proposed out".to_owned()),
+        _ => Ok(()),
+    }
+}
+
+/// The block's line of an `order.txt`: its file when it compiles from its
+/// own source (none for a copy, a library block, a generated source), and
+/// whether its original goes back after. The last line of the block: an FB
+/// in a cycle compiles first from a stub of its declarations (`_decl.scl`,
+/// the lifted block's, which an edit does not change), its own source later.
+fn order_line(order: &str, block: &str) -> Option<(Option<String>, bool)> {
+    order.lines().rev().find_map(|line| {
+        let mut words = line.split('\t').map(str::trim);
+        if words.next()? != block {
+            return None;
+        }
+        let how = words.next()?;
+        let back = words.next() == Some(PUT_BACK);
+        let source = ![COPY, LIBRARY, REGENERATE].contains(&how);
+        Some((source.then(|| how.to_owned()), back))
+    })
+}
+
+/// Prepared program `id` with the lifted blocks its preparation read; a
+/// folder that was not prepared is the same missing-folder error as one the
+/// project does not hold.
+fn prepared_program<'a>(
+    project: &'a ProjectView,
+    lifted: &BTreeMap<String, PreparedLifted>,
+    id: &str,
+) -> Result<(&'a ProgramView, PreparedLifted), Failure> {
+    let missing = || Failure::input(format!("folder {id} not found"));
+    let program = (project.programs.iter())
+        .find(|p| p.id() == id)
+        .ok_or_else(missing)?;
+    let prepared = lifted.get(id).cloned().ok_or_else(missing)?;
+    Ok((program, prepared))
+}
+
+/// The one item found, or why not one.
+fn one<T>(mut found: Vec<T>, block: &str) -> Result<T, Failure> {
+    match (found.pop(), found.is_empty()) {
+        (None, _) => Err(Failure::input(format!("{block}: no such block"))),
+        (Some(item), true) => Ok(item),
+        (Some(_), false) => Err(Failure::input(format!(
+            "{block} is in several block folders: give --folder"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::build::{declared::Stale, stale_refusal, tests::blocks};
+    use crate::project::names::Names;
+    use crate::project::view::{Language, ProgramView};
+
+    #[test]
+    fn an_order_line_gives_the_blocks_own_source() {
+        let order = "SFB4\tlibrary\r\nUDT3\tudt3.awl\r\nFC2\tgenerate\r\nDB70\tdb70.awl\toriginal\r\n\
+                     FB10\tfb10_Pump_decl.scl\r\nDB10\tdb10.awl\r\nFB10\tfb10_Pump.scl\r\nOB1\tcopy\r\n";
+        // block, its file, put back after
+        let cases = [
+            ("FB10", Some((Some("fb10_Pump.scl"), false))),
+            ("UDT3", Some((Some("udt3.awl"), false))),
+            ("DB70", Some((Some("db70.awl"), true))),
+            ("OB1", Some((None, false))),
+            ("FC2", Some((None, false))),
+            ("SFB4", Some((None, false))),
+            ("FB1", None),
+        ];
+        for (block, want) in cases {
+            let got = order_line(order, block);
+            let got = got.as_ref().map(|(f, back)| (f.as_deref(), *back));
+            assert_eq!(got, want, "{block}");
+        }
+    }
+
+    #[test]
+    fn a_build_record_names_its_store_and_proposals() {
+        let dir = std::env::temp_dir().join(format!("sclb-gen-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let store = canonicalize(&dir).unwrap().join("plant.sclb");
+        fs::write(&store, b"").unwrap();
+        let record = |proposed: bool| {
+            format!(
+                "# Written by sclbench build\nproject = {:?}\nnames = \"ids:\"\nproposed = {proposed}\n\n[files]\n",
+                store.display().to_string()
+            )
+        };
+        let other = dir.join("other.sclb");
+        // record built with --proposed, store, --proposed asked, the refusal
+        let cases = [
+            (true, &store, true, None),
+            (false, &store, false, None),
+            (true, &store, false, Some("give --proposed too")),
+            (false, &store, true, Some("leave --proposed out")),
+            (false, &other, false, Some("not from")),
+        ];
+        for (built, path, asked, refusal) in cases {
+            let got = check_record(&record(built), path, asked);
+            match refusal {
+                None => assert_eq!(got, Ok(())),
+                Some(why) => assert!(got.as_ref().is_err_and(|e| e.contains(why)), "{got:?}"),
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The lifted blocks a session prepared are reused for its builds: an edit
+    /// adding a variable to an FB still lays its instance DB out again and still
+    /// leaves a copied instance DB stale (the callers' check).
+    #[test]
+    fn an_edit_of_declarations_changes_the_instance_db_and_callers_check_when_lifted_is_reused() {
+        let list = blocks();
+        let program = ProgramView::of_blocks(list.clone(), Names::default());
+        let mut prepared_view = ProgramView::of_blocks(list, Names::default());
+        let (_, _, prepared) = prepared_view.prepare_for_build(false);
+        let mut texts = None;
+        let plain =
+            build_with_prepared(&program, &Edits::new(), false, prepared.clone(), &mut texts);
+        let fb10 = plain.files["fb10.scl"].replace("\r\n", "\n");
+        let added = fb10
+            .replace("STAT5 : REAL := 3.25;", "STAT5 : INT := 3;")
+            .replace(
+                "  STAT6 : BOOL := TRUE;\n",
+                "  STAT6 : BOOL := TRUE;\n  Lead : INT;\n",
+            );
+        assert_ne!(added, fb10);
+        let edit = sclbench_db::Edit {
+            id: 1,
+            folder: "00000001".into(),
+            block: "FB10".into(),
+            text: Some(added),
+            base: String::new(),
+            note: String::new(),
+            at: String::new(),
+        };
+        let edits = Edits::from([("FB10".to_owned(), edit)]);
+        let after = build_with_prepared(&program, &edits, false, prepared, &mut texts);
+        let report = after.report("PLC").join("\n");
+        assert_ne!(
+            after.files["db15.awl"], plain.files["db15.awl"],
+            "{report}\nORDER:\n{}",
+            after.files[ORDER]
+        );
+        assert!(
+            report.contains(
+                "FB10\tthe edit changes its declarations: instance DBs DB15 written for them"
+            ),
+            "{report}"
+        );
+
+        let mut copied = blocks();
+        copied[2].language = Language::Other(34);
+        let program = ProgramView::of_blocks(copied.clone(), Names::default());
+        let mut prepared_view = ProgramView::of_blocks(copied, Names::default());
+        let (_, _, prepared) = prepared_view.prepare_for_build(false);
+        let mut texts = None;
+        let plain =
+            build_with_prepared(&program, &Edits::new(), false, prepared.clone(), &mut texts);
+        assert!(plain.stale.is_empty());
+        let after = build_with_prepared(&program, &edits, false, prepared, &mut texts);
+        let stale = Stale {
+            block: "FB10".to_owned(),
+            copied: vec!["DB15".to_owned()],
+            against: "its parameters or the variables of its instance DB".to_owned(),
+        };
+        assert!(after.stale.contains(&stale), "{:?}", after.stale);
+        let refusal = stale_refusal(&[("PLC".to_owned(), stale)]);
+        assert!(
+            refusal.contains("PLC\tFB10\tcopied DB15 compiled against")
+                && refusal.contains("--allow-stale-callers"),
+            "{refusal}"
+        );
+    }
+}

@@ -1,0 +1,103 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+DATA_BLOCK DB1
+UDT17
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB2
+  STRUCT
+    drives : ARRAY[1..16] OF UDT5;
+    count : INT := 16;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB4
+  STRUCT
+    sensors : ARRAY[1..24] OF UDT7;
+    scanIdx : INT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB5
+  STRUCT
+    rec : ARRAY[-2..5] OF UDT9;
+    active : INT := -2;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB7
+  STRUCT
+    buf : UDT13;
+    lastCode : WORD;
+    pending : INT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB10
+  STRUCT
+    iVal : INT := 100;
+    rVal : REAL := 2.5;
+    dVal : DINT := L#100000;
+    bVal : BOOL := TRUE;
+    wVal : WORD := W#16#00FF;
+    dwVal : DWORD := DW#16#DEAD0001;
+    byVal : BYTE := B#16#7F;
+    tmVal : TIME := T#1H30M;
+    tab : ARRAY[0..7] OF INT := 3(7), 2(0), 1, 2;
+    wts : ARRAY[1..4] OF REAL := 2(1.5), 2(-1.0);
+    hex : ARRAY[1..4] OF BYTE := 16#1, 16#2, 16#3, 16#4;
+    wlist : ARRAY[0..3] OF WORD := 16#1234, 16#00FF;
+    dl : ARRAY[1..4] OF DINT := L#1, 3(L#0);
+    total : DINT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB11
+  STRUCT
+    heading : STRING[30] := 'Plant line';
+    line1 : STRING[20];
+    last : STRING[12] := 'none';
+    chars : ARRAY[0..15] OF CHAR;
+    lbl : ARRAY[1..6] OF CHAR;
+    ch1 : CHAR := 'A';
+    pos : INT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB12
+  STRUCT
+    sc : UDT18;
+    stampDt : DATE_AND_TIME := DT#2024-01-15-08:30:00;
+    tmo : TIME := T#500MS;
+    s5v : S5TIME := S5T#2S;
+    dayv : DATE := D#2024-02-29;
+    todv : TIME_OF_DAY := TOD#12:30:00;
+    lastDt : DATE_AND_TIME;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB13
+  STRUCT
+    grid : UDT19;
+    flag2 : ARRAY[0..3, 0..3] OF BOOL;
+    real2 : ARRAY[1..2, 1..5] OF REAL;
+    dint2 : ARRAY[-1..1, 0..2] OF DINT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB17
+  STRUCT
+    ring : ARRAY[1..32] OF UDT10;
+    wr : INT := 1;
+    rd : INT := 1;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK

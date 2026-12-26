@@ -1,0 +1,100 @@
+DATA_BLOCK DB 3
+TITLE =
+VERSION : 0.1
+
+  STRUCT
+   valves : ARRAY  [0 .. 31 ] OF UDT 6;
+  END_STRUCT ;
+BEGIN
+   valves[0].swCnt := L#0;
+   valves[1].fbk.travel := T#3S;
+END_DATA_BLOCK
+
+DATA_BLOCK DB 6
+TITLE =
+VERSION : 0.1
+
+UDT 11
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB 8
+TITLE =
+VERSION : 0.1
+
+  STRUCT
+   stats : ARRAY  [0 .. 7 ] OF UDT 14;
+  END_STRUCT ;
+BEGIN
+   stats[0].minv := 0.000000e+000;
+   stats[0].maxv := 1.000000e+002;
+   stats[0].bucket.lim[1] := 10;
+   stats[0].bucket.lim[2] := 20;
+   stats[0].bucket.lim[3] := 40;
+   stats[0].bucket.lim[4] := 80;
+   stats[0].bucket.lim[5] := 160;
+   stats[1].bucket.lim[1] := 5;
+   stats[1].cnt[0] := L#7;
+END_DATA_BLOCK
+
+DATA_BLOCK DB 9
+TITLE =
+VERSION : 0.1
+
+  STRUCT
+   box : ARRAY  [0 .. 8 ] OF UDT 15;
+   comm : UDT 20;
+  END_STRUCT ;
+BEGIN
+   box[0].hdr.id := W#16#1;
+   box[0].data[0] := B#16#55;
+   comm.rx.hdr.kind := B#16#2;
+END_DATA_BLOCK
+
+DATA_BLOCK DB 14
+TITLE =
+VERSION : 0.1
+
+  STRUCT
+   gain : REAL := 1.500000e+000;
+   offs : REAL ;
+   limits : ARRAY  [1 .. 3 ] OF UDT 1;
+   names : STRUCT
+    shortId : INT := 7;
+    mask : WORD := W#16#FF00;
+    big : DWORD := DW#16#10000;
+    flag : ARRAY  [0 .. 7 ] OF BOOL ;
+   END_STRUCT ;
+  END_STRUCT ;
+BEGIN
+   limits[1].lo := 1.000000e+000;
+   limits[2].hi := 5.000000e+001;
+   limits[3].enabled := FALSE;
+   names.flag[3] := TRUE;
+END_DATA_BLOCK
+
+DATA_BLOCK DB 15
+TITLE =
+VERSION : 0.1
+
+  STRUCT
+   words : ARRAY  [0 .. 63 ] OF WORD ;
+   bytes : ARRAY  [0 .. 127 ] OF BYTE ;
+   dwords : ARRAY  [0 .. 15 ] OF DWORD ;
+   reals : ARRAY  [0 .. 15 ] OF REAL ;
+   ints : ARRAY  [1 .. 20 ] OF INT ;
+  END_STRUCT ;
+BEGIN
+   words[0] := W#16#1111;
+   ints[1] := 1;
+END_DATA_BLOCK
+
+DATA_BLOCK DB 16
+TITLE =
+VERSION : 0.1
+
+UDT 16
+BEGIN
+   no := 1;
+   enabled := TRUE;
+END_DATA_BLOCK

@@ -1,0 +1,125 @@
+// std function rows in this file: B-536
+// B-381 B-382 B-386 B-389 B-390 B-391 B-392 B-393 B-394 B-385 B-395 B-396 B-397 B-400 B-402 B-403 B-432 B-431 B-271 B-272
+// B-412 B-413 B-414 B-415 B-418 B-416 B-427 B-428 B-429 B-430 B-307 B-212
+// B-436 B-437 B-438 B-439 B-440 B-441 B-442 B-443 B-444 B-448 B-449 B-450 B-451 B-452
+// B-128 B-129
+{Scl_SetOKFlag:='y'}
+FUNCTION FC219 : VOID
+TITLE = 'block calls, EN/ENO and the OK flag'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk219
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL;
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  o : INT;
+  done : BOOL;
+END_VAR
+VAR_TEMP
+  x : INT; y : INT; z : INT; b : BOOL; w : WORD; rd : INT;
+  arr : ARRAY[1..4] OF INT;
+  arr2 : ARRAY[1..4] OF INT;
+  st : STRUCT a : INT; b : REAL; END_STRUCT;
+  u : UDT60;
+  u2 : UDT60;
+  sa : STRING[10];
+  dta : DATE_AND_TIME;
+  dtc : DATE_AND_TIME;
+END_VAR
+BEGIN
+dtc := DT#2020-01-01-00:00:00;
+// B-381 B-385 B-431
+FC211(inI := x, outI := y, ioI := z);
+// B-382
+x := FC212(inA := y, inB := 3);
+// B-386
+FC213();
+// B-389
+x := FC212(inA := FC212(inA := 1, inB := 2), inB := y);
+// B-390
+IF FC214(inA := x) THEN
+  o := 1;
+END_IF;
+// B-271
+x := 2 * FC212(inA := y, inB := z) + 1;
+// B-272
+IF FC212(inA := 1, inB := 2) > FC212(inA := 3, inB := 4) THEN
+  o := 2;
+END_IF;
+// B-391
+x := FC212(inA := y + z * 2, inB := 3);
+// B-392
+FC211(inI := 5, outI := y, ioI := z);
+// B-393
+x := FC212(inA := WORD_TO_INT(MW310), inB := WORD_TO_INT(DB200.DBW4));
+// B-394
+FC211(inI := DB200.cnt, outI := DB200.words[1], ioI := DB200.words[2]);
+// B-432
+FC211(inI := x, (* comment between arguments *) outI := y, ioI := z);
+// B-395 B-396
+FC216(inSt := st, inArr := arr, inS := 'text', inDt := dtc, inU := u, inTime := T#1S,
+       outS := sa, outDt := dta, ioArr := arr2, ioU := u2);
+// B-397 B-400 B-402 B-403
+FC217(pAny := DB200.words, pDb := DB200, pTmr := T59, pCnt := C34, o := w);
+// B-412
+FB201.DB202(in1 := 1, inB := go, inTime := T#1S, io := x);
+// B-413 B-212
+y := DB202.outV;
+b := DB202.q;
+// B-307
+DB202.in1 := 3;
+// B-414
+FB201.DB203();
+// B-415 B-418 B-416
+FB201.DB203(in1 := 4, io := x);
+// B-427 B-485
+SFB4.DB204(IN := go, PT := T#1S);
+b := DB204.Q;
+// B-428
+rd := SFC1(CDT := dta);
+// B-429
+SFC43();
+// B-430
+rd := SFC20(SRCBLK := DB200.words, DSTBLK := DB200.bytes);
+// B-442
+FC211(inI := x, outI := y, ioI := z);
+IF ENO THEN
+  o := 3;
+END_IF;
+// B-448
+FC211(EN := go, inI := x, outI := y, ioI := z);
+// B-449 B-443
+FB201.DB202(EN := go, in1 := 1, io := x);
+IF ENO THEN
+  o := 4;
+END_IF;
+// B-450 B-444
+rd := SFC1(EN := go, CDT := dta);
+IF ENO THEN
+  o := 5;
+END_IF;
+// B-439
+x := x + y;
+IF OK THEN
+  o := 6;
+END_IF;
+// B-437
+OK := TRUE;
+// B-438
+FC211(inI := x, outI := y, ioI := z);
+OK := ENO;
+// B-436
+IF NOT OK THEN
+  o := 7;
+END_IF;
+// B-440
+IF NOT go THEN
+  OK := FALSE;
+  RETURN;
+END_IF;
+// B-441
+done := OK;
+END_FUNCTION

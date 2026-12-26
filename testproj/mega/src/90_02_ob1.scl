@@ -1,0 +1,86 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+ORGANIZATION_BLOCK OB1
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  wtmp : WORD;
+  rtmp : REAL;
+  ftmp : BOOL;
+  itmp : INT;
+  btmp : BOOL;
+END_VAR
+BEGIN
+  DB63.ticks := info.PREV_CYCLE;
+  DB63.runSecs := DB63.runSecs + 1;
+  itmp := info.MAX_CYCLE;
+
+  // plant managers: call forms by number, by quoted symbols, by unquoted symbols
+  FB108.DB300(enable := NOT I64.1);
+  Q64.3 := DB300.running;
+  "DiagMgr"."DiagMgrDb"(req := "ModeSwitch");
+  Q64.4 := "DiagMgrDb".alive;
+
+  // device blocks of the dev part
+  Motor.InstMotor(run_cmd := "CellStart1", permit := TRUE, run_fb := I64.5, overload := I64.6, cycle_s := 0.1, fb_time := T#2S, reset := "CellStop1");
+  FB53.DB151(demand := WORD_TO_INT(IW66) MOD 4, cycle_s := 0.1, fbk1 := I64.0, fbk2 := I64.1, fbk3 := I64.2);
+  FB54.DB152(start := I64.7, target := 20.0, flow := DB51.scaled, cycle_s := 0.1, slow_at := 0.9, max_s := 60.0, reset := "CellStop2");
+  FB55.DB153(sp_val := DB50.setpoint, pv_val := DB51.scaled, cycle_s := 0.1, manual := FALSE, man_out := 0.0, enable := "ModeSwitch", par := DB50.gains);
+  OnOffCtrl.InstOnOffCtrl(pv_val := DB51.scaled, sp_val := DB50.setpoint, hyst := 1.0, heating := TRUE, min_on := T#5S, min_off := T#5S);
+  FB57.DB155(y_in := DB153.y_out, cycle_s := 0.1, period_s := 10.0, enable := TRUE);
+  FB58.DB156(sp_val := DB50.setpoint, pos_fb := DB51.scaled, deadband := 1.0, pulse_t := T#500MS, pause_t := T#1S);
+  FB59.DB157(start := "CellStart1", step_ok := DB156.up, abort := "CellStop1", cycle_s := 0.1);
+  "DrumSeq"."InstDrumSeq"(run := I64.4, cycle_s := 0.1, tab := DB50.drum);
+  FB61.DB159(start := "CellStart2", stop := "CellStop2", hold := FALSE, fault_in := Q64.2, reset := "CellStop1", cycle_s := 0.1, clean := FALSE);
+  FB62.DB160(raw := WORD_TO_INT(IW66), lo_eng := 0.0, hi_eng := 100.0, filt_s := 1.0, cycle_s := 0.1);
+  FB63.DB161(value := DB160.value, hh := 90.0, hi := 80.0, lo := 20.0, ll := 10.0, hyst := 1.0, delay := T#3S);
+  FB64.DB162(flow := DB160.value, cycle_s := 0.1, reset := FALSE);
+  FB65.DB163(pulse := I64.6, cycle_s := 0.1, window_s := 10.0, per_unit := 100.0);
+  FB66.DB164(run := DB157.busy, cycle_s := 0.1, prof := DB50.prof);
+  FB68.DB165(eye := I64.5, belt_run := I64.7, lim := T#5S, reset := FALSE);
+  FB69.DB166(beat := DB52.beat, timeout := T#3S);
+  FB70.DB167(go := "CellStart1", pt := T#2S);
+  FB72.DB168(up := I64.6, down := I64.7, load := FALSE, rst := "CellStop1");
+  FB76.DB169(go := DB167.q_on);
+  FB51.DB309(open_cmd := DB167.q_pulse, open_fb := I64.5, closed_fb := I64.6, cycle_s := 0.1, travel_s := 10.0, reset := FALSE);
+  FB52.DB310(start_req := DB152.valve_fast, cycle_s := 0.1, window_s := 3600.0, max_starts := 4);
+  FB71.DB311(start := "CellStart2", rst := FALSE, tv := T#2S);
+  FB73.DB312(a := T#5S, b := T#1S, scale := 2);
+  FB78.DB314(x := DB51.scaled, y := 2.5, sel_hi := I64.4);
+  FB79.DB315(clear := "CellStop2");
+  MB401 := DB315.flags;
+
+  // library and Berger blocks
+  FB4.DB307(x := DB160.value, rise := 5.0, fall := 5.0, dtime := 0.1);
+  FB11.DB308(clk := "CellStart1", reset := "CellStop1");
+  FB203.DB304(go := I64.4, dn := I64.5, rst := FALSE, ld := FALSE, pt := T#3S, pv := 10);
+
+  // station layer blocks
+  StationLayer.StationLayerDb(start := "CellStart1", stop := "CellStop1", spSet := 60.0);
+  FB321.DB306(go := "CellStart2", rst := "CellStop2", x := DB160.value);
+
+  // station layer functions
+  FC300(id := 1, cell := DB231);
+  DB230.selNo := FC301(upTo := 3, cell := DB230.cells[2]);
+  ftmp := FC302(st := DB230.selNo);
+  rtmp := FC303(st := DB230.selNo);
+  FC304(rowSel := DB230.selNo);
+  FC305(no := DB230.selNo, rt := DB230.rt[1]);
+  itmp := FC306(mode := DB230.selNo, lvl := rtmp, cell := DB230.cells[1]);
+  itmp := itmp + FC307(mode := DB230.selNo, lvl := rtmp, cell := DB230.cells[2]);
+  itmp := itmp + FC308(pick := DB230.selNo, cell := DB230.cells[3]);
+  itmp := itmp + FC309(pick := DB230.selNo + 3, cell := DB230.cells[1]);
+  itmp := itmp + FC310(pick := DB230.selNo + 6, cell := DB230.cells[2]);
+  FC311(no := DB230.selNo, val := rtmp, wd := wtmp, result := rtmp, flag := btmp);
+  DB230.journal.sum.flags[0] := ftmp AND btmp;
+  MW402 := INT_TO_WORD(itmp);
+END_ORGANIZATION_BLOCK

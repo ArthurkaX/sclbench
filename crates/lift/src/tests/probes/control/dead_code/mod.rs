@@ -1,0 +1,23 @@
+mod dead_branch_checks;
+mod dead_checked_index;
+mod dead_copies_in;
+mod dead_element_index;
+mod dead_scratch_folds;
+mod folded_case_exits;
+mod folded_exit_last_arm;
+mod folds_after_anchored;
+mod orphan_looks_past_its_elsewhere;
+mod return_landing_folds;
+mod returned_dead_checks;
+
+pub(in crate::tests) use dead_branch_checks::*;
+pub(in crate::tests) use dead_checked_index::*;
+pub(in crate::tests) use dead_copies_in::*;
+pub(in crate::tests) use dead_element_index::*;
+pub(in crate::tests) use dead_scratch_folds::*;
+pub(in crate::tests) use folded_case_exits::*;
+pub(in crate::tests) use folded_exit_last_arm::*;
+pub(in crate::tests) use folds_after_anchored::*;
+pub(in crate::tests) use orphan_looks_past_its_elsewhere::*;
+pub(in crate::tests) use return_landing_folds::*;
+pub(in crate::tests) use returned_dead_checks::*;

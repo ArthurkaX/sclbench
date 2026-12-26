@@ -1,0 +1,224 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// std function rows in this file: B-457 B-458 B-459 B-460 B-461 B-471 B-472 B-473 B-486 B-487 B-488 B-489 B-490 B-491 B-492 B-493 B-494 B-495 B-496 B-497 B-498 B-499 B-504 B-505 B-506 B-507 B-508
+// B-509 B-513 B-514 B-515 B-516 B-517 B-518 B-520 B-521 B-522 B-523 B-524 B-525 B-526 B-528 B-530 B-531 B-532 B-533 B-534 B-536 B-537 B-538 B-539 B-540 B-541 B-542 B-543 B-544 B-545 B-546 B-547 B-548
+// B-549 B-550 B-553 B-554 B-555 B-556 B-557 B-558 B-559 B-560 B-561 B-563 B-564 B-565 B-568 B-571 B-581 B-582 B-583 B-584 B-585 B-586 B-587 B-588 B-589 B-590 B-591 B-592 B-593 B-594 B-595 B-596 B-597
+// B-598 B-599 B-600 B-601 B-602 B-603 B-604 B-605 B-606 B-607 B-608 B-609 B-613 B-614 B-615 B-616 B-617 B-618 B-619 B-620 B-621 B-622 B-623 B-624 B-627
+// B-192 B-193
+FUNCTION FC220 : VOID
+TITLE = 'S5 timers and counters'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk220
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL; rst : BOOL; tv : S5TIME; pv : WORD;
+END_VAR
+VAR_OUTPUT
+  q : BOOL; bi : WORD; cv : WORD; qc : BOOL;
+END_VAR
+VAR_TEMP
+  cur : S5TIME; cnt : WORD;
+END_VAR
+BEGIN
+// function value of a timer is the remaining time (S5TIME), of a counter the BCD value (WORD)
+cur := S_PULSE(T_NO := T50, S := go, TV := tv, R := rst, BI := bi, Q := q);
+cur := S_PEXT(T_NO := T51, S := go, TV := tv, R := rst, BI := bi, Q := q);
+cur := S_ODT(T_NO := T52, S := go, TV := T#5S, R := rst, BI := bi, Q := q);
+cur := S_ODTS(T_NO := T53, S := go, TV := tv, R := rst, Q := q);
+cur := S_OFFDT(T_NO := T54, S := go, TV := tv, R := rst, Q := q);
+cnt := S_CU(C_NO := C30, CU := go, S := rst, PV := pv, R := rst, CV := cv, Q := qc);
+cnt := S_CD(C_NO := C31, CD := go, S := rst, PV := pv, R := rst, CV := cv, Q := qc);
+cnt := S_CUD(C_NO := C32, CU := go, CD := rst, S := rst, PV := pv, R := rst, CV := cv, Q := qc);
+END_FUNCTION
+
+FUNCTION FC221 : VOID
+TITLE = 'math, rounding, shift and rotate'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk221
+VERSION : '0.1'
+VAR_INPUT
+  r : REAL; i : INT; d : DINT; w : WORD; dw : DWORD; y : BYTE; n : INT;
+END_VAR
+VAR_OUTPUT
+  qR : REAL; oI : INT; oD : DINT; oW : WORD; oDw : DWORD; oY : BYTE;
+END_VAR
+BEGIN
+qR := SIN(r);
+qR := COS(r);
+qR := TAN(r);
+qR := ASIN(r);
+qR := ACOS(r);
+qR := ATAN(r);
+qR := EXP(r);
+qR := EXPD(r);
+qR := LN(r);
+qR := LOG(r);
+qR := SQR(r);
+qR := SQRT(r);
+qR := ABS(r);
+oI := ABS(i);
+oD := ABS(d);
+oD := TRUNC(r);
+oD := ROUND(r);
+oW := SHL(IN := w, N := n);
+oW := SHR(IN := w, N := 3);
+oDw := SHL(IN := dw, N := n);
+oDw := ROL(IN := dw, N := n);
+oDw := ROR(IN := dw, N := 2);
+oY := SHL(IN := y, N := n);
+oY := SHR(IN := y, N := 1);
+END_FUNCTION
+
+FUNCTION FC222 : VOID
+TITLE = 'explicit conversions'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk222
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL; y : BYTE; c : CHAR; w : WORD; dw : DWORD; i : INT; d : DINT; r : REAL;
+  t : TIME; dte : DATE; td : TIME_OF_DAY; str : STRING[10];
+END_VAR
+VAR_OUTPUT
+  qB : BOOL; oY : BYTE; oC : CHAR; oW : WORD; oDw : DWORD; oI : INT; oD : DINT; qR : REAL;
+  oT : TIME; oDt : DATE; oTd : TIME_OF_DAY; oS : STRING[10];
+END_VAR
+VAR_TEMP
+  str_c : STRING[10];
+END_VAR
+BEGIN
+  // an FC's STRING/DT input passes on only through a copy (mega4 probe6)
+  str_c := str;
+oD := INT_TO_DINT(i);
+qR := INT_TO_REAL(i);
+oW := INT_TO_WORD(i);
+qR := DINT_TO_REAL(d);
+oI := DINT_TO_INT(d);
+oI := REAL_TO_INT(r);
+oD := REAL_TO_DINT(r);
+oI := WORD_TO_INT(w);
+oD := WORD_TO_DINT(w);
+oD := DWORD_TO_DINT(dw);
+oC := BYTE_TO_CHAR(y);
+oY := CHAR_TO_BYTE(c);
+oY := BOOL_TO_BYTE(b);
+oW := BOOL_TO_WORD(b);
+oDw := BOOL_TO_DWORD(b);
+oC := INT_TO_CHAR(i);
+qB := WORD_TO_BOOL(w);
+qB := BYTE_TO_BOOL(y);
+oDw := DINT_TO_DWORD(d);
+qR := DWORD_TO_REAL(dw);
+oD := TIME_TO_DINT(t);
+oT := DINT_TO_TIME(d);
+oD := DATE_TO_DINT(dte);
+oDt := DINT_TO_DATE(d);
+oD := TOD_TO_DINT(td);
+oTd := DINT_TO_TOD(d);
+oW := DWORD_TO_WORD(dw);
+oY := WORD_TO_BYTE(w);
+oY := INT_TO_BYTE(i);
+oI := BYTE_TO_INT(y);
+oDw := REAL_TO_DWORD(r);
+oDw := INT_TO_DWORD(i);
+oI := CHAR_TO_INT(c);
+oW := DINT_TO_WORD(d);
+oI := DWORD_TO_INT(dw);
+qB := DWORD_TO_BOOL(dw);
+oY := DWORD_TO_BYTE(dw);
+oC := STRING_TO_CHAR(str_c);
+oS := CHAR_TO_STRING(c);
+oW := BYTE_TO_WORD(y);
+oDw := BYTE_TO_DWORD(y);
+oDw := WORD_TO_DWORD(w);
+END_FUNCTION
+
+FUNCTION FC223 : VOID
+TITLE = 'IEC string, date and numeric functions'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk223
+VERSION : '0.1'
+VAR_INPUT
+  s1 : STRING[20]; s2 : STRING[20]; i : INT; d : DINT; r : REAL; b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oS : STRING[40]; oI : INT; oD : DINT; qR : REAL; qB : BOOL;
+END_VAR
+VAR_TEMP
+  s1_c : STRING[20];
+  s2_c : STRING[20];
+  res_s : STRING[40];
+END_VAR
+BEGIN
+  // an FC's STRING/DT input passes on only through a copy (mega4 probe6)
+  s1_c := s1;
+  s2_c := s2;
+oI := LEN(s1_c);
+oI := FIND(IN1 := s1_c, IN2 := s2_c);
+// a STRING result reaches an FC's output only through a temp (mega8)
+res_s := LEFT(IN := s1_c, L := 3);
+res_s := RIGHT(IN := s1_c, L := 3);
+res_s := MID(IN := s1_c, L := 2, P := 2);
+res_s := CONCAT(IN1 := s1_c, IN2 := s2_c);
+res_s := INSERT(IN1 := s1_c, IN2 := s2_c, P := 2);
+oS := res_s;
+res_s := DELETE(IN := s1_c, L := 1, P := 2);
+res_s := REPLACE(IN1 := s1_c, IN2 := s2_c, L := 1, P := 2);
+res_s := I_STRNG(i);
+res_s := DI_STRNG(d);
+res_s := R_STRNG(r);
+oS := res_s;
+oI := STRNG_I(s1_c);
+oD := STRNG_DI(s1_c);
+qR := STRNG_R(s1_c);
+qB := EQ_STRNG(S1 := s1_c, S2 := s2_c);
+qB := NE_STRNG(S1 := s1_c, S2 := s2_c);
+qB := GT_STRNG(S1 := s1_c, S2 := s2_c);
+qB := GE_STRNG(S1 := s1_c, S2 := s2_c);
+qB := LT_STRNG(S1 := s1_c, S2 := s2_c);
+qB := LE_STRNG(S1 := s1_c, S2 := s2_c);
+oI := LIMIT(MN := 0, IN := i, MX := 100);
+oI := MAX(IN1 := i, IN2 := 5);
+oI := MIN(IN1 := i, IN2 := 5);
+oI := SEL(G := b, IN0 := i, IN1 := 7);
+qR := LIMIT(MN := 0.0, IN := r, MX := 1.0);
+qR := MAX(IN1 := r, IN2 := 0.5);
+qR := MIN(IN1 := r, IN2 := 0.5);
+END_FUNCTION
+
+// B-478 B-479 B-480 B-481 B-482 B-483
+FUNCTION_BLOCK FB203
+TITLE = 'IEC timers and counters as multi-instances'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk203
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL; dn : BOOL; rst : BOOL; ld : BOOL; pt : TIME; pv : INT;
+END_VAR
+VAR_OUTPUT
+  q : BOOL; qd : BOOL; qu : BOOL; cv : INT; et : TIME;
+END_VAR
+VAR
+  iTp : SFB3;
+  iTon : SFB4;
+  iTof : SFB5;
+  iCtu : SFB0;
+  iCtd : SFB1;
+  iCtud : SFB2;
+END_VAR
+BEGIN
+iTp(IN := go, PT := pt);
+iTon(IN := go, PT := pt);
+iTof(IN := go, PT := pt);
+iCtu(CU := go, R := rst, PV := pv);
+iCtd(CD := go, LOAD := ld, PV := pv);
+iCtud(CU := go, CD := dn, R := rst, LOAD := ld, PV := pv);
+q := iTp.Q OR iTon.Q OR iTof.Q;
+qd := iCtd.Q;
+qu := iCtud.QU AND iCtu.Q;
+cv := iCtu.CV + iCtd.CV + iCtud.CV;
+et := iTp.ET;
+END_FUNCTION_BLOCK

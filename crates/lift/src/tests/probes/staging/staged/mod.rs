@@ -1,0 +1,23 @@
+mod staged_db_folds;
+mod staged_fold;
+mod staged_folds;
+mod staged_index_folds;
+mod staged_left;
+mod staged_shifts;
+mod staged_temp;
+mod temp_folds;
+mod temp_self_operations;
+mod twice_staged_word_sinks;
+mod unnamed_stagings;
+
+pub(in crate::tests) use staged_db_folds::*;
+pub(in crate::tests) use staged_fold::*;
+pub(in crate::tests) use staged_folds::*;
+pub(in crate::tests) use staged_index_folds::*;
+pub(in crate::tests) use staged_left::*;
+pub(in crate::tests) use staged_shifts::*;
+pub(in crate::tests) use staged_temp::*;
+pub(in crate::tests) use temp_folds::*;
+pub(in crate::tests) use temp_self_operations::*;
+pub(in crate::tests) use twice_staged_word_sinks::*;
+pub(in crate::tests) use unnamed_stagings::*;

@@ -1,0 +1,309 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC60 : BOOL
+VAR_INPUT
+  year : INT;
+END_VAR
+BEGIN
+  FC60 := (((year MOD 4) = 0) AND ((year MOD 100) <> 0)) OR ((year MOD 400) = 0);
+END_FUNCTION
+
+FUNCTION FC61 : INT
+VAR_INPUT
+  year : INT;
+  month : INT;
+END_VAR
+BEGIN
+  CASE month OF
+    1, 3, 5, 7, 8, 10, 12:
+      FC61 := 31;
+    4, 6, 9, 11:
+      FC61 := 30;
+    2:
+      IF FC60(year) THEN
+        FC61 := 29;
+      ELSE
+        FC61 := 28;
+      END_IF;
+    ELSE
+      FC61 := 0;
+  END_CASE;
+END_FUNCTION
+
+FUNCTION FC62 : INT
+VAR_INPUT
+  year : INT;
+  month : INT;
+  day : INT;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  total : INT;
+END_VAR
+BEGIN
+  total := day;
+  FOR idx := 1 TO month - 1 DO
+    total := total + FC61(year := year, month := idx);
+  END_FOR;
+  FC62 := total;
+END_FUNCTION
+
+// Day of the week, 0 = Sunday
+FUNCTION FC63 : INT
+VAR_INPUT
+  year : INT;
+  month : INT;
+  day : INT;
+END_VAR
+VAR_TEMP
+  yy : INT;
+  offs : INT;
+END_VAR
+BEGIN
+  CASE month OF
+    1, 5:
+      offs := 0;
+    2, 6:
+      offs := 3;
+    3, 11:
+      offs := 2;
+    4, 7:
+      offs := 5;
+    8:
+      offs := 1;
+    9, 12:
+      offs := 6;
+    10:
+      offs := 4;
+    ELSE
+      offs := 0;
+  END_CASE;
+  yy := year;
+  IF month < 3 THEN
+    yy := yy - 1;
+  END_IF;
+  FC63 := (yy + yy DIV 4 - yy DIV 100 + yy DIV 400 + offs + day) MOD 7;
+END_FUNCTION
+
+// DATE_AND_TIME is BCD in 8 bytes: year, month, day, hour, minute, second, ms, ms+weekday
+FUNCTION FC64 : VOID
+VAR_INPUT
+  stamp : DATE_AND_TIME;
+END_VAR
+VAR_OUTPUT
+  year : INT;
+  month : INT;
+  day : INT;
+  hour : INT;
+  minute : INT;
+  second : INT;
+END_VAR
+VAR_TEMP
+  copy : DATE_AND_TIME;
+  v AT copy : ARRAY[0..7] OF BYTE;
+  yy : INT;
+END_VAR
+BEGIN
+  copy := stamp;
+  yy := BCD_TO_INT(BYTE_TO_WORD(v[0]));
+  IF yy < 90 THEN
+    year := 2000 + yy;
+  ELSE
+    year := 1900 + yy;
+  END_IF;
+  month := BCD_TO_INT(BYTE_TO_WORD(v[1]));
+  day := BCD_TO_INT(BYTE_TO_WORD(v[2]));
+  hour := BCD_TO_INT(BYTE_TO_WORD(v[3]));
+  minute := BCD_TO_INT(BYTE_TO_WORD(v[4]));
+  second := BCD_TO_INT(BYTE_TO_WORD(v[5]));
+END_FUNCTION
+
+FUNCTION FC65 : VOID
+VAR_INPUT
+  year : INT;
+  month : INT;
+  day : INT;
+  hour : INT;
+  minute : INT;
+  second : INT;
+END_VAR
+VAR_OUTPUT
+  stamp : DATE_AND_TIME;
+END_VAR
+VAR_TEMP
+  res : DATE_AND_TIME;
+  v AT res : ARRAY[0..7] OF BYTE;
+  bcd : WORD;
+  dow : INT;
+END_VAR
+BEGIN
+  bcd := INT_TO_BCD(year MOD 100);
+  v[0] := WORD_TO_BYTE(bcd);
+  bcd := INT_TO_BCD(month);
+  v[1] := WORD_TO_BYTE(bcd);
+  bcd := INT_TO_BCD(day);
+  v[2] := WORD_TO_BYTE(bcd);
+  bcd := INT_TO_BCD(hour);
+  v[3] := WORD_TO_BYTE(bcd);
+  bcd := INT_TO_BCD(minute);
+  v[4] := WORD_TO_BYTE(bcd);
+  bcd := INT_TO_BCD(second);
+  v[5] := WORD_TO_BYTE(bcd);
+  v[6] := B#16#0;
+  dow := FC63(year := year, month := month, day := day);
+  bcd := INT_TO_BCD(dow + 1);
+  v[7] := WORD_TO_BYTE(bcd);
+  stamp := res;
+END_FUNCTION
+
+// ISO 8601 week number
+FUNCTION FC66 : INT
+VAR_INPUT
+  year : INT;
+  month : INT;
+  day : INT;
+END_VAR
+VAR_TEMP
+  doy : INT;
+  isowd : INT;
+  week : INT;
+  yprev : INT;
+  pcur : INT;
+  pprev : INT;
+END_VAR
+BEGIN
+  doy := FC62(year := year, month := month, day := day);
+  isowd := (FC63(year := year, month := month, day := day) + 6) MOD 7 + 1;
+  week := (doy - isowd + 10) DIV 7;
+  yprev := year - 1;
+  pcur := (year + year DIV 4 - year DIV 100 + year DIV 400) MOD 7;
+  pprev := (yprev + yprev DIV 4 - yprev DIV 100 + yprev DIV 400) MOD 7;
+  IF week < 1 THEN
+    IF pprev = 3 THEN
+      week := 53;
+    ELSE
+      week := 52;
+    END_IF;
+  ELSIF week = 53 THEN
+    IF NOT ((pcur = 4) OR (pprev = 3)) THEN
+      week := 1;
+    END_IF;
+  END_IF;
+  FC66 := week;
+END_FUNCTION
+
+// Easter Sunday of a Gregorian year (anonymous algorithm)
+FUNCTION FC67 : VOID
+VAR_INPUT
+  year : INT;
+END_VAR
+VAR_OUTPUT
+  month : INT;
+  day : INT;
+END_VAR
+VAR_TEMP
+  ea : INT;
+  eb : INT;
+  ec : INT;
+  ed : INT;
+  ee : INT;
+  ef : INT;
+  eg : INT;
+  eh : INT;
+  ei : INT;
+  ek : INT;
+  el : INT;
+  em : INT;
+END_VAR
+BEGIN
+  ea := year MOD 19;
+  eb := year DIV 100;
+  ec := year MOD 100;
+  ed := eb DIV 4;
+  ee := eb MOD 4;
+  ef := (eb + 8) DIV 25;
+  eg := (eb - ef + 1) DIV 3;
+  eh := (19 * ea + eb - ed - eg + 15) MOD 30;
+  ei := ec DIV 4;
+  ek := ec MOD 4;
+  el := (32 + 2 * ee + 2 * ei - eh - ek) MOD 7;
+  em := (ea + 11 * eh + 22 * el) DIV 451;
+  month := (eh + el - 7 * em + 114) DIV 31;
+  day := (eh + el - 7 * em + 114) MOD 31 + 1;
+END_FUNCTION
+
+// DATE counts days from 1990-01-01
+FUNCTION FC68 : DATE
+VAR_INPUT
+  year : INT;
+  month : INT;
+  day : INT;
+END_VAR
+VAR_TEMP
+  idx : INT;
+  days : DINT;
+END_VAR
+BEGIN
+  days := 0;
+  FOR idx := 1990 TO year - 1 DO
+    IF FC60(idx) THEN
+      days := days + 366;
+    ELSE
+      days := days + 365;
+    END_IF;
+  END_FOR;
+  days := days + FC62(year := year, month := month, day := day) - 1;
+  FC68 := DINT_TO_DATE(days);
+END_FUNCTION
+
+FUNCTION FC69 : TIME_OF_DAY
+VAR_INPUT
+  hour : INT;
+  minute : INT;
+  second : INT;
+END_VAR
+VAR_TEMP
+  secs : DINT;
+END_VAR
+BEGIN
+  secs := (INT_TO_DINT(hour) * 60 + minute) * 60 + second;
+  FC69 := DINT_TO_TOD(secs * 1000);
+END_FUNCTION
+
+FUNCTION FC70 : DINT
+VAR_INPUT
+  tmofday : TIME_OF_DAY;
+END_VAR
+BEGIN
+  FC70 := TOD_TO_DINT(tmofday) DIV 1000;
+END_FUNCTION
+
+FUNCTION FC71 : DINT
+VAR_INPUT
+  first : DATE;
+  last : DATE;
+END_VAR
+BEGIN
+  FC71 := DATE_TO_DINT(last) - DATE_TO_DINT(first);
+END_FUNCTION
+
+FUNCTION FC72 : TIME
+VAR_INPUT
+  seconds : DINT;
+END_VAR
+BEGIN
+  FC72 := DINT_TO_TIME(seconds * 1000);
+END_FUNCTION
+
+// the date of a DATE_AND_TIME through IEC FC6 DT_DATE (no built-in DT_TO_DATE in SCL V5;
+// an FC's DT parameter is passed on through a copy)
+FUNCTION FC73 : DATE
+VAR_INPUT
+  stamp : DATE_AND_TIME;
+END_VAR
+VAR_TEMP
+  st : DATE_AND_TIME;
+END_VAR
+BEGIN
+  st := stamp;
+  FC73 := DT_DATE(IN := st);
+END_FUNCTION

@@ -1,0 +1,10 @@
+/target
+*.sclb
+*.sclb-wal
+*.sclb-shm
+__pycache__/
+.claude/
+/AGENTS.md
+/CLAUDE.md
+# the Standard Library interfaces, written by tools/gen_sysif.py from a STEP 7 installation
+/crates/mc7/src/sysif.txt

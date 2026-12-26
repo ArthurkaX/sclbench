@@ -1,0 +1,48 @@
+TYPE UDT 1
+TITLE = Limits
+  STRUCT
+   lo : REAL := 0.000000e+000;
+   hi : REAL := 1.000000e+002;
+   hyst : REAL := 5.000000e-001;
+   enabled : BOOL := TRUE;
+  END_STRUCT ;
+END_TYPE
+
+TYPE UDT 2
+TITLE = Analog value
+  STRUCT
+   raw : INT ;
+   scaled : REAL ;
+   lim : UDT 1;
+   alm : STRUCT
+    hiAlm : BOOL ;
+    loAlm : BOOL ;
+    flag : ARRAY [0 .. 3 ] OF BOOL ;
+   END_STRUCT ;
+   qual : BYTE ;
+  END_STRUCT ;
+END_TYPE
+
+TYPE UDT 8
+TITLE = Recipe step
+  STRUCT
+   stepNo : INT ;
+   dur : TIME := T#5S;
+   setPt : REAL ;
+   flags : WORD ;
+  END_STRUCT ;
+END_TYPE
+
+TYPE UDT 14
+TITLE = Statistics
+  STRUCT
+   cnt : ARRAY [0 .. 9 ] OF DINT ;
+   minv : REAL ;
+   maxv : REAL ;
+   avg : REAL ;
+   bucket : STRUCT
+    lim : ARRAY [1 .. 5 ] OF INT ;
+    hit : ARRAY [1 .. 5 ] OF INT ;
+   END_STRUCT ;
+  END_STRUCT ;
+END_TYPE

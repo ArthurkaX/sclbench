@@ -1,0 +1,87 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// B-464 B-465 B-466 B-467 B-470 B-474 B-475
+FUNCTION FC224 : VOID
+TITLE = 'S5 timer and counter call forms'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk224
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL; rst : BOOL; tv : S5TIME; idx : INT; tmr : TIMER; cnr : COUNTER;
+END_VAR
+VAR_OUTPUT
+  q : BOOL; qc : BOOL; cv : WORD;
+END_VAR
+VAR_TEMP
+  t5v : S5TIME; cw : WORD;
+END_VAR
+BEGIN
+// call as function value, as statement, with TIMER / INT parameters
+t5v := S_ODT(T_NO := tmr, S := go, TV := tv, R := rst, Q := q);
+t5v := S_PULSE(T_NO := T55, S := go, TV := t5v, R := rst, Q := q);
+t5v := S_PEXT(T_NO := T56, S := go, TV := tv, R := rst, Q := q);
+t5v := S_ODTS(T_NO := T57, S := go, TV := T#1H_2M_3S_400MS, R := rst);
+t5v := S_OFFDT(T_NO := T58, S := go, TV := T#2S, R := rst, Q := q);
+t5v := S_ODT(T_NO := idx, S := go, TV := T#1S, R := rst, Q := q);
+cw := S_CU(C_NO := cnr, CU := go, S := rst, PV := W#16#0100, R := rst, CV := cv, Q := qc);
+cw := S_CD(C_NO := C35, CD := go, S := rst, PV := W#16#0005, R := rst, CV := cv, Q := qc);
+cw := S_CD(C_NO := C35, CD := go, S := rst, PV := W#16#0005, R := rst);
+END_FUNCTION
+
+// B-456 B-445 B-446 B-447 B-501 B-502 B-503 B-510 B-511 B-512 B-519 B-527 B-572 B-573 B-574 B-610 B-611 B-625 B-626 B-627 B-621
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='y'}
+FUNCTION FC225 : VOID
+TITLE = 'nested standard functions with the OK flag'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk225
+VERSION : '0.1'
+VAR_INPUT
+  x : REAL; r1 : REAL; i : INT; a : INT; b : INT; w : WORD; n : INT; d : DINT; dw1 : DWORD;
+  s1 : STRING[10]; s2 : STRING[10]; sw : BOOL;
+END_VAR
+VAR_OUTPUT
+  qR : REAL; oI : INT; qB : BOOL; oW : WORD; oS : STRING[20];
+END_VAR
+VAR_TEMP
+  s1_c : STRING[10];
+  s2_c : STRING[10];
+  tmpS : STRING[20];
+END_VAR
+BEGIN
+  // an FC's STRING/DT input passes on only through a copy (mega4 probe6)
+  s1_c := s1;
+  s2_c := s2;
+IF ENO THEN
+  oI := 1;
+END_IF;
+qR := SQRT(x);
+IF ENO THEN
+  oI := 2;
+END_IF;
+oI := REAL_TO_INT(x);
+IF NOT ENO THEN
+  oI := 3;
+END_IF;
+qR := SQRT(SQR(x / 2.0) - r1);
+qR := LN(EXP(x));
+qR := SQRT(IN := x);
+oW := SHR(IN := w, N := 1);
+oW := SHL(IN := w, N := n + 1);
+oW := SHL(IN := w, N := 16);
+MW314 := SHL(IN := MW312, N := 2);
+qB := DWORD_TO_BOOL(dw1);
+oW := INT_TO_WORD(DINT_TO_INT(d));
+qR := INT_TO_REAL(a + b) / 2.0;
+qR := DWORD_TO_REAL(MD320);
+tmpS := LEFT(IN := CONCAT(IN1 := s1_c, IN2 := s2_c), L := 5);
+oS := tmpS;
+tmpS := '';
+tmpS := RIGHT(IN := s1_c, L := 2);
+oS := tmpS;
+oI := MAX(IN1 := a, IN2 := b);
+oI := MIN(IN1 := MAX(IN1 := a, IN2 := b), IN2 := 100);
+qR := MAX(IN1 := x, IN2 := r1);
+qR := SEL(G := sw, IN0 := x, IN1 := r1);
+qR := LIMIT(MN := 0.0, IN := x, MX := 10.0);
+END_FUNCTION

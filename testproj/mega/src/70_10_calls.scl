@@ -1,0 +1,115 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC311 : VOID
+VAR_INPUT
+  no : INT;
+  val : REAL;
+END_VAR
+VAR_OUTPUT
+  result : REAL;
+  flag : BOOL;
+END_VAR
+VAR_IN_OUT
+  wd : WORD;
+END_VAR
+VAR_TEMP
+  bw : WORD;
+  bd : DWORD;
+  ni : INT;
+  nd : DINT;
+  ms : DINT;
+  tOut : TIME;
+  days : DINT;
+  d2 : DATE;
+  sec : DINT;
+  c : CHAR;
+  b : BYTE;
+  ci : INT;
+  dg : CHAR;
+  b0 : BYTE;
+  b1 : BYTE;
+  b2 : BYTE;
+  b3 : BYTE;
+  low : WORD;
+  dwv : DWORD;
+  cntSet : INT;
+  r : REAL;
+  k : INT;
+  n2 : INT;
+  sx : INT;
+  dx : INT;
+  vx : INT;
+  nx : INT;
+  hx : INT;
+END_VAR
+BEGIN
+  sx := LIMIT(MN := 1, IN := no, MX := 3);
+  dx := LIMIT(MN := 1, IN := no + 1, MX := 4);
+  vx := LIMIT(MN := 1, IN := no + 2, MX := 6);
+  nx := LIMIT(MN := 1, IN := no * 2, MX := 8);
+  hx := LIMIT(MN := 0, IN := no - 1, MX := 3);
+  FC147(n := no, d := INT_TO_DINT(no) * 10, w := wd, bw := bw, bd := bd, ni := ni, nd := nd);
+  FC148(t := T#5S, d := nd, da := D#2024-01-01, ms := ms, tOut := tOut, days := days, d2 := d2, sec := sec);
+  FC149(i := no, d := nd, r := val, w := bw, dw := bd, b := WORD_TO_BYTE(bw), bo := flag);
+  FC146(code := INT_TO_BYTE(no + 65), n := no MOD 10, c := c, b := b, ci := ci, digit := dg);
+  FC143(setBit := no MOD 16, val := flag, w := wd, cntSet := cntSet);
+  FC144(dw := bd, b0 := b0, b1 := b1, b2 := b2, b3 := b3, lowW := low);
+  FC145(b0 := b3, b1 := b2, b2 := b1, b3 := b0, d := dwv);
+  FC154();
+  FC166(a := no, b := ni, x := val, y := result, p := flag, q := NOT flag, dd := nd);
+  r := FC140(raw := WORD_TO_INT(wd), lo := 0.0, hi := val);
+  k := FC142(x := ni, lo := 0, hi := 1000);
+  flag := FC141(x := k, lo := 10, hi := 500);
+  r := r + FC150(st := sx, dr := dx);
+  FC151(i := sx, val := r, onOff := flag);
+  FC152(src := sx, dst := LIMIT(MN := 1, IN := sx + 1, MX := 3));
+  n2 := FC153(n := 3, lim := 100);
+  k := FC155(i := hx) + FC160(state := no, arg := k);
+  k := k + FC161(cmd := dx, arg := 1) + FC162(mode := no, lvl := val);
+  flag := FC165(i := sx) OR (FC156(dbp := DB61, idx := no MOD 10, w := bw) > 0);
+  r := r + FC173(raw := WORD_TO_INT(low));
+  result := r + INT_TO_REAL(k + n2);
+  DB1.stations[2].drv[1].sts.err := BYTE_TO_WORD(b1);
+  DB1.stations[1].drv[1].sts.cur.lim.lo := INT_TO_REAL(DB1.stations[3].seq.hist[5]);
+  sec := DriveTable.drives[2].sts.hours;
+  CASE DB14.names.shortId OF
+    1:
+      cntSet := 76;
+      "WorkArea".reals[9] := INT_TO_REAL(cntSet);
+    2:
+      k := 199;
+    3:
+      DB61.ints[35] := "WorkArea".ints[10];
+      DB14.gain := DB61.reals[12];
+  END_CASE;
+  DB2.drives[2].sts.cur.alm.hiAlm := ci = 55;
+  ms := DWORD_TO_DINT(bd);
+  r := DB61.reals[20] * 2.4;
+  IF "DriveTable".drives[7].sts.cur.raw <> 1 THEN
+    DB61.reals[vx] := "ParamsDb".gain;
+  END_IF;
+  DB1.tot.avg := INT_TO_REAL("DriveTable".count);
+  IF DB1.stations[1].drv[2].cmd.jog OR "LineData".stations[2].valves[3].fbk.openSw THEN
+    DB1.stations[2].valves[sx + 1].cmd.cls := DB14.names.shortId < 23;
+    IF "DriveTable".drives[nx].cmd.jog AND "ParamsDb".names.flag[sx] THEN
+      DB2.drives[4].sts.cur.lim.hi := DB1.stations[3].drv[3].sts.cur.lim.hi;
+      DB2.drives[nx].sts.cur.lim.enabled := NOT "ParamsDb".names.flag[6];
+      "LineData".stations[2].valves[6].fbk.travel := T#5S;
+    END_IF;
+  END_IF;
+  IF DB1.stations[sx].drv[4].cmd.start THEN
+    DB1.stations[sx].drv[4].sts.running := cntSet > 2;
+  END_IF;
+  ni := 160;
+  DB2.drives[5].sts.cur.qual := WORD_TO_BYTE(DB2.drives[1].sts.err);
+  DB2.drives[8].sts.cur.lim.hi := result;
+  ParamsDb.names.flag[4] := NOT LineData.stations[sx].drv[4].sts.ready;
+  WorkArea.reals[5] := val;
+  IF DB2.drives[dx + 1].sts.running THEN
+    n2 := 189;
+    "DriveTable".count := cntSet;
+  END_IF;
+  IF DB1.stations[1].drv[3].sts.cur.lim.enabled OR ParamsDb.limits[1].enabled THEN
+    DB61.dwords[14] := DINT_TO_DWORD(DB2.drives[15].sts.hours);
+  END_IF;
+
+END_FUNCTION

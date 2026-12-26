@@ -1,0 +1,199 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='y'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT sequence/STO_StepState
+FUNCTION_BLOCK FB59
+CONST
+  S_INIT := 0;
+  S_FIRST := 10;
+  S_LAST := 19;
+  S_STOP := 99;
+END_CONST
+VAR_INPUT
+  start : BOOL;
+  step_ok : BOOL;
+  abort : BOOL;
+  cycle_s : REAL;
+END_VAR
+VAR_OUTPUT
+  step : INT;
+  busy : BOOL;
+  done : BOOL;
+  cmd : WORD;
+END_VAR
+VAR
+  in_step_s : REAL;
+END_VAR
+BEGIN
+  IF abort THEN
+    step := S_STOP;
+  END_IF;
+  in_step_s := in_step_s + cycle_s;
+  CASE step OF
+    S_INIT:
+      busy := FALSE;
+      done := FALSE;
+      cmd := W#16#0;
+      IF start THEN
+        step := S_FIRST;
+        in_step_s := 0.0;
+      END_IF;
+    1, 2, 3:
+      step := S_INIT;
+    S_FIRST .. S_LAST:
+      busy := TRUE;
+      cmd := SHL(IN := W#16#1, N := step - S_FIRST);
+      IF step_ok THEN
+        step := step + 1;
+        in_step_s := 0.0;
+      END_IF;
+      IF step > S_LAST THEN
+        done := TRUE;
+        step := S_STOP;
+      END_IF;
+    S_STOP:
+      busy := FALSE;
+      cmd := W#16#0;
+      IF NOT start THEN
+        step := S_INIT;
+      END_IF;
+    ELSE
+      step := S_STOP;
+  END_CASE;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT sequence/STO_Drum
+FUNCTION_BLOCK FB60
+VAR_INPUT
+  run : BOOL;
+  cycle_s : REAL;
+END_VAR
+VAR_IN_OUT
+  tab : UDT58;
+END_VAR
+VAR_OUTPUT
+  outs : WORD;
+  row : INT;
+END_VAR
+VAR
+  elapsed_ms : DINT;
+END_VAR
+BEGIN
+  IF NOT run THEN
+    row := 1;
+    elapsed_ms := 0;
+    outs := W#16#0;
+    RETURN;
+  END_IF;
+  IF row < 1 OR row > tab.nrows THEN
+    row := 1;
+  END_IF;
+  outs := tab.rows[row].outs;
+  elapsed_ms := elapsed_ms + REAL_TO_DINT(cycle_s * 1000.0);
+  IF elapsed_ms >= tab.rows[row].dur_ms THEN
+    elapsed_ms := elapsed_ms - tab.rows[row].dur_ms;
+    row := row + 1;
+    IF row > tab.nrows THEN
+      row := 1;
+    END_IF;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT machine/STO_MachineState
+FUNCTION_BLOCK FB61
+CONST
+  M_OFF := 0;
+  M_INIT := 1;
+  M_STANDBY := 2;
+  M_STARTING := 3;
+  M_RUN := 4;
+  M_HOLD := 5;
+  M_STOPPING := 6;
+  M_ABORTED := 7;
+  M_FAULT := 8;
+  M_CLEAN_A := 10;
+  M_CLEAN_B := 19;
+  M_TEST := 20;
+END_CONST
+VAR_INPUT
+  start : BOOL;
+  stop : BOOL;
+  hold : BOOL;
+  fault_in : BOOL;
+  reset : BOOL;
+  cycle_s : REAL;
+  clean : BOOL;
+END_VAR
+VAR_OUTPUT
+  state : INT;
+  run_out : BOOL;
+  alarm : BOOL;
+  state_s : REAL;
+END_VAR
+VAR
+  prev_state : INT;
+END_VAR
+BEGIN
+  prev_state := state;
+  IF fault_in AND state <> M_FAULT AND state <> M_OFF THEN
+    state := M_FAULT;
+  END_IF;
+  CASE state OF
+    M_OFF:
+      IF reset THEN
+        state := M_INIT;
+      END_IF;
+    M_INIT:
+      IF state_s > 2.0 THEN
+        state := M_STANDBY;
+      END_IF;
+    M_STANDBY:
+      IF start THEN
+        state := M_STARTING;
+      ELSIF clean THEN
+        state := M_CLEAN_A;
+      END_IF;
+    M_STARTING:
+      IF state_s > 5.0 THEN
+        state := M_RUN;
+      ELSIF stop THEN
+        state := M_STOPPING;
+      END_IF;
+    M_RUN:
+      IF stop THEN
+        state := M_STOPPING;
+      ELSIF hold THEN
+        state := M_HOLD;
+      END_IF;
+    M_HOLD:
+      IF NOT hold THEN
+        state := M_RUN;
+      ELSIF stop THEN
+        state := M_STOPPING;
+      END_IF;
+    M_STOPPING:
+      IF state_s > 3.0 THEN
+        state := M_STANDBY;
+      END_IF;
+    M_ABORTED, M_FAULT:
+      IF reset AND NOT fault_in THEN
+        state := M_STANDBY;
+      END_IF;
+    M_CLEAN_A .. M_CLEAN_B:
+      IF state_s > 1.0 THEN
+        state := state + 1;
+      END_IF;
+      IF state > M_CLEAN_B OR stop THEN
+        state := M_STANDBY;
+      END_IF;
+    M_TEST, 21, 22:
+      state := M_STANDBY;
+    ELSE
+      state := M_FAULT;
+  END_CASE;
+  IF state <> prev_state THEN
+    state_s := 0.0;
+  ELSE
+    state_s := state_s + cycle_s;
+  END_IF;
+  run_out := (state = M_RUN) OR (state = M_HOLD);
+  alarm := (state = M_FAULT) OR (state = M_ABORTED);
+END_FUNCTION_BLOCK

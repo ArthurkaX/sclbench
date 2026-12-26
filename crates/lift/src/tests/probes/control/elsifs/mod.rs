@@ -1,0 +1,25 @@
+mod bare_dead_elsif;
+mod dead_elsif_in_while;
+mod dead_elsif_rlo;
+mod elsif_continue;
+mod elsif_empty_else;
+mod elsif_stored_labels;
+mod elsif_true;
+mod empty_branch;
+mod empty_else_after_while;
+mod empty_thens;
+mod ifs_before_folded;
+mod numbered_elsifs;
+
+pub(in crate::tests) use bare_dead_elsif::*;
+pub(in crate::tests) use dead_elsif_in_while::*;
+pub(in crate::tests) use dead_elsif_rlo::*;
+pub(in crate::tests) use elsif_continue::*;
+pub(in crate::tests) use elsif_empty_else::*;
+pub(in crate::tests) use elsif_stored_labels::*;
+pub(in crate::tests) use elsif_true::*;
+pub(in crate::tests) use empty_branch::*;
+pub(in crate::tests) use empty_else_after_while::*;
+pub(in crate::tests) use empty_thens::*;
+pub(in crate::tests) use ifs_before_folded::*;
+pub(in crate::tests) use numbered_elsifs::*;

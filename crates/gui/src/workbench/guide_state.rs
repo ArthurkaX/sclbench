@@ -1,0 +1,504 @@
+//! What the guide holds while the window is open, beside the Workbench's own
+//! state.
+
+use crate::guide::save::PlcFiles;
+use crate::guide::{JobKind, Mode, Shown, StepId};
+use crate::workbench::job::{Ended, Job};
+use crate::workbench::widgets::{field_text, input};
+use gpui_kit::component::input::InputState;
+use gpui_kit::*;
+use std::path::PathBuf;
+
+/// What follows a build, told whether it ended well.
+pub type AfterBuild = Box<dyn FnOnce(bool, &mut App)>;
+
+/// The line an Open button leaves beside itself.
+pub struct OpenNote {
+    pub button: &'static str,
+    pub text: String,
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyReport {
+    pub passes: bool,
+    pub code_equal: usize,
+    pub code_total: usize,
+    pub data_equal: usize,
+    pub data_total: usize,
+    pub missing: usize,
+    pub extra: usize,
+    pub differ: Vec<String>,
+    pub missing_blocks: Vec<String>,
+    pub extra_blocks: Vec<String>,
+    pub stamp_conflicts: usize,
+    pub stamps_open: Vec<String>,
+}
+
+impl VerifyReport {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("invalid verify output: {e}"))?;
+        let s = &v["summary"];
+        let mut differ = Vec::new();
+        let mut missing_blocks = Vec::new();
+        let mut extra_blocks = Vec::new();
+        if let Some(blocks) = v["blocks"].as_array() {
+            for b in blocks {
+                let name = b["block"].as_str().unwrap_or_default();
+                let status = b["status"].as_str().unwrap_or_default();
+                match status {
+                    "equal" | "" => {}
+                    "missing" => missing_blocks.push(name.to_owned()),
+                    "extra" => extra_blocks.push(name.to_owned()),
+                    _ => differ.push(name.to_owned()),
+                }
+            }
+        }
+        let stamps_open = v["stamps"]["open"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let stamp_conflicts = v["stamps"]["conflicts"]
+            .as_array()
+            .map_or(0, |arr| arr.len());
+        Ok(Self {
+            passes: v["passes"].as_bool().unwrap_or(false),
+            code_equal: s["code_equal"].as_u64().unwrap_or(0) as usize,
+            code_total: s["code_total"].as_u64().unwrap_or(0) as usize,
+            data_equal: s["data_equal"].as_u64().unwrap_or(0) as usize,
+            data_total: s["data_total"].as_u64().unwrap_or(0) as usize,
+            missing: s["missing"].as_u64().unwrap_or(0) as usize,
+            extra: s["extra"].as_u64().unwrap_or(0) as usize,
+            differ,
+            missing_blocks,
+            extra_blocks,
+            stamp_conflicts,
+            stamps_open,
+        })
+    }
+}
+
+/// What the guide holds while the window is open: the step shown, the
+/// command going and the fields of the cards. Nothing of it is kept: the
+/// steps themselves are read from the project file.
+pub struct GuideState {
+    pub mode: Mode,
+    /// The step whose card is shown; `None` follows [`crate::guide::first_open`].
+    pub selected: Option<StepId>,
+    /// The Workbench was opened from a card: its top bar offers the way back.
+    pub from_guide: bool,
+    pub job: Option<Job>,
+    /// How the last command of each card ended, shown on it until the next.
+    pub ended: Vec<Ended>,
+    pub io_file: Entity<InputState>,
+    /// Step 2: where the IO table to fill is written, and the manuals to keep.
+    pub template_out: Entity<InputState>,
+    pub docs_file: Entity<InputState>,
+    /// The documents the project keeps, read from `docs --json`; `None` until then.
+    pub docs: Option<Vec<crate::guide::docs::Document>>,
+    /// The table last written, for its Open button.
+    pub template_made: Option<PathBuf>,
+    /// Replacing an existing table was asked once: the click that follows
+    /// confirms, as the Tag and Description the user filled in are lost.
+    pub template_confirm: Option<PathBuf>,
+    pub build_dir: Entity<InputState>,
+    pub report_file: Entity<InputState>,
+    pub verify_project: Entity<InputState>,
+    pub verify_folder: Entity<InputState>,
+    pub verify_new_folder: Entity<InputState>,
+    pub verify_running: bool,
+    pub verify_result: Option<Result<VerifyReport, String>>,
+    pub verify_task: Option<Task<()>>,
+    /// The VM verification link of step 6 is open.
+    pub advanced: bool,
+    /// A line for the user that belongs to no card (a refusal to switch).
+    pub message: Option<String>,
+    /// What the last Open button showed instead of the file, or why it could not.
+    pub opened: Option<OpenNote>,
+    /// Which blocks step 3 lists.
+    pub shown: Shown,
+    /// What the build folder holds, read when step 6 shows it and after a
+    /// build; `None` until then.
+    pub built: Option<Result<(PathBuf, Vec<PlcFiles>), String>>,
+    /// Step 4's form and counters.
+    pub names: NamesCard,
+    /// Step 5's batch to undo and its questions.
+    pub review: ReviewCard,
+    /// What follows the build going on, told whether it ended well (step 6's write).
+    pub after_build: Option<AfterBuild>,
+    /// The failed blocks of the last write listed.
+    pub write_failed_shown: bool,
+    /// The build in the folder was started by "Write into STEP 7" (s7daemon writes it), not
+    /// by Write sources: its manual steps are folded.
+    pub built_for_write: bool,
+    /// The folded manual steps opened.
+    pub manual_shown: bool,
+    pub watch: Option<Task<()>>,
+    pub tasks: Vec<Task<()>>,
+    /// Enter in step 2's fields, kept for the life of the window.
+    pub enter: Vec<Subscription>,
+    /// Step 1's line when the project was taken from SIMATIC Manager.
+    pub from_manager: Option<String>,
+    /// Step 1: the folder the project file was made from against the file, while it is open in
+    /// the Manager; its list of blocks shown.
+    pub drift: crate::sys::daemon::drift::DriftWatch,
+    pub drift_listed: bool,
+    pub drift_task: Option<Task<()>>,
+    /// Step 6's rule 2: the project active in the Manager (not the original, not a copy this
+    /// project file wrote) against the original the file keeps, while it is open and quiet.
+    pub copy_drift: crate::sys::daemon::drift::DriftWatch,
+    pub copy_folder: Option<String>,
+    pub copy_task: Option<Task<()>>,
+    /// The daemon's answers, observed for the comparison.
+    pub daemon: Option<Subscription>,
+    /// When the project file was written, as last seen at a daemon's answer: a run of the daemon
+    /// on a sync folder linked to it records edits into it, and the summary is read again.
+    pub store_written: Option<std::time::SystemTime>,
+}
+
+impl GuideState {
+    pub fn new(mode: Mode, window: &mut Window, cx: &mut App) -> Self {
+        GuideState {
+            mode,
+            selected: None,
+            from_guide: false,
+            job: None,
+            ended: Vec::new(),
+            template_out: input("where to write the IO table (.csv)", window, cx),
+            docs_file: input(
+                "manuals and descriptions as text, apart by ; (.txt, .md, .csv ...)",
+                window,
+                cx,
+            ),
+            docs: None,
+            template_made: None,
+            template_confirm: None,
+            io_file: input("path of the IO list (.csv, .tsv, .txt, .sdf)", window, cx),
+            build_dir: input("build folder", window, cx),
+            report_file: input("report file (.html)", window, cx),
+            verify_project: input("compiled STEP 7 project folder", window, cx),
+            verify_folder: input("original folder id (if multiple)", window, cx),
+            verify_new_folder: input("compiled folder id (if multiple)", window, cx),
+            verify_running: false,
+            verify_result: None,
+            verify_task: None,
+            advanced: false,
+            message: None,
+            opened: None,
+            shown: Shown::NotYet,
+            built: None,
+            names: NamesCard::new(window, cx),
+            review: ReviewCard::default(),
+            after_build: None,
+            write_failed_shown: false,
+            built_for_write: false,
+            manual_shown: false,
+            watch: None,
+            tasks: Vec::new(),
+            enter: Vec::new(),
+            from_manager: None,
+            drift: Default::default(),
+            drift_listed: false,
+            drift_task: None,
+            copy_drift: Default::default(),
+            copy_folder: None,
+            copy_task: None,
+            daemon: None,
+            store_written: None,
+        }
+    }
+
+    /// How the last command of `kind` ended, if it has.
+    pub fn ended_of(&self, kind: JobKind) -> Option<&Ended> {
+        self.ended.iter().find(|e| e.kind == kind)
+    }
+
+    /// Keeps `end` as the last of its kind.
+    pub fn put_ended(&mut self, end: Ended) {
+        self.ended.retain(|e| e.kind != end.kind);
+        self.ended.push(end);
+    }
+}
+
+/// The path typed into `field`, `~/` read as the home folder; `None` when empty.
+pub fn typed_path(field: &Entity<InputState>, cx: &App) -> Option<PathBuf> {
+    let text = field_text(field, cx);
+    if text.is_empty() {
+        return None;
+    }
+    Some(crate::platform::expand_home(&text))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way {
+    Model,
+    Agent,
+}
+
+/// A field of step 2 whose row runs the card's button on Enter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step2Row {
+    Template,
+    Io,
+    Docs,
+}
+
+/// A connection test: going, or how it ended.
+pub enum Test {
+    Going,
+    Ended(Result<String, String>),
+}
+
+pub struct NamesCard {
+    pub way: Way,
+    pub url: Entity<InputState>,
+    pub model: Entity<InputState>,
+    pub key: Entity<InputState>,
+    pub language: Entity<InputState>,
+    pub export: Entity<InputState>,
+    /// A key file is there: the key field is empty and says so.
+    pub key_saved: bool,
+    pub test: Option<Test>,
+    pub saved: Option<Result<String, String>>,
+    /// Run naming asked once: the click that follows confirms.
+    pub confirm: bool,
+    /// Proposals waiting in the project file, as the last read found them,
+    /// and how many were there when the step opened.
+    pub waiting: Option<usize>,
+    pub at_open: Option<usize>,
+    pub copied: bool,
+    pub poll: Option<Task<()>>,
+    pub task: Option<Task<()>>,
+}
+
+impl NamesCard {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let input = |placeholder: &str, masked: bool, window: &mut Window, cx: &mut App| {
+            let placeholder = placeholder.to_owned();
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .masked(masked)
+            })
+        };
+        NamesCard {
+            way: Way::Model,
+            url: input("https://llm.example/v1", false, window, cx),
+            model: input("provider/model", false, window, cx),
+            key: input("API key", true, window, cx),
+            language: input("English, German, ... (empty: as it is)", false, window, cx),
+            export: input(
+                "export folder (empty: beside the project file)",
+                false,
+                window,
+                cx,
+            ),
+            key_saved: false,
+            test: None,
+            saved: None,
+            confirm: false,
+            waiting: None,
+            at_open: None,
+            copied: false,
+            poll: None,
+            task: None,
+        }
+    }
+
+    /// The task poll is over: the step is not open any more.
+    pub fn stop_poll(&mut self) {
+        self.poll = None;
+        self.at_open = None;
+    }
+}
+
+/// What step 5 holds: the last batch of decisions that an undo takes back,
+/// the question of Accept all, the question of the undo, and how the last
+/// move ended.
+#[derive(Default)]
+pub struct ReviewCard {
+    pub undo: Option<sclbench_db::Batch>,
+    /// Accept all was asked once: the click that follows confirms.
+    pub confirm: bool,
+    /// Undo was asked once: the click that follows confirms, as it takes
+    /// back decisions the user may have made elsewhere.
+    pub undo_confirm: bool,
+    pub busy: bool,
+    /// The proposal count the summary was last read for on entering step 5.
+    pub read_for: Option<usize>,
+    pub message: Option<String>,
+    /// `undo_last`: its own slot, so the summary's `read_undo` cannot drop it
+    /// (that would leave `busy` set for good).
+    pub task: Option<Task<()>>,
+    /// The summary's re-read of the last batch; never holds an undo.
+    pub read_task: Option<Task<()>>,
+}
+
+/// How the steps in SIMATIC Manager show under the files written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::workbench) enum ManualSteps {
+    /// Written by hand (Write sources) or with no s7daemon: they are what is left to do.
+    Shown,
+    /// s7daemon wrote the build into STEP 7: they would read as still to do, so they wait
+    /// under a closed toggle.
+    Folded,
+    /// Folded, and opened by the user.
+    Unfolded,
+}
+
+/// The steps in SIMATIC Manager under a build that s7daemon wrote (`by_daemon`) or not,
+/// the toggle opened or not.
+pub(in crate::workbench) fn manual_steps(by_daemon: bool, opened: bool) -> ManualSteps {
+    match (by_daemon, opened) {
+        (false, _) => ManualSteps::Shown,
+        (true, false) => ManualSteps::Folded,
+        (true, true) => ManualSteps::Unfolded,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ManualSteps, manual_steps};
+
+    /// After s7daemon wrote the build the manual steps are folded until opened; by hand
+    /// they are shown, whatever the toggle says.
+    #[test]
+    fn manual_steps_fold_after_a_write_by_the_daemon() {
+        assert_eq!(manual_steps(false, false), ManualSteps::Shown);
+        assert_eq!(manual_steps(false, true), ManualSteps::Shown);
+        assert_eq!(manual_steps(true, false), ManualSteps::Folded);
+        assert_eq!(manual_steps(true, true), ManualSteps::Unfolded);
+    }
+}
+
+pub fn verify_args(
+    orig: &std::path::Path,
+    new: &std::path::Path,
+    folder: Option<&str>,
+    new_folder: Option<&str>,
+    record: Option<&std::path::Path>,
+) -> Vec<String> {
+    let mut args = vec![
+        "verify".into(),
+        orig.display().to_string(),
+        new.display().to_string(),
+        "--json".into(),
+    ];
+    if let Some(f) = folder.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--folder".into());
+        args.push(f.into());
+    }
+    if let Some(f) = new_folder.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--new-folder".into());
+        args.push(f.into());
+    }
+    if let Some(store) = record {
+        args.push("--record".into());
+        args.push(store.display().to_string());
+    }
+    args
+}
+
+#[cfg(test)]
+mod verify_tests {
+    use super::{VerifyReport, verify_args};
+    use std::path::Path;
+
+    #[::core::prelude::v1::test]
+    fn verify_args_builds_command_with_optional_folders_and_record() {
+        let orig = Path::new("/tmp/plant.sclb");
+        let new = Path::new("/tmp/compiled");
+        assert_eq!(
+            verify_args(orig, new, None, None, Some(orig)),
+            vec![
+                "verify",
+                "/tmp/plant.sclb",
+                "/tmp/compiled",
+                "--json",
+                "--record",
+                "/tmp/plant.sclb"
+            ]
+        );
+        assert_eq!(
+            verify_args(orig, new, Some(" 00000001 "), Some(""), None),
+            vec![
+                "verify",
+                "/tmp/plant.sclb",
+                "/tmp/compiled",
+                "--json",
+                "--folder",
+                "00000001"
+            ]
+        );
+        assert_eq!(
+            verify_args(orig, new, Some("00000001"), Some("00000002"), Some(orig)),
+            vec![
+                "verify",
+                "/tmp/plant.sclb",
+                "/tmp/compiled",
+                "--json",
+                "--folder",
+                "00000001",
+                "--new-folder",
+                "00000002",
+                "--record",
+                "/tmp/plant.sclb"
+            ]
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn parse_verify_json_extracts_counts_differs_and_stamps() {
+        // Shape matches `crates/cli/src/project/equivalence.rs` (`fn json`)
+        // and `crates/cli/src/project/stamps/mod.rs` (`Stamps::json`).
+        let json = r#"{
+            "orig_folder": "00000001",
+            "new_folder": "00000001",
+            "passes": false,
+            "summary": {
+                "code_equal": 8,
+                "code_total": 10,
+                "data_equal": 4,
+                "data_total": 4,
+                "missing": 1,
+                "extra": 1
+            },
+            "blocks": [
+                {"block": "OB1", "class": "code", "status": "equal", "differs": [], "notes": []},
+                {"block": "FB5", "class": "code", "status": "differs", "differs": ["mc7"], "notes": []},
+                {"block": "FC9", "class": "code", "status": "missing", "differs": [], "notes": []},
+                {"block": "DB99", "class": "data", "status": "extra", "differs": [], "notes": []}
+            ],
+            "stamps": {
+                "conflicts": [
+                    {"user": "OB1"},
+                    {"user": "FC10"}
+                ],
+                "open": ["FC10", "OB1"]
+            }
+        }"#;
+        let report = VerifyReport::parse(json).unwrap();
+        assert_eq!(
+            report,
+            VerifyReport {
+                passes: false,
+                code_equal: 8,
+                code_total: 10,
+                data_equal: 4,
+                data_total: 4,
+                missing: 1,
+                extra: 1,
+                differ: vec!["FB5".into()],
+                missing_blocks: vec!["FC9".into()],
+                extra_blocks: vec!["DB99".into()],
+                stamp_conflicts: 2,
+                stamps_open: vec!["FC10".into(), "OB1".into()],
+            }
+        );
+    }
+}

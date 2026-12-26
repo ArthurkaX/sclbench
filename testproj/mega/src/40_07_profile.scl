@@ -1,0 +1,142 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='n'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT profile/STO_Profile
+FUNCTION_BLOCK FB66
+VAR_INPUT
+  run : BOOL;
+  cycle_s : REAL;
+END_VAR
+VAR_IN_OUT
+  prof : UDT55;
+END_VAR
+VAR_OUTPUT
+  setpoint : REAL;
+  finished : BOOL;
+END_VAR
+VAR
+  t_ms : DINT;
+  start_val : REAL;
+  in_hold : BOOL;
+END_VAR
+VAR_TEMP
+  frac : REAL;
+END_VAR
+BEGIN
+  IF NOT run THEN
+    prof.cur_step := 0;
+    t_ms := 0;
+    finished := FALSE;
+    RETURN;
+  END_IF;
+  IF prof.cur_step < 1 THEN
+    prof.cur_step := 1;
+    start_val := setpoint;
+    t_ms := 0;
+    in_hold := FALSE;
+  END_IF;
+  IF prof.cur_step > prof.nsteps THEN
+    finished := TRUE;
+    RETURN;
+  END_IF;
+  t_ms := t_ms + REAL_TO_DINT(cycle_s * 1000.0);
+  IF NOT in_hold THEN
+    IF t_ms >= prof.steps[prof.cur_step].ramp_ms THEN
+      setpoint := prof.steps[prof.cur_step].target;
+      in_hold := TRUE;
+      t_ms := 0;
+    ELSE
+      frac := DINT_TO_REAL(t_ms) / DINT_TO_REAL(prof.steps[prof.cur_step].ramp_ms);
+      setpoint := start_val + (prof.steps[prof.cur_step].target - start_val) * frac;
+    END_IF;
+  ELSIF t_ms >= prof.steps[prof.cur_step].hold_ms THEN
+    start_val := setpoint;
+    prof.cur_step := prof.cur_step + 1;
+    in_hold := FALSE;
+    t_ms := 0;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT conveyor/STO_EyeFilter
+FUNCTION_BLOCK FB67
+VAR_INPUT
+  eye : BOOL;
+  on_delay : TIME := T#100MS;
+  off_delay : TIME := T#300MS;
+END_VAR
+VAR_OUTPUT
+  clean : BOOL;
+END_VAR
+VAR
+  t_on : SFB4;
+  t_off : SFB5;
+END_VAR
+BEGIN
+  t_on(IN := eye, PT := on_delay);
+  t_off(IN := eye, PT := off_delay);
+  clean := t_on.Q OR t_off.Q;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT conveyor/STO_Blockage
+FUNCTION_BLOCK FB68
+VAR_INPUT
+  eye : BOOL;
+  belt_run : BOOL;
+  lim : TIME := T#5S;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  blocked : BOOL;
+END_VAR
+VAR
+  filt : FB67;
+  hold : SFB4;
+END_VAR
+BEGIN
+  filt(eye := eye);
+  hold(IN := belt_run AND filt.clean, PT := lim);
+  IF hold.Q THEN
+    blocked := TRUE;
+  END_IF;
+  IF reset OR NOT belt_run THEN
+    blocked := FALSE;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT link/STO_HeartbeatWatch
+FUNCTION_BLOCK FB69
+VAR_INPUT
+  beat : BOOL;
+  timeout : TIME := T#3S;
+END_VAR
+VAR_OUTPUT
+  alive : BOOL;
+  lost_count : INT;
+END_VAR
+VAR
+  beat_prev : BOOL;
+  wd : SFB5;
+  was_alive : BOOL;
+END_VAR
+BEGIN
+  wd(IN := beat <> beat_prev, PT := timeout);
+  beat_prev := beat;
+  alive := wd.Q;
+  IF was_alive AND NOT alive THEN
+    lost_count := lost_count + 1;
+  END_IF;
+  was_alive := alive;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT link/STO_SeqCheck
+FUNCTION FC103 : BOOL
+VAR_INPUT
+  seq : INT;
+  last : INT;
+  wrap : INT := 255;
+END_VAR
+VAR_TEMP
+  expect : INT;
+END_VAR
+BEGIN
+  expect := (last + 1) MOD (wrap + 1);
+  FC103 := seq = expect;
+END_FUNCTION

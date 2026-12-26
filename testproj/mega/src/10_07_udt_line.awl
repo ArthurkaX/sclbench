@@ -1,0 +1,9 @@
+TYPE UDT 17
+TITLE = Production line
+  STRUCT
+   id : INT ;
+   stations : ARRAY [1 .. 3 ] OF UDT 16;
+   tot : UDT 14;
+   prod : UDT 21;
+  END_STRUCT ;
+END_TYPE

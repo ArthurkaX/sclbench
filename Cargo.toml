@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tools/s7com", "tools/s7daemon", "tools/s7daemon-app"]
+exclude = ["third_party"]
+# The GUI pulls in GPUI: `cargo build`, `test` and `clippy` leave it out
+# unless asked for with `-p sclbench-gui`.
+default-members = ["crates/awl", "crates/cli", "crates/db", "crates/decl", "crates/hmi", "crates/lift", "crates/link", "crates/mc7", "crates/s7p", "crates/stamps",
+                   "tools/s7com", "tools/s7daemon"]
+
+[workspace.dependencies]
+# shared external dependencies: versions here, features at each member
+async-channel = "2"
+chrono = { version = "0.4", default-features = false }
+encoding_rs = "0.8"
+gpui-kit = { version = "0.9.1", default-features = false }
+serde = "1"
+serde_json = "1"
+windows-sys = "0.61"
+
+# workspace members used by two or more crates
+sclbench-awl = { path = "crates/awl" }
+sclbench-db = { path = "crates/db" }
+sclbench-decl = { path = "crates/decl" }
+sclbench-hmi = { path = "crates/hmi" }
+sclbench-link = { path = "crates/link" }
+sclbench-lift = { path = "crates/lift" }
+sclbench-mc7 = { path = "crates/mc7" }
+sclbench-s7p = { path = "crates/s7p" }
+sclbench-stamps = { path = "crates/stamps" }
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ArthurkaX/sclbench"
+publish = false
+
+# gpui's Windows renderer precompiles its shaders with the SDK's fxc.exe in a release build, which a
+# cross build from Linux lacks (its start-up compile of a debug build reads the source from the build
+# host's path, absent on a user's PC): the copy in third_party/ takes them precompiled (THIRD_PARTY.md).
+[patch.crates-io]
+gpui-pre-windows = { path = "third_party/gpui-pre-windows" }
+
+# s7daemon.exe carries gpui: 47 MB with its symbols, 33 MB without (the pack's copy); a release build
+# leaves them out
+[profile.release.package.s7daemon-app]
+strip = true

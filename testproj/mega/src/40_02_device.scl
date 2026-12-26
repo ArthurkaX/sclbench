@@ -1,0 +1,278 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT device/STO_Motor
+FUNCTION_BLOCK FB50
+TITLE = 'Motor with feedback'
+VERSION : '1.0'
+AUTHOR : 'megaproj'
+NAME : 'Motor'
+FAMILY : 'Device'
+VAR_INPUT
+  run_cmd : BOOL;
+  permit : BOOL := TRUE;
+  run_fb : BOOL;
+  overload : BOOL;
+  cycle_s : REAL;
+  fb_time : TIME := T#2S;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  run : BOOL;
+  running : BOOL;
+  ready : BOOL;
+  fault : BOOL;
+  fault_code : INT;
+  starts : DINT;
+  run_s : REAL;
+END_VAR
+VAR
+  mismatch_s : REAL;
+  step_s : REAL;
+  was_running : BOOL;
+  running_prev : BOOL;
+  reset_prev : BOOL;
+END_VAR
+BEGIN
+  step_s := MAX(IN1 := cycle_s, IN2 := 0.0);
+  IF reset AND NOT reset_prev AND NOT overload THEN
+    fault := FALSE;
+    fault_code := 0;
+    mismatch_s := 0.0;
+  END_IF;
+  reset_prev := reset;
+  IF overload AND NOT fault THEN
+    fault := TRUE;
+    fault_code := 4;
+  END_IF;
+  run := run_cmd AND permit AND NOT fault;
+  IF run <> run_fb THEN
+    mismatch_s := mismatch_s + step_s;
+  ELSE
+    mismatch_s := 0.0;
+  END_IF;
+  IF NOT fault AND (mismatch_s * 1000.0 >= DINT_TO_REAL(TIME_TO_DINT(fb_time))) AND (mismatch_s > 0.0) THEN
+    fault := TRUE;
+    IF NOT run THEN
+      fault_code := 3;
+    ELSIF was_running THEN
+      fault_code := 2;
+    ELSE
+      fault_code := 1;
+    END_IF;
+    run := FALSE;
+  END_IF;
+  running := run AND run_fb;
+  IF running THEN
+    was_running := TRUE;
+    run_s := run_s + step_s;
+    IF NOT running_prev THEN
+      starts := starts + 1;
+    END_IF;
+  ELSIF NOT run THEN
+    was_running := FALSE;
+  END_IF;
+  running_prev := running;
+  ready := permit AND NOT fault AND NOT overload;
+  M201.0 := fault;
+  M201.1 := running;
+  IF fault THEN
+    M200.0 := TRUE;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT device/STO_Valve
+FUNCTION_BLOCK FB51
+VAR_INPUT
+  open_cmd : BOOL;
+  open_fb : BOOL;
+  closed_fb : BOOL;
+  cycle_s : REAL;
+  travel_s : REAL := 10.0;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  open_out : BOOL;
+  is_open : BOOL;
+  is_closed : BOOL;
+  fault : BOOL;
+  moving : BOOL;
+END_VAR
+VAR
+  move_s : REAL;
+  cmd_prev : BOOL;
+END_VAR
+BEGIN
+  IF reset THEN
+    fault := FALSE;
+  END_IF;
+  IF open_cmd <> cmd_prev THEN
+    move_s := 0.0;
+  END_IF;
+  cmd_prev := open_cmd;
+  open_out := open_cmd AND NOT fault;
+  is_open := open_fb AND NOT closed_fb;
+  is_closed := closed_fb AND NOT open_fb;
+  moving := NOT is_open AND NOT is_closed;
+  IF (open_cmd AND NOT is_open) OR (NOT open_cmd AND NOT is_closed) THEN
+    move_s := move_s + MAX(IN1 := cycle_s, IN2 := 0.0);
+    IF move_s > travel_s THEN
+      fault := TRUE;
+    END_IF;
+  END_IF;
+  IF open_fb AND closed_fb THEN
+    fault := TRUE;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT device/STO_StartLimit
+FUNCTION_BLOCK FB52
+VAR_INPUT
+  start_req : BOOL;
+  cycle_s : REAL;
+  window_s : REAL := 3600.0;
+  max_starts : INT := 4;
+END_VAR
+VAR_OUTPUT
+  allow : BOOL;
+  used : INT;
+END_VAR
+VAR
+  clock_ms : DINT;
+  stamps : ARRAY[0..4] OF DINT;
+  req_prev : BOOL;
+  wr : INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+  age_ms : DINT;
+  win_ms : DINT;
+END_VAR
+BEGIN
+  clock_ms := clock_ms + REAL_TO_DINT(cycle_s * 1000.0);
+  win_ms := REAL_TO_DINT(window_s * 1000.0);
+  used := 0;
+  FOR i := 0 TO 4 DO
+    age_ms := clock_ms - stamps[i];
+    IF stamps[i] <> 0 AND age_ms < win_ms THEN
+      used := used + 1;
+    END_IF;
+  END_FOR;
+  allow := used < max_starts;
+  IF start_req AND NOT req_prev AND allow THEN
+    stamps[wr] := clock_ms;
+    wr := (wr + 1) MOD 5;
+    used := used + 1;
+    allow := used < max_starts;
+  END_IF;
+  req_prev := start_req;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT device/STO_DutyGroup
+FUNCTION_BLOCK FB53
+VAR_INPUT
+  demand : INT;
+  cycle_s : REAL;
+  fbk1 : BOOL;
+  fbk2 : BOOL;
+  fbk3 : BOOL;
+END_VAR
+VAR_OUTPUT
+  run1 : BOOL;
+  run2 : BOOL;
+  run3 : BOOL;
+  lead : INT;
+END_VAR
+VAR
+  meas1 : FB50;
+  meas2 : FB50;
+  meas3 : FB50;
+END_VAR
+VAR_TEMP
+  s1 : REAL;
+  s2 : REAL;
+  s3 : REAL;
+END_VAR
+BEGIN
+  s1 := meas1.run_s;
+  s2 := meas2.run_s;
+  s3 := meas3.run_s;
+  IF s1 <= s2 AND s1 <= s3 THEN
+    lead := 1;
+  ELSIF s2 <= s3 THEN
+    lead := 2;
+  ELSE
+    lead := 3;
+  END_IF;
+  meas1(run_cmd := (demand >= 1 AND lead = 1) OR (demand >= 2 AND lead <> 1) OR demand >= 3, run_fb := fbk1, cycle_s := cycle_s);
+  meas2(run_cmd := (demand >= 1 AND lead = 2) OR (demand >= 2 AND lead <> 2) OR demand >= 3, run_fb := fbk2, cycle_s := cycle_s);
+  meas3(run_cmd := (demand >= 1 AND lead = 3) OR (demand >= 2 AND lead <> 3) OR demand >= 3, run_fb := fbk3, cycle_s := cycle_s);
+  run1 := meas1.run;
+  run2 := meas2.run;
+  run3 := meas3.run;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT device/STO_Dose
+FUNCTION_BLOCK FB54
+CONST
+  D_IDLE := 0;
+  D_FAST := 1;
+  D_SLOW := 2;
+  D_DONE := 3;
+  D_ERR := 9;
+END_CONST
+VAR_INPUT
+  start : BOOL;
+  target : REAL;
+  flow : REAL;
+  cycle_s : REAL;
+  slow_at : REAL := 0.9;
+  max_s : REAL := 120.0;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  valve_fast : BOOL;
+  valve_slow : BOOL;
+  dosed : REAL;
+  state : INT;
+END_VAR
+VAR
+  elapsed_s : REAL;
+  start_prev : BOOL;
+END_VAR
+BEGIN
+  IF reset THEN
+    state := D_IDLE;
+  END_IF;
+  CASE state OF
+    D_IDLE:
+      valve_fast := FALSE;
+      valve_slow := FALSE;
+      IF start AND NOT start_prev THEN
+        dosed := 0.0;
+        elapsed_s := 0.0;
+        state := D_FAST;
+      END_IF;
+    D_FAST, D_SLOW:
+      dosed := dosed + flow * cycle_s;
+      elapsed_s := elapsed_s + cycle_s;
+      valve_fast := state = D_FAST;
+      valve_slow := TRUE;
+      IF dosed >= target * slow_at THEN
+        state := D_SLOW;
+      END_IF;
+      IF dosed >= target THEN
+        state := D_DONE;
+      ELSIF elapsed_s > max_s THEN
+        state := D_ERR;
+      END_IF;
+    D_DONE:
+      valve_fast := FALSE;
+      valve_slow := FALSE;
+      IF NOT start THEN
+        state := D_IDLE;
+      END_IF;
+    ELSE
+      valve_fast := FALSE;
+      valve_slow := FALSE;
+  END_CASE;
+  start_prev := start;
+END_FUNCTION_BLOCK

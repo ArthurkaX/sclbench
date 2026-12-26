@@ -1,0 +1,94 @@
+FUNCTION FC154 : VOID
+VAR_TEMP
+  b : BOOL;
+  bt : BYTE;
+  w : WORD;
+  d : DWORD;
+  i : INT;
+  r : REAL;
+END_VAR
+BEGIN
+  M100.0 := I0.0 AND NOT I0.1;
+  M100.1 := I0.2 OR (I1.0 AND NOT Q0.3);
+  Q0.0 := M100.0 XOR M100.1;
+  Q0.1 := M100.1;
+  b := I1.5;
+  M101.2 := b AND M100.0;
+  bt := IB0;
+  MB102 := bt;
+  QB1 := MB102 AND B#16#0F;
+  w := IW2;
+  MW104 := w OR W#16#0001;
+  QW2 := MW104;
+  d := ID4;
+  MD108 := d;
+  QD4 := MD108 XOR DW#16#FFFF;
+  i := WORD_TO_INT(PIW256);
+  PQW256 := INT_TO_WORD(i + 1);
+  r := INT_TO_REAL(WORD_TO_INT(PIW258));
+  PQW258 := INT_TO_WORD(REAL_TO_INT(r * 0.5));
+  IF M100.0 THEN
+    MB112 := B#16#1;
+  ELSIF M100.1 THEN
+    MB112 := B#16#2;
+  END_IF;
+END_FUNCTION
+
+FUNCTION FC155 : INT
+VAR_INPUT
+  i : INT;
+END_VAR
+VAR_TEMP
+  b : BOOL;
+  bt : BYTE;
+  w : WORD;
+  d : DWORD;
+END_VAR
+BEGIN
+  b := DB15.DBX0.0;
+  DB15.DBX0.1 := b;
+  bt := DB15.DBB4;
+  DB15.DBB5 := bt;
+  w := DB15.DBW6;
+  DB15.DBW8 := w;
+  d := DB15.DBD10;
+  DB15.DBD14 := d;
+  b := DB15.DX[2, 3];
+  DB15.DX[i, 5] := b;
+  bt := DB15.DB[i];
+  w := DB15.DW[i];
+  d := DB15.DD[i + 4];
+  DB15.DD[2] := d;
+  DB15.DW[i * 2] := w;
+  IF DB62.wr = 0 THEN
+    FC155 := WORD_TO_INT(w);
+  ELSE
+    FC155 := BYTE_TO_INT(bt);
+  END_IF;
+END_FUNCTION
+
+FUNCTION FC156 : INT
+VAR_INPUT
+  dbp : BLOCK_DB;
+  idx : INT;
+  w : WORD;
+END_VAR
+VAR_TEMP
+  dnum : WORD;
+  d : DWORD;
+  b : BOOL;
+END_VAR
+BEGIN
+  dnum := BLOCK_DB_TO_WORD(dbp);
+  WORD_TO_BLOCK_DB(dnum).DW[idx] := W#16#BEEF;
+  d := WORD_TO_BLOCK_DB(dnum).DD[idx];
+  b := WORD_TO_BLOCK_DB(dnum).DX[idx, 3];
+  WORD_TO_BLOCK_DB(w).DX[1, 2] := b;
+  WORD_TO_BLOCK_DB(w).DD[idx + 1] := d;
+  WORD_TO_BLOCK_DB(INT_TO_WORD(15)).DW[2] := dnum;
+  IF WORD_TO_BLOCK_DB(w).DW[0] = W#16#0 THEN
+    FC156 := 0;
+  ELSE
+    FC156 := WORD_TO_INT(dnum);
+  END_IF;
+END_FUNCTION

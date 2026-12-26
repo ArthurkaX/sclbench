@@ -1,0 +1,25 @@
+mod cleared_heads;
+mod cleared_landings;
+mod dead_inner_ju;
+mod dead_jump_chains;
+mod folded_jump_run;
+mod folded_landing;
+mod goto_labels;
+mod jump_lands_on_the_fold;
+mod linear_after_dead_jumps;
+mod paired_dead_jumps;
+mod stacked_clears;
+mod stacked_landings;
+
+pub(in crate::tests) use cleared_heads::*;
+pub(in crate::tests) use cleared_landings::*;
+pub(in crate::tests) use dead_inner_ju::*;
+pub(in crate::tests) use dead_jump_chains::*;
+pub(in crate::tests) use folded_jump_run::*;
+pub(in crate::tests) use folded_landing::*;
+pub(in crate::tests) use goto_labels::*;
+pub(in crate::tests) use jump_lands_on_the_fold::*;
+pub(in crate::tests) use linear_after_dead_jumps::*;
+pub(in crate::tests) use paired_dead_jumps::*;
+pub(in crate::tests) use stacked_clears::*;
+pub(in crate::tests) use stacked_landings::*;

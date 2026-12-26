@@ -1,0 +1,14 @@
+TYPE UDT 5
+TITLE = Drive
+  STRUCT
+   cmd : UDT 3;
+   sts : UDT 4;
+   caption : STRING [12 ];
+   cfg : STRUCT
+    ratio : REAL := 1.000000e+000;
+    poles : INT := 4;
+    maxSpd : REAL := 1.500000e+003;
+    tab : ARRAY [0 .. 7 ] OF REAL ;
+   END_STRUCT ;
+  END_STRUCT ;
+END_TYPE

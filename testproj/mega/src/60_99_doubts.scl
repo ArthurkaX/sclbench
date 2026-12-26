@@ -1,0 +1,844 @@
+// B-263
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC250 : VOID
+TITLE = 'TIME DIV INT (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk250
+VERSION : '0.1'
+VAR_INPUT
+  t : TIME;
+END_VAR
+VAR_OUTPUT
+  oT : TIME;
+END_VAR
+BEGIN
+oT := t DIV 2;
+END_FUNCTION
+
+// B-262
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC251 : VOID
+TITLE = 'TIME times INT (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk251
+VERSION : '0.1'
+VAR_INPUT
+  t : TIME;
+END_VAR
+VAR_OUTPUT
+  oT : TIME;
+END_VAR
+BEGIN
+oT := t * 3;
+END_FUNCTION
+
+// B-266
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC252 : VOID
+TITLE = 'TIME_OF_DAY plus TIME (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk252
+VERSION : '0.1'
+VAR_INPUT
+  t : TIME; tod1 : TIME_OF_DAY;
+END_VAR
+VAR_OUTPUT
+  oTd : TIME_OF_DAY;
+END_VAR
+BEGIN
+oTd := tod1 + t;
+END_FUNCTION
+
+// B-267
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC253 : VOID
+TITLE = 'TIME_OF_DAY minus TIME_OF_DAY (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk253
+VERSION : '0.1'
+VAR_INPUT
+  tod1 : TIME_OF_DAY; tod2 : TIME_OF_DAY;
+END_VAR
+VAR_OUTPUT
+  oT : TIME;
+END_VAR
+BEGIN
+oT := tod1 - tod2;
+END_FUNCTION
+
+// B-268
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC254 : VOID
+TITLE = 'DATE_AND_TIME plus TIME (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk254
+VERSION : '0.1'
+VAR_INPUT
+  t : TIME; dtv : DATE_AND_TIME;
+END_VAR
+VAR_OUTPUT
+  oDt : DATE_AND_TIME;
+END_VAR
+VAR_TEMP
+  dtv_c : DATE_AND_TIME;
+  res_dt : DATE_AND_TIME;
+END_VAR
+BEGIN
+// input copy and result temp: the operator form failed without a line (mega9), the IEC FC1 called by name
+dtv_c := dtv;
+res_dt := AD_DT_TM(T := dtv_c, D := t);
+oDt := res_dt;
+END_FUNCTION
+
+// B-269
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC255 : VOID
+TITLE = 'DATE_AND_TIME minus TIME (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk255
+VERSION : '0.1'
+VAR_INPUT
+  t : TIME; dtv : DATE_AND_TIME;
+END_VAR
+VAR_OUTPUT
+  oDt : DATE_AND_TIME;
+END_VAR
+VAR_TEMP
+  dtv_c : DATE_AND_TIME;
+  res_dt : DATE_AND_TIME;
+END_VAR
+BEGIN
+// input copy and result temp: the operator form failed without a line (mega9), the IEC FC35 called by name
+dtv_c := dtv;
+res_dt := SB_DT_TM(T := dtv_c, D := t);
+oDt := res_dt;
+END_FUNCTION
+
+// B-270
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC256 : VOID
+TITLE = 'DATE minus DATE (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk256
+VERSION : '0.1'
+VAR_INPUT
+  dd1 : DATE; dd2 : DATE;
+END_VAR
+VAR_OUTPUT
+  oT : TIME;
+END_VAR
+BEGIN
+oT := dd1 - dd2;
+END_FUNCTION
+
+// B-243
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC257 : VOID
+TITLE = 'STRING compare by operator (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk257
+VERSION : '0.1'
+VAR_INPUT
+  s : STRING[10]; s2 : STRING[10];
+END_VAR
+VAR_OUTPUT
+  qB : BOOL;
+END_VAR
+VAR_TEMP
+  s_c : STRING[10];
+  s2_c : STRING[10];
+END_VAR
+BEGIN
+// the operator calls the IEC EQ_STRNG: an FC's STRING input only through a copy (mega10)
+s_c := s;
+s2_c := s2;
+qB := s_c = s2_c;
+END_FUNCTION
+
+// B-243
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC258 : VOID
+TITLE = 'DATE_AND_TIME compare by operator (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk258
+VERSION : '0.1'
+VAR_INPUT
+  dtv : DATE_AND_TIME; dtw : DATE_AND_TIME;
+END_VAR
+VAR_OUTPUT
+  qB : BOOL;
+END_VAR
+VAR_TEMP
+  dtv_c : DATE_AND_TIME;
+  dtw_c : DATE_AND_TIME;
+END_VAR
+BEGIN
+// the operator calls the IEC EQ_DT: an FC's DT input only through a copy (mega10)
+dtv_c := dtv;
+dtw_c := dtw;
+qB := dtv_c = dtw_c;
+END_FUNCTION
+
+// B-237
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC259 : VOID
+TITLE = 'BOOL compared with integer (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk259
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  qB : BOOL;
+END_VAR
+BEGIN
+qB := b = 1;
+END_FUNCTION
+
+// B-646
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC260 : VOID
+TITLE = 'BOOL := integer literal (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk260
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  qB : BOOL;
+END_VAR
+BEGIN
+qB := 1;
+END_FUNCTION
+
+// B-014
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC263 : VOID
+TITLE = 'type DT (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk263
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  dshort : DT;
+END_VAR
+BEGIN
+oI := 0;
+END_FUNCTION
+
+// B-310
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC264 : INT
+TITLE = 'reading the FC return value (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk264
+VERSION : '0.1'
+VAR_INPUT
+  a : INT;
+END_VAR
+VAR_OUTPUT
+
+END_VAR
+BEGIN
+DoubtOwnReturn := a;
+DoubtOwnReturn := DoubtOwnReturn + 1;
+END_FUNCTION
+
+// B-638
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC265 : VOID
+TITLE = 'INT# literal prefix (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk265
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := INT#5;
+END_FUNCTION
+
+// B-639
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC266 : VOID
+TITLE = 'BOOL# literal prefix (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk266
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  qB : BOOL;
+END_VAR
+BEGIN
+qB := BOOL#1;
+END_FUNCTION
+
+// B-644
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC267 : VOID
+TITLE = 'REAL literal with underscore (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk267
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  qR : REAL;
+END_VAR
+BEGIN
+qR := 1_000.5;
+END_FUNCTION
+
+// B-653
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC268 : VOID
+TITLE = 'TIME# prefix (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk268
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oT : TIME;
+END_VAR
+BEGIN
+oT := TIME#1S;
+END_FUNCTION
+
+// B-654
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC269 : VOID
+TITLE = 'T#1H30M without underscore (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk269
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oT : TIME;
+END_VAR
+BEGIN
+oT := T#1H30M;
+END_FUNCTION
+
+// B-380
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC270 : VOID
+TITLE = 'nested comment (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk270
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+(* outer (* inner *) still comment *)
+oI := 1;
+END_FUNCTION
+
+// B-130
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='y'; Scl_SetOKFlag:='n'}
+FUNCTION FC272 : VOID
+TITLE = 'monitored array limits (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk272
+VERSION : '0.1'
+VAR_INPUT
+  i : INT;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  ia : ARRAY[1..10] OF INT;
+END_VAR
+BEGIN
+ia[1] := 1;
+oI := ia[i];
+END_FUNCTION
+
+// B-131
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='n'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC273 : VOID
+TITLE = 'no code optimization (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk273
+VERSION : '0.1'
+VAR_INPUT
+  i : INT; j : INT;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := i * 2 + j;
+END_FUNCTION
+
+// B-132
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+{Scl_SetMaximumStringLength:='32'}
+FUNCTION FC274 : VOID
+TITLE = 'maximum string length option (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk274
+VERSION : '0.1'
+VAR_INPUT
+  s : STRING[10];
+END_VAR
+VAR_OUTPUT
+  oS : STRING;
+END_VAR
+BEGIN
+oS := s;
+END_FUNCTION
+
+// B-134
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='y'}
+FUNCTION FC275 : VOID
+TITLE = 'debug info and OK flag (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk275
+VERSION : '0.1'
+VAR_INPUT
+  i : INT; j : INT;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := i + j;
+END_FUNCTION
+
+// B-069
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC276 : VOID
+TITLE = 'constant expression in CONST (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk276
+VERSION : '0.1'
+CONST
+  cA := 4;
+  cB := cA * 2 + 1;
+END_CONST
+VAR_INPUT
+
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := cB;
+END_FUNCTION
+
+// B-401
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC279 : VOID
+TITLE = 'BLOCK_FC and BLOCK_FB parameters (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk279
+VERSION : '0.1'
+VAR_INPUT
+  pFc : BLOCK_FC; pFb : BLOCK_FB;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := 0;
+END_FUNCTION
+
+// B-397 B-402
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC280 : VOID
+TITLE = 'BLOCK actual parameters (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk280
+VERSION : '0.1'
+VAR_INPUT
+  i : INT;
+END_VAR
+VAR_OUTPUT
+  oW : WORD;
+END_VAR
+BEGIN
+FC217(pAny := DB200.words, pDb := DB200, pTmr := T59, pCnt := C34, o := oW);
+END_FUNCTION
+
+// B-453
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC281 : VOID
+TITLE = 'EN on a standard function (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk281
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL; r : REAL;
+END_VAR
+VAR_OUTPUT
+  qR : REAL;
+END_VAR
+BEGIN
+qR := SQRT(EN := b, IN := r);
+END_FUNCTION
+
+// B-451
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC282 : VOID
+TITLE = 'EN := ENO (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk282
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  x : INT; y : INT; z : INT;
+END_VAR
+BEGIN
+FC211(inI := x, outI := y, ioI := z);
+FC211(EN := ENO, inI := x, outI := y, ioI := z);
+oI := y;
+END_FUNCTION
+
+// B-452
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC283 : VOID
+TITLE = 'EN := TRUE constant (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk283
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  x : INT; y : INT; z : INT;
+END_VAR
+BEGIN
+FC211(EN := TRUE, inI := x, outI := y, ioI := z);
+oI := y;
+END_FUNCTION
+
+// B-469
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC284 : VOID
+TITLE = 'timer number at the upper limit (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk284
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+VAR_TEMP
+  t5v : S5TIME;
+END_VAR
+BEGIN
+t5v := S_ODT(T_NO := T69, S := b, TV := T#1S, R := b, Q := q);
+END_FUNCTION
+
+// B-350
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC285 : VOID
+TITLE = 'FOR counter changed in the body (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk285
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  k : INT;
+END_VAR
+BEGIN
+oI := 0;
+FOR k := 1 TO 3 DO
+  k := k + 1;
+END_FOR;
+END_FUNCTION
+
+// B-051
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC286 : VOID
+TITLE = 'BLOCK_SDB parameter (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk286
+VERSION : '0.1'
+VAR_INPUT
+  pSdb : BLOCK_SDB;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := 0;
+END_FUNCTION
+
+// B-209
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC288 : VOID
+TITLE = 'row of a 2-dim ARRAY as ARRAY (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk288
+VERSION : '0.1'
+VAR_INPUT
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  grid : ARRAY[1..2, 1..3] OF INT;
+  row : ARRAY[1..3] OF INT;
+END_VAR
+BEGIN
+row := grid[n];
+oI := row[1];
+END_FUNCTION
+
+// B-189
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC290 : VOID
+TITLE = 'assignment to WORD_TO_BLOCK_DB(w).DW[i] (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk290
+VERSION : '0.1'
+VAR_INPUT
+  dbNo : WORD; i : INT; tw : WORD;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+WORD_TO_BLOCK_DB(dbNo).DW[i] := tw;
+oI := 0;
+END_FUNCTION
+
+// conversion table of the manual, 13.5
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC291 : VOID
+TITLE = 'TIME_TO_S5TIME and S5TIME_TO_TIME (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk291
+VERSION : '0.1'
+VAR_INPUT
+  t : TIME; s5 : S5TIME;
+END_VAR
+VAR_OUTPUT
+  oS5 : S5TIME; oT : TIME;
+END_VAR
+BEGIN
+oS5 := TIME_TO_S5TIME(t);
+oT := S5TIME_TO_TIME(s5);
+END_FUNCTION
+
+// B-567 B-569
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC292 : VOID
+TITLE = 'BCD_TO_INT and INT_TO_BCD (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk292
+VERSION : '0.1'
+VAR_INPUT
+  w : WORD; i : INT;
+END_VAR
+VAR_OUTPUT
+  oI : INT; oW : WORD;
+END_VAR
+BEGIN
+oI := BCD_TO_INT(w);
+oW := INT_TO_BCD(i);
+END_FUNCTION
+
+// B-567 B-569
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC293 : VOID
+TITLE = 'BCD_TO_DINT and DINT_TO_BCD_DWORD (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk293
+VERSION : '0.1'
+VAR_INPUT
+  dw : DWORD; d : DINT;
+END_VAR
+VAR_OUTPUT
+  oD : DINT; oDw : DWORD;
+END_VAR
+BEGIN
+oD := BCD_TO_DINT(dw);
+oDw := DINT_TO_BCD_DWORD(d);
+END_FUNCTION
+
+// B-616
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC294 : VOID
+TITLE = 'IEC DT_DATE and DT_TOD (no DT_TO_DATE in SCL V5, mega4)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk294
+VERSION : '0.1'
+VAR_INPUT
+  dtv : DATE_AND_TIME;
+END_VAR
+VAR_OUTPUT
+  oDd : DATE; oTd : TIME_OF_DAY;
+END_VAR
+VAR_TEMP
+  dtv_c : DATE_AND_TIME;
+END_VAR
+BEGIN
+  // an FC's STRING/DT input passes on only through a copy (mega4 probe6)
+  dtv_c := dtv;
+// IEC FC6 DT_DATE and FC8 DT_TOD
+oDd := DT_DATE(IN := dtv_c);
+oTd := DT_TOD(IN := dtv_c);
+END_FUNCTION
+
+// B-388
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC295 : VOID
+TITLE = 'symbol name without quotes (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk295
+VERSION : '0.1'
+VAR_INPUT
+
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  x : INT; z : INT;
+END_VAR
+BEGIN
+z := 2;
+BgSimpleCallee(inI := 1, outI := x, ioI := z);
+oI := x;
+END_FUNCTION
+
+// B-110 B-304 B-213
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION_BLOCK FB240
+TITLE = 'two FB instances (an FB in a STRUCT is refused, mega5)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk240
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR_OUTPUT
+  y : BOOL;
+END_VAR
+VAR
+  inA : FB201;
+  mem : FB201;
+  v : INT;
+END_VAR
+BEGIN
+inA(in1 := 1, inB := go, io := v);
+mem(in1 := 2, io := v);
+y := inA.q OR mem.q;
+END_FUNCTION_BLOCK
+
+// B-214
+DATA_BLOCK DB220
+FB240
+BEGIN
+END_DATA_BLOCK
+
+// B-109
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION_BLOCK FB241
+TITLE = 'two multi-instances (an ARRAY OF FB is refused, mega5)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk241
+VERSION : '0.1'
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR
+  inst1 : FB201;
+  inst2 : FB201;
+  x : INT;
+END_VAR
+BEGIN
+inst1(in1 := 1, io := x);
+inst2(in1 := 2, io := x);
+END_FUNCTION_BLOCK
+
+// B-127
+DATA_BLOCK DB221
+TITLE = 'read only (doubt)'
+READ_ONLY
+STRUCT
+  v : INT := 5;
+END_STRUCT;
+BEGIN
+END_DATA_BLOCK

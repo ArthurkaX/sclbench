@@ -1,0 +1,598 @@
+# Workflow: from an upload to a verified rebuild
+
+For an engineer with STEP 7 V5.x and a Windows VM. Goal: take the blocks uploaded from a
+PLC, recover readable SCL, name the variables, rebuild the project in STEP 7, prove it
+equals the original and hand colleagues a report. Times are from a project of about 220
+blocks. `PLANT.sclb` is the sclbench project file, `ORIG` the STEP 7 project folder (the
+one holding the `.s7p`), `C:\work` the guest's working root, `vm1` the libvirt domain.
+
+Every command has `--help`; the run ledger (step 13) records what was done. The GUI
+Guide walks the same road in six steps (Project; Symbols, IO and documents;
+Reconstruction; Names and comments; Review names; Save): steps 2, 5, 6, 7, 8 and 9
+below are those, under the same names, and the VM steps 10 to 12 are the advanced
+option the Guide leaves out.
+
+## 1. Get an upload
+
+Upload the program from the PLC with STEP 7 (SIMATIC Manager, PLC > Upload to PG) into a
+new project, or from PLCSIM (`vm smoke --keep` leaves PLCSIM running for that). Keep the
+result as ORIG. Fails: a block the PLC does not give up (know-how protected, F-system blocks do not
+download to PLCSIM) stays missing or is copied; `verify` reports what is missing.
+
+## 2. Project: import into a .sclb
+
+```sh
+sclbench import --step7 ORIG PLANT.sclb
+```
+
+Keeps the project folder whole in one SQLite file (created when missing). Seconds to
+minutes, no VM. `ORIG` is the folder holding the project's `.s7p` file (the `.s7p` itself
+does too), not a single block file: a folder without a `.s7p`, or a path that does not
+exist, is refused with what to give. The original is never changed; names are a layer
+over it. The GUI does this on "Open STEP 7 project", with the file beside the folder
+(`<folder>.sclb`).
+
+## 3. Status
+
+```sh
+sclbench status PLANT.sclb          # --json for tools
+sclbench status PLANT.sclb --by-block   # also one line per FC, FB and global DB
+```
+
+Lists the originals (kind and size; an IO list shows its file name, `--paths` adds where they came from), per program the
+variables by class, each counted once and as the export's `INDEX.md` counts them:
+`positional` (left to name), `proposed`, `accepted`, `inherited` (a STRUCT member passed whole
+to a formal, named there), `own` (the project's own declarations, RET_VAL); then the rows of
+the name layer and the commands to run next. Look here first after every step. If the project
+holds several S7 programs, run `sclbench project folders PLANT.sclb` to get the block folder
+id each command takes with `--folder`.
+
+## 4. Offline project (optional)
+
+If the plant also has the offline project (the program as written, with names and
+comments), keep it as a second `.sclb` and compare:
+
+```sh
+sclbench import --step7 OFFLINE_DIR OFFLINE.sclb
+sclbench verify OFFLINE.sclb PLANT.sclb --reconcile      # --json for tools
+```
+
+Per block: code equal, "interface equal, code differs" (one class: only the code
+differs), "code differs" (the interface too), DB equal, DB actual
+values (structure equal, live values differ: not a failure), DB layout differs, only
+offline, only upload, UDTs only offline (counted). Exit 1 only for the two "code
+differs" classes, DB layout differs, only upload and an upload folder with no blocks.
+Names of an equal block can then be taken from the offline one: `project stl` and
+`project lift` take repeatable `--names-from OFFLINE.sclb` (or a block folder id of the same
+project), which names the blocks of an upload that keep no declaration text from the
+offline block of the same kind and number whose interface matches (Exact > Moved >
+InterfaceOnly, earlier donor on a tie, an instance DB follows its FB's donor, duplicate
+or unreadable donors refused); `project verify` takes it too. `names-from` turns that match into proposals and also proposes the offline
+symbol table's differing names under `SYMBOLS`; names already accepted or waiting are left
+alone, and `--layout` matches DB members by offsets and types instead of the interface.
+Several offline projects may follow the `.sclb` (`names-from PLANT.sclb OFFLINE [OFFLINE...]`):
+each is matched on its own, one donor gives a block all its names (Exact > Moved >
+InterfaceOnly, earlier donor on a tie; an instance DB follows its FB's donor when that donor
+named it), symbols are chosen per address with a block symbol following its block's donor,
+and an equal-class different name is shown as `also` and JSON `alternatives`; the same donor
+twice and `--layout` with several donors are refused. A second run stores nothing, and a
+reversed order does not replace waiting proposals. A DB whose structure was replaced by a take from the CPU (positional
+`STATn` names) has a backup of the project before the take. `sclbench take-names PLANT.sclb
+DB4 --backup BACKUP_PROJECT[:FOLDER]` lists the older names for the same address, type
+and tree (sure until the first structural difference, unsure after it; UDT members and
+comments too): listing writes nothing. Confirm with `--all-sure` or `--take PATH`
+(repeated) and the `text_hash` of the list in `--expect HASH`: the names go into the
+`.sclb` as the block's next edit over the taken text, edit #1 stays in history, and with
+`--sync-file FILE` the unchanged sync source is rewritten in the same step. Callers that
+still name positional paths refuse the write unless `--allow-callers`; names left
+positional (`left`) are named with `sclbench edit`. Global DBs only. The GUI Guide has
+no step for this.
+
+## 5. Symbols, IO and documents (optional)
+
+- IO list: `sclbench io template PLANT.sclb IO.csv` writes every I/Q/PI/PQ address the
+  code uses, for you to fill `Tag` and `Description` from wiring diagrams or the plant's
+  own IO list; `sclbench io import PLANT.sclb IO.csv` takes it back, and
+  `sclbench io check PLANT.sclb` shows IO the code uses that no list names and the
+  reverse. The list may be a CSV or a TSV (fields `;`, `,` or TAB), UTF-8, UTF-16 or
+  cp1251/cp1252, or a STEP 7 symbol table export (`.sdf` or fixed-width `Symbols.asc`); the columns are found by their
+  header (address/operand, name/tag/symbol, comment, and the Russian and German words for them)
+  or given with `--sheet-cols`; without a header the cells tell them (addresses, one word a
+  row for the name, several for the description, data types), and when they cannot, the error
+  gives the `--sheet-cols` line to try; `io import --help` lists the spellings an address takes.
+  An `.xlsx` must be converted first (`soffice --headless --convert-to csv FILE.xlsx`).
+- Documents: `sclbench docs PLANT.sclb add FILE...` keeps the plant's manuals,
+  descriptions and alarm lists as text (a PDF or a Word file is refused with the way
+  to get text out of it); `sclbench docs PLANT.sclb` lists them. They land in the
+  export as `docs/`, and an agent cites `docs/FILE:LINE` for a name it takes from one.
+- Panel projects: `sclbench hmi add PLANT.sclb FILE.fwx|FILE.psb...` keeps WinCC flexible
+  PDATA.FWX projects byte for byte (the whole file, its user administration included, which
+  sclbench never reads or shows); a supported OP277 ProSave `.psb` backup is extracted first
+  and only its PDATA.FWX is kept, while other panel types/ProSave formats and raw `.hmi`
+  project databases from `HmiEs` are refused. `hmi list` lists them, `hmi show` prints one (a
+  `.sclb` with `--panel NAME`, a `.fwx` file directly, or a supported OP277 `.psb` backup;
+  `hmi extract FILE.psb --out FILE.fwx` extracts a backup alone). `hmi dump FILE --out DIR`
+  writes one panel as a new folder of texts (tags, screens, alarms, key actions, address
+  cross-references), SVG outlines of the screens and the BMP pictures; which key does what is
+  inferred from the file's structure, and marked so. `export` writes
+  `hmi/PANEL.md` per panel: connections, evidence by DB and address and M/I/Q, and
+  screens, with nearby labels marked as guesses and addresses in no block of the
+  program counted and listed; `context PLANT.sclb BLOCK --only hmi` (and `SYMBOLS
+  ADDR --only hmi`) shows panel evidence at the addresses used, capped with the full
+  list in the export. When a panel has several PLC connections each line names its
+  connection (a project with one block folder holding blocks is used even when other live folders are empty).
+  `sclbench hmi propose PLANT.sclb [--panel NAME] [--connection N] [--dry-run] [--json]`
+  proposes names from the panel's meaningful tags for exact DB members and M/I/Q symbols (source `hmi`),
+  printing proposals and skips by reason with counts, never accepting and writing nothing on `--dry-run`.
+  In s7daemon's quick window `0 More` → `E Project evidence` lists the kept HMI panels, IO lists
+  and documents; it adds panel backups (`A`, `sclbench hmi add --json`), IO lists (`I`,
+  `sclbench io import --json`), text documents (`D`, `sclbench docs … add --json`) and proposes
+  names from an offline project (`O`, `sclbench names-from --json` on a `.sclb` or a `.s7p`
+  folder; proposals only), one file at a time from the system file dialog, then refreshes
+  `sclbench export`, and copies the line for an agent restoring the plant (`sclbench export`,
+  `context … --only hmi`, `hmi propose --dry-run`; names are proposed, not accepted); without a
+  `.sclb` it can create one from the project folder after a confirmation and link it in
+  `s7sync.ini`.
+- Symbols: `sclbench symbols PLANT.sclb` lists the program's symbols (the symbol table's and
+  those the code uses) with the name shown; a symbol is named like a variable of the block
+  `SYMBOLS` (`rename PLANT.sclb SYMBOLS M10.3 pump_on`).
+
+## 6. Reconstruction
+
+STL to SCL runs by itself in the GUI on opening. From the command line the project
+`status` shows how many FCs and FBs lift; two forms of `project lift` write the sources:
+
+```sh
+sclbench project lift PLANT.sclb FC7             # that block alone, to stdout
+sclbench project lift PLANT.sclb --out DIR       # every FC and FB, one line per block
+sclbench project lift PLANT.sclb FC7 --out DIR   # only FC7, into DIR/FC7.scl
+```
+
+`--out DIR` without a block writes every FC and FB and wants DIR empty or new; with a
+block it writes only that one, beside the files of earlier runs. A refused block gets no
+file and its status line says why. `project lift PLANT.sclb BLOCK` alone tells a refusal
+on stderr and **exits 3** (0 a block lifted, 1 the block is not found, 2 a bad command
+line; `--out` runs complete with 0, refusals counted). `project stl` prints the STL of
+any block; with the offline project's info records it shows the stored block title and
+comment, each network's title and comment, standalone comment lines, blank lines and
+inline statement comments in STEP 7's places (an upload has none; an unreadable record
+prints nothing for its own network). A block that does not lift (STL, LAD, FBD, or an SCL
+block the lifter refuses) is kept as the project holds it and copied at the build.
+
+`sclbench project sources PLANT.sclb --extract BLOCK --out FILE [--source NAME] [--mnemonics english]`
+writes the exact lines of an AWL block from its source to a new file (an existing file is
+refused); `--source NAME` takes it from that source, named as `project sources` prints it and
+compared as STEP 7 compares source names (not case sensitive). A block two sources define is
+refused without `--source`, listing each source's name, time and listing state (and whether
+its text of the block matches the block where the listing's comparison can tell), ending with
+a line saying to give `--source`; an unknown source or one that does not define the block
+(naming the sources that do) is refused too; only the sources of the chosen folder's program
+count. When every defining source's slice is byte-identical after line
+ends, the block is extracted from the first and stderr says which sources agree. The newest
+source is never chosen automatically. `--mnemonics english` translates the German SIMATIC STL
+mnemonics of the code between `BEGIN` and `END_FUNCTION`/`END_FUNCTION_BLOCK`/
+`END_ORGANIZATION_BLOCK` to the English ones and prints the changed statement count and the
+counts for each mnemonic pair (`U -> A 38`), while headers, declarations, comments, symbols,
+strings and line endings stay byte for byte. A block defined by an SCL source, no source, or
+text that is already English, mixed or has an unknown operation or operand is refused with
+every reason and its source line number, and no file is written.
+
+## 7. Names and comments
+
+Lifted SCL is readable only with names. Names are a layer over the original: nothing in
+the code changes, only what a variable is called. The GUI offers a model endpoint or your
+own agent (the export folder and a task to copy); the commands below are the same two ways.
+Check the block first: `sclbench context PLANT.sclb FB61 --only header` opens with `scl` or
+`stl` (a refusal named there when the SCL block does not lift). A block that stays STL is
+copied at the build, so names given to it are stored, reviewed and then left out of the
+sources (except a plain STL FC or FB written by `build --stl-sources`). `status` says so in one `kept` line per program (`N names in M blocks are left
+out of a build …`, the first five blocks, the rest in `--json`) and a `propose` batch in
+one line at its end; the reason is `is not SCL (copied as it is)` for STL, LAD and FBD
+blocks and the lifter's own for an SCL block it refuses.
+
+- Main way, a model: `sclbench name PLANT.sclb --agent DIR` (DIR is the folder `sclbench
+  export` made) runs one conversation per unit (a block, a global DB, a group of symbols),
+  callees before callers, `--jobs` at once. The model reads DIR with `list_dir`, `read_file`
+  and `grep` and gives names with `propose` (a dry run first); each name passes the checks of
+  `propose` and is stored as a proposal of source `llm`, with a comment and its evidence.
+  Without `--agent` one request per unit carries `context --json`. The settings (endpoint,
+  optional key file, model) are in `~/.config/sclbench/llm.toml` (on Windows
+  `%APPDATA%\sclbench\llm.toml`), format in `sclbench name --help`:
+
+  ```toml
+  base_url = "http://localhost:11434/v1"   # OpenAI-compatible server
+  model    = "qwen2.5-coder:14b"
+  # api_key_file = "~/.config/sclbench/llm.key"  # omit for a local server with no key
+  ```
+
+  When `api_key_file` is left out, no `Authorization` header is sent (the GUI form accepts a
+  URL and model alone); the host the code goes to is printed first. Replies are cached, a
+  repeated run asks nothing; the run is a line of `sclbench runs` (kind `name`). `--dry-run`
+  writes nothing.
+- Fallback, an agent or script of your own: `sclbench context`, `vars`, `grep`, `symbols` show what a block does;
+  `sclbench propose PLANT.sclb --file NAMES.json` (array of `{block, var, name, why,
+  comment}`) stores proposals; `--dry-run` checks them and prints one line per entry (the
+  verdict, and the reason when refused, with a name the checks take: `try 'Enable'`),
+  `--refused` prints only the refused entries and the summary, `--like FB10 FB11` copies the
+  names to a block declared alike. `rename` proposes one name.
+- Reading as files: `sclbench export PLANT.sclb DIR` draws the project as a read-only folder
+  an agent reads with `grep`, `cat` and `ls`: with one nonempty live block folder, `blocks/FB10.scl` at the root (lifted SCL, else `.awl`;
+  accepted names and proposals waiting, each marked `// proposed #ID: comment` at its
+  declaration; first line: symbol, callers, instance DBs), `db/`, `udt/`, `symbols.csv`,
+  `io.csv`, `docs/` (the plant's texts in UTF-8, when the user gave any), `calls.md` (callers
+  with actuals) and `INDEX.md` (what lies where, per block the variables positional, proposed,
+  accepted, inherited and own as `status` counts them, the words the name checks refuse by
+  class, the order of work from the bottom of the call graph up, how to name, the documents and their
+  lines; "Accesses past a DB's end": each block's accesses by a constant address outside the
+  DB's length, whose lines end `// past the end of ...`). The store remembers the folder and draws it again after `propose`, `rename`,
+  `accept`, `reject`, `withdraw`, `recheck --withdraw`, `io import`, `docs add` and
+  `view --apply` (only the files that changed are written; a failure is a warning and the
+  names stay); `export PLANT.sclb --refresh [DIR]` does it by hand. Edits in the folder are
+  overwritten. With several nonempty live folders, each program has its own top-level folder
+  (`Bausteine/`, `Bausteine_<id>/`, ...) holding that layout, and empty live folders are left
+  out (a wholly empty project marks them `empty` in `INDEX.md`).
+  A Rust caller uses `sclbench_cli::project::export::refresh(store, dir)`.
+
+## 8. Review names
+
+`sclbench names PLANT.sclb --status proposed --source io-truth` lists one source at a
+time (`--block FB10` and `--var` narrow it further, the filters `names --help` lists),
+then `sclbench accept PLANT.sclb ID...` or `reject`; `withdraw` takes a proposal back.
+A batch decision can name its rows by query instead of ids:
+`sclbench accept PLANT.sclb --source io-truth --block SYMBOLS --var-kind I,Q` decides
+the still waiting proposals matching all given filters (several values of one filter
+are any of them), and `--all-waiting` takes every proposal still waiting. `--dry-run`
+prints the count and a sample first. A query run again decides only what is still
+waiting, so repeating it after an interruption finishes the batch; one call is one
+transaction. `--why-class` picks evidence classes (`code_equal`, `interface_equal`,
+`layout_equal`, `donor_symbol_table`, `io_list`, `panel_tag`, `like`, `other`,
+`none`).
+
+A name has one source, the filter `--source`: `io-truth` (a row of the IO list), `agent`
+(a script or a person's JSON file, through `propose`), `llm` (`sclbench name`), `offline`
+(`names-from`, the plant's offline project), `hmi` (a panel tag, through `hmi propose`) and
+`user` (a name you gave with `rename --accept`). In the GUI Guide: a summary per block, accept or reject per block,
+Accept all (with the count confirmed), and undo of the last batch.
+
+- GUI Workbench: `sclbench-gui PLANT.sclb` (build it with `cargo build -p sclbench-gui`). The
+  proposals panel lists them with their evidence (`why`), filters by block, source and
+  text, and accepts or rejects the shown rows. "Proposed names" shows the code as if
+  they were accepted, without changing anything.
+
+Fails: a proposal is refused when the name is not an S7-SCL identifier (24 characters,
+no keyword, no address) or not unique in its block; the refusal is listed and the exit
+code is 1. Proposals made before a rule existed are checked again whenever they are
+applied (build, report, GUI preview) and skipped; only `build --proposed` prints a
+`skip` line for each on stderr, `report` and the GUI preview skip them silently.
+`sclbench recheck PLANT.sclb [--withdraw]` is how you find them: the checks are only run
+when a name is applied, so a project whose rules grew or whose blocks changed can hold
+proposals that never would pass now; `recheck` lists them with the reason, `--withdraw`
+takes them all back undecided, so the variable is free to be named again.
+
+## 9. Save: build the sources
+
+```sh
+sclbench build PLANT.sclb OUT                # OUT defaults to build/ beside the .sclb
+sclbench build PLANT.sclb OUT --proposed     # proposals waiting count as accepted
+sclbench build PLANT.sclb OUT --stl-sources  # plain STL FCs and FBs as AWL sources
+sclbench build PLANT.sclb OUT --stl-sources --retry-stl-sources  # ignore the ledger once
+```
+
+Writes `OUT/<plc>/`: one `.scl` per FC and FB that lifts, `.awl` for DBs and UDTs,
+`Symbols.sdf`, and `order.txt` (compile order; `copy` for a block that does not lift,
+taken over from the original, and for a folder UDT proven unchanged against the original
+declaration so its interface time stamp stays intact; `sclbench edit`
+still shows and edits it, turning it back into a compiled source). With `--stl-sources`, an STL FC or FB that the build copies
+without the flag is instead written as an importable `.awl` source: its header, stored
+titles and comments, declarations and statements under the name layer's names (initial
+values and comments where stored). A block not plain for that stays `copy` with the reason
+in the report: an OB, LAD or FBD, `KNOW_HOW_PROTECT`, `STANDARD`, an unknown instruction,
+or declarations missing or not fully decoded. A block whose STL source the last recorded
+import failed (or put back), or whose verify differed (or restored after a failed compile),
+is a `copy` with that reason on the next `build --stl-sources` while its source text is
+unchanged (its build note carries `source=HASH`); a changed name or a different source text
+is written again, and an equal or unreachable-BE result stays a source. A later import
+`compiled` clears only an import failure, never a verify difference; import `kept`, verify
+`missing` or `extra`, and unknown outcomes change nothing. A failure and a difference
+are kept apart, so a later failure never hides a difference. The reason names the run and its
+date (`sclbench runs PLANT.sclb --items ID` shows it), and the report ends with a `retry` line
+counting such copies. `--retry-stl-sources` ignores the ledger's results for that build.
+Without the flag the build is unchanged. The GUI's Save step writes the same folder with short
+steps for SIMATIC Manager (import `Symbols.sdf` over the old table, compile the sources in the
+order of `order.txt`) and the HTML report of step 13; no VM is needed for it. On a PC with
+STEP 7 and s7daemon the same step has "Write into STEP 7", which does the import and the
+verify of step 11 and records them in the ledger of step 13 (step 14).
+A second for a hundred lifted blocks, about a minute for 300 (debug build). OUT is refused when it holds files but no
+earlier build. After a change of names, `sclbench build PLANT.sclb OUT --patch OUT_BEFORE`
+(OUT_BEFORE the build imported before) writes `patch.txt` beside `order.txt`: only the
+blocks that must compile again, the others `copy`, for an import of `patch.txt` over the
+project the earlier import made (step 15; the GUI's step 6 does it on a PC with STEP 7). Its first output line says
+`patch.txt: N sources to compile (of M)`, and the ledger line says `patch of OUT_BEFORE`
+or `full`.
+
+## 10. VM setup (once)
+
+The VM runs STEP 7 and PLCSIM; sclbench drives it through the QEMU guest agent.
+Steps 1 to 9 and the report (step 13) need no VM: `sclbench vm status` without a
+`vm.toml` says so on its first line, before the format, and exits 1.
+On the user's own Windows PC beside STEP 7 none of this is needed: see the note at the end
+of step 12.
+
+1. Settings in `~/.config/sclbench/vm.toml` (local, never committed; the format is in
+   `sclbench vm --help`):
+
+   ```toml
+   domain       = "vm1"                 # libvirt domain with the guest agent
+   shared_host  = "/path/on/host"       # folder the guest sees as shared_guest
+   shared_guest = 'X:\share'
+   work_guest   = 'C:\work'             # imp\ and sim\ are made under it
+   user         = "dev"                 # interactive user of the STEP 7 session
+   import_task  = "sclbimp"             # scheduled tasks, see below
+   smoke_task   = "sclbsim"
+   ```
+
+   Optional keys: `connect`, `import_launcher`, `smoke_launcher`, `step7_dir`,
+   `codepage`, `stall_minutes` (10), `poll_seconds` (15), `max_minutes` (240).
+2. Two scheduled tasks in the guest, Run As the interactive user, "Interactive only",
+   running 32-bit PowerShell on the launcher files (`<work_guest>\imp\runimp.ps1`,
+   `<work_guest>\plcsim_up.ps1`). STEP 7's COM and PLCSIM need that user's desktop
+   session; a plain remote session cannot do it. sclbench writes the launcher each time.
+3. The shared folder: the host path `shared_host` is the guest's `shared_guest`. A build
+   under it is used in place, otherwise it is copied there.
+4. NotiFile/RegFile rights: Users need write access to `NotiFile.dat` and `RegFile.dat`
+   in `Siemens\Step7` (Program Files). Without it STEP 7 waits about 2.6 s on every change
+   and download: an import of 770 blocks took 2 h 47 min instead of 6 min. `vm` refuses
+   to start without the right and prints the `icacls` line; `--fix-acl` grants it. The
+   right can disappear (a process recreated the files): check again before long jobs.
+5. SCL compiles and PLCSIM must not run at once: a running PLCSIM holds the STEP 7
+   licence and the next SCL compile waits on a dialog nobody sees. `vm` stops leftovers
+   before each job: in the guest always, on this PC only with `--kill-step7` (otherwise it
+   refuses while they run, as they may be the user's own editors).
+
+## 11. Check the guest, import, verify, smoke
+
+```sh
+sclbench vm status                        # exit 1 when the guest is not fit for a job
+sclbench vm import --original GUEST_ORIG --build OUT --folder Bausteine --name rebuild --fetch REBUILT --record PLANT.sclb   # --folder: dir under OUT (default 00000001)
+sclbench verify ORIG REBUILT --record PLANT.sclb
+sclbench verify UPLOAD REBUILT --original-upload    # first project is a PLC upload; see below
+sclbench vm smoke --project GUEST_ORIG    --record PLANT.sclb --note original
+sclbench vm smoke --project GUEST_REBUILT --record PLANT.sclb --note rebuild
+```
+
+- `vm status`: agent answers, STEP 7 helper and PLCSIM processes, the NotiFile/RegFile
+  right, the two tasks, windows of the user's session; exit 1 on a window of STEP 7, PLCSIM or
+  `SCSDialogX` left open (a job in the guest closes it by PID first; on this PC it refuses without
+  `--kill-step7`). A silent agent means the VM itself
+  hangs (it happens after hours of work): restart it by hand, sclbench cannot.
+- `vm import` (about 3.5 min): the build is imported into a copy of the original in the
+  guest, SCL is compiled by STEP 7 through `s7daemon-cli import-build` over
+  `s7com32.exe`.
+  A source is compiled over its block, so kept callers get no time stamp conflict. Prints `compiled N, failed M, kept K`; a failed block
+  is copied back from the original and its SCL error is in the transcript in `--out`
+  (default `vm-out/`). Block names under `--name` are letters and digits only.
+  `--original` and `--project` are paths in the guest; `--build` is a host path: the build folder `OUT` itself,
+  which holds the program directory (`OUT/Bausteine_00000012`, as `sclbench build` names it, or
+  `OUT/Bausteine`; `chain run` passes its `WORK/build` and finds the only directory), not a folder inside it.
+  `--folder` is that directory name, not the block folder id `00000012`.
+- `verify` compares code of every OB/FC/FB, layout and values of every DB and layout of
+  every UDT, original against rebuild; exit 1 on any difference or missing block. With
+  `--original-upload` the first project is explicitly a PLC upload and the second its
+  rebuild: UDTs found only in the rebuild are listed one per line as
+  `UDT7  rebuild only (original upload)`, kept out of `extra`, `data_total` and the JSON
+  `blocks` (JSON carries `rebuild_only_udts` and `summary.rebuild_only_udts`, the text adds
+  `, rebuild-only UDTs N`), and recorded as `rebuild_only_udt` items with
+  `original-upload=true` in the run's args. The first project holding any UDT or no
+  comparable blocks is refused, and every other difference (extra DB, missing block, DB
+  values, restored block) still exits 1. A code
+  block differing only by unreachable trailing `BE` (`65 00`) words after its last `BE`
+  (proven as in `docs/DESIGN.md`) is its own class, `unreachable BE at the end`, counted
+  apart from equal and differs; it passes and is not sent back to copy. It
+  needs the rebuilt project on the host: `vm import --fetch DIR` copies it back (a new or
+  empty folder, through the shared folder). About 1 s. After the fetch the run removes
+  from the shared folder what it put there itself (its build copy, launcher and output);
+  `vm smoke` does the same with its launcher and the fetched summary, log and buffer, once
+  they are on the host (not after a failed fetch); `--keep-share` leaves them.
+- `vm smoke` (about 3.5 min each): memory reset, download, RUN, mode and diagnostic
+  buffer through `s7daemon-cli plcsim-smoke` over `s7com32.exe`. Prints `download ok N failed M`
+  (never 0 blocks), `state end`, the number of events; exit 1 when the test failed (no block
+  downloaded, a step failed), after it is recorded; some blocks failed (`differs`) is exit 0. `--template`, `--iface 1`, `--program-path` are for an upload whose station
+  reaches PLCSIM only through a template or a given interface. Compare the original and
+  the rebuild: same counts, same `state end`, same buffer without time stamps.
+- If a log does not grow and the STEP 7 compilers (`s7kafapx`, `s7sclapx`) make no CPU
+  progress for `stall_minutes`, the job stops, lists the windows of the user's session and
+  the log's last line and exits 1: it names the window that is the likely cause (a modal
+  dialog in a session no one sees is the usual one), or says that the script itself may hang
+  when none is open. A compiler working through a long source counts as progress even while
+  the log stands still; a dialog waiting for an answer uses no CPU and is still caught. A
+  source line of 255+ characters, or a name read as an address or keyword, can make STEP 7
+  compile a block to nothing without an error; check the compiler errors in the transcript
+  (a failed SCL, STL or DB source has its error pane messages, each with its source line,
+  under it and in `import.json`, at most 20 messages with the rest counted; if the pane
+  cannot be read the log says so and the import goes on).
+
+## 12. All of it in one command
+
+```sh
+sclbench chain run PLANT.sclb [--proposed] [--stl-sources] [--retry-stl-sources] --original-guest 'C:\work\orig' [--template GUEST_DIR] [--iface 1]
+sclbench chain run PLANT.sclb --from smoke-orig        # resume where it stopped
+sclbench chain run PLANT.sclb --only compare [--diag-orig FILE --diag-new FILE]
+```
+
+Steps in order: `build`, `import`, `verify`, `smoke-orig`, `smoke-new`, `compare`
+(the two diagnostic buffers without time stamps). The VM steps call the same driver as
+`sclbench vm`; the imported project is fetched to `WORK/import/project` for `verify`.
+Each step is a run in the ledger with `args` starting `chain=ID step=STEP`; `compare` is
+recorded as its own kind, `compare` (shown as "Diag Buffers" in the report and the GUI).
+State is in `chain/` beside the store (`chain.json`, `--work DIR` to change). A `failed`
+step stops the chain; `differs` is recorded and the chain goes on; exit 1 unless every step
+is ok. `--from STEP` resumes with what earlier steps left, `--only STEP` runs one; a step
+run again forgets what depends on it. `--original-guest`, `--folder`, `--template` and
+`--iface` are remembered for later runs; the last two reach both smokes; `--stl-sources`
+builds as `sclbench build --stl-sources` does, and the next chain's build reads the
+recorded import and verify results as that build does; `--retry-stl-sources` (needs
+`--stl-sources`) ignores them for that build.
+
+Full chain, two projects (debug build):
+
+| project | build | import | verify | smoke original | smoke rebuild | in all |
+|---|---|---|---|---|---|---|
+| 217 blocks, own station | 1 s | 211 s | 1 s | 211 s | 226 s | ~11 min |
+| 432 blocks, `--template` station | 77 s | 260 s | 0 s | 414 s | 397 s | ~19 min |
+
+A smoke through a template station loads about one block a second.
+
+Fallback, when one VM step cannot run through the driver: do it by hand (the import with
+`s7daemon-cli import-build`, the smoke with `s7daemon-cli plcsim-smoke` or `sclbench vm smoke`)
+and give the chain its results: `--from verify --imported HOST_DIR --imported-guest GUEST_DIR`,
+and for smokes made outside `--diag-orig` / `--diag-new` (with `--from smoke-new` or
+`--only compare`). The smoke tests themselves run in the VM (or on this PC with STEP 7, mode
+local): a `chain run --only compare` without them says so and names the two files their
+`LOG.diag.txt` gives, a `smoke-orig`/`smoke-new` step or a smoke test made by hand.
+
+### On the user's own Windows PC (mode local)
+
+On a PC with STEP 7 installed, the same commands run on this PC, in 32-bit PowerShell as the
+current user, on local paths (`mode = "local"` is the default there; see DESIGN, "Platforms").
+The import runs `s7daemon-cli import-build` over `s7com32.exe`; a copy whose `Global\Language`
+starts with a language STEP 7 has not installed gets an installed language first in the copy
+only (the original keeps its file). The CPU's blocks beside the offline
+project are listed by `s7daemon-cli online-list` and uploaded into a scratch copy by
+`s7daemon-cli online-upload`, both over `s7com32.exe`; the smoke test runs `s7daemon-cli
+plcsim-smoke` over `s7com32.exe`, and status runs in 32-bit PowerShell. No `vm.toml` is needed,
+no scheduled task and no shared folder:
+omit `domain`, `shared_*`, `user`, `*_task` and pass `--original` / `--project` as ordinary local
+paths (`C:\S7Proj\plant`), the folder holding the project's `.s7p`. They work as in steps 11 and
+12, `chain run` included.
+
+- Deliver it with the Windows pack: `python3 -I tools/win_pack.py OUT` cross-builds
+  `sclbench.exe`, `sclbench-gui.exe`, `s7daemon.exe`, `s7daemon-cli.exe` and the 32-bit COM
+  helpers, adds any MinGW runtime DLLs an executable imports, and a README into
+  `OUT/sclbench-win-x64/` and its zip.
+  Settings are `%APPDATA%\sclbench\`,
+  the cache and the working copies under `%LOCALAPPDATA%\sclbench\`.
+- Before a job, close SIMATIC Manager and the SCL editor: a job refuses while s7sclapx,
+  s7kafapx, s7wsvapx or s7tgtopx runs and names them; `--kill-step7` stops them instead
+  (with any change not saved). PLCSIM (`s7wsvapx`) holds the STEP 7 licence too, so a job
+  stops it at its end; `plcsim-smoke --keep` leaves it up on purpose.
+- The rights on NotiFile/RegFile (step 10.4) can only be granted by an administrator of
+  that PC: `vm status` reports them, `--fix-acl` changes nothing there, and a refusal
+  prints the `icacls` line.
+- The generated launcher runs with `-ExecutionPolicy Bypass`; a group policy set to `AllSigned`
+  blocks it, and what PowerShell says goes to `<log>.stderr.txt` beside the job's log.
+
+## 13. Ledger and report
+
+```sh
+sclbench runs PLANT.sclb               # builds, imports, verifications, smokes, newest first
+sclbench runs PLANT.sclb --items 7     # per-block items of run 7
+sclbench runs PLANT.sclb add --from import.json   # a run made by hand (also a log)
+sclbench report PLANT.sclb --out report.html [--proposed]
+```
+
+`report` writes one self-contained HTML file (no external requests, file names only, no
+full paths): summary, naming progress, a filterable block table (with Build, Import and Verify badges per block and filters
+on them) with STL, anonymous SCL and named SCL per block, and the pipeline results
+(including Diag Buffers). Send the file to colleagues; check
+it for anything private first, as comments and names come from the project.
+
+## 14. In the GUI
+
+`sclbench-gui PLANT.sclb`. Summary (the start view): what is lifted and named, a card per
+kind of run (build, import, verify, smoke, Diag Buffers) with verdict and time; a click on an unnamed
+block opens it. Pipeline: every run newest first with tool, args and note; "Show N items"
+lists the blocks of a run and a click on a block opens it. The proposals panel and the
+"Proposed names" toggle are described in step 8. The block tree and each block's header carry Build, Import and Verify badges. The GUI reads the project; names are
+changed from there only through accept and reject. On the PC with STEP 7, step 6 of the
+Guide "Write into STEP 7" has s7daemon write the build into STEP 7, verify it and record both
+runs in the ledger, the way step 11 does in a VM. The card picks the target from what SIMATIC
+Manager has open: a new copy `<original>_R` beside the original (laid out from the original
+the `.sclb` keeps; the original is never written), the user's own copy of the original when
+`verify` finds it equal to what the `.sclb` keeps (`order.txt`, the project copied aside
+first), or, after a first write, the copy this `.sclb` wrote (`Write changes since this
+write`: step 15's patch). Its bars show the steps and the phase (compile N of M); Cancel is
+taken between steps. The result lists written and failed blocks (a failed one gets its
+original back), verify's counts and the log; the manual steps of step 6 fold under a
+toggle. The same run without the window: `s7daemon-cli write-build` (tools/s7daemon/README.md).
+The daemon's log is `%LOCALAPPDATA%\s7daemon\daemon.log`, each write's report
+`%LOCALAPPDATA%\s7daemon\write\write-<time>\report.txt`.
+
+## 15. Maintenance: a change after the closure
+
+The plant runs on the rebuilt project; a comment, a constant or an initial value changes.
+Edit the source the build writes, keep it in the store, import only what it touches, and
+prove that nothing else changed:
+
+```sh
+sclbench edit PLANT.sclb FB110 --show [--proposed] --build chain/build > fb110.scl    # the text a build writes now
+#   ... change fb110.scl (any editor; cp1252 or UTF-8) ...
+sclbench edit PLANT.sclb FB110 --from fb110.scl [--proposed] --build chain/build --check   # writes nothing
+sclbench edit PLANT.sclb FB110 --from fb110.scl [--proposed] --build chain/build --note "speed limit 95 %"
+sclbench edit PLANT.sclb                       # the edits in force; `edit PLANT.sclb FB110`: its versions
+sclbench build PLANT.sclb OUT2 [--proposed] --patch chain/build   # BASE: the build the last import took
+sclbench vm import --original 'C:\work\orig' --onto 'C:\work\imp\PLANTimp' \
+    --build OUT2 --name PLANTm1 --fetch IMPORT2 --record PLANT.sclb
+sclbench verify chain/import/project IMPORT2 --expect-changed FB110,DB111
+sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--iface 1] --record PLANT.sclb
+```
+
+- On the PC with STEP 7 the GUI's step 6 does the last four lines: with a copy this `.sclb`
+  wrote before open in SIMATIC Manager it builds with `--patch` against the build that copy's
+  sync folder names, and s7daemon imports `patch.txt` into it (the project copied aside under
+  `.git/s7sync/before`, the sources on branch `sclbench`) and runs `verify BEFORE COPY
+  --expect-changed` on the blocks it wrote. A patch of nothing is refused as `patch.txt
+  compiles nothing`. A copied block without declaration (an upload's) that a kept source
+  needs is generated first, as are the FBs an instance DB it reads through holds.
+- A source STEP 7 refused in BASE's import (the original is in the project there) compiles again
+  with the next patch, though unchanged: the report names it. The patch reads
+  `BASE/<plc>/import.json`, which `vm import`, `chain` and `s7daemon-cli import-build` run on
+  that folder leave; for an import made elsewhere copy its summary there, else the report says there is none.
+- `--build chain/build` (the last build of this `.sclb`, edits included) gives `edit` the generated
+  text with no lift; without it `edit` builds the whole program again (seconds to minutes).
+- `--proposed` exactly when the chain built with it (`proposed = true` in `chain/build/.sclbench/build.toml`):
+  the generated text, the block's name in it and the patch's base are that build's.
+- `patch.txt` compiles the edited blocks and what names them (callers, instance DBs, users
+  of a DB or UDT, as STEP 7 checks time stamps); every other block is `copy`, taken over from
+  the previous import. `--onto` is that import's project in the guest (`imported_guest` of
+  `chain/chain.json`); it is only copied, and `--original` stays the project a failed source's
+  block is put back from. The new copy is `imp\NAMEimp` (`--name`).
+- Verify against the previous import (`chain/import/project`), not the original: it holds the
+  same restored and synthesized blocks. List only blocks whose code or values change: an SCL
+  comment compiles to the same code and verifies equal. Exit 0: exactly those differ.
+- An edit changing an FB's declarations (a static added, a type changed) reaches what the build
+  derives from them: an FB of a cycle compiles first from a stub cut from the edit, its instance
+  DBs are written without the values of variables the edit removed or retyped (they take the
+  FB's initial values; report lines `edit ... values of ... left out`), and the patch compiles the
+  FB, its instance DBs and every block calling it or reading them. Static variables added after
+  the last one move no other variable: the code reading the instance DBs stays the same.
+- An edit of a UDT (a member added, retyped or removed) is followed into every DB holding it
+  (members, arrays, a DB of the UDT, instance DBs of FBs declaring it, other UDTs): values of a
+  member removed or retyped are left out and take the initial value; the patch compiles the UDT
+  and every source naming it.
+- Copied blocks (an OB, STL, a DB copied) keep the interface they were compiled with. `build`
+  refuses, exit 1 and nothing written, when an edit changes what one of them was compiled
+  against: parameters of an FB or FC it calls (types or order; a name is no change), members of a
+  UDT it names, variables of an FB whose instance DB is copied, the layout of an FB a copied FB
+  holds as a multi-instance (a static added too: `FB10 copied FB20 (STAT1)`), a DB it names whose variables the
+  edit moves (an FB's, a UDT's or the DB's own declarations) when its code reads at or past the
+  first moved variable, or reads the DB through an address it computes or does not show (the
+  `stale` line names the addresses; a copy reading only below is no refusal). A copy naming no
+  such DB is read the same way when a caller leaves it open (an STL FC reading `L DBW 18` after
+  its caller's `OPN DB 220; UC FC 5`) or passes it for a BLOCK_DB formal (`OPN #dbp`): the line
+  says which caller (`FC5 (DBW 18 in DB220, which OB1 leaves open)`); a source caller counts
+  as leaving open any moved DB it names. Keep the interface, take the edit
+  back, or build with `--allow-stale-callers` and change the blocks the report's `stale` lines
+  name in STEP 7 after the import. `merge build` refuses a store with edits in force.
+- `edit --revert` takes a block back to the generated source (its versions stay); a build
+  whose generated text is no longer the one an edit was made over says so in its report.
+- `edit ... --check` says first, writing nothing, whether `--from` keeps the text and `build`
+  takes it: exit 1 with the reason when the block has no source to edit, the text is no source
+  of it, or it changes what copied blocks were compiled against (the `stale` lines, only those of
+  this text; `--json` for tools). A tool writing the source into STEP 7 asks it before the write.
+  For a DB it gives `--over CURRENT`, the text STEP 7 holds now: a layout equal to CURRENT's
+  leaves the copies it names `already_stale` in STEP 7 (`ok: true`, no refusal), while a
+  differing layout, unreadable CURRENT or one of another block is refused as today.
+- A working copy of the original to write a build into (the original itself is never written):
+  `sclbench project restore PLANT.sclb 'C:\S7Proj\PLANT_R'` writes the project folder the `.sclb`
+  keeps, byte for byte, into a new or empty folder; open it in SIMATIC Manager (File > Open).
+  `sclbench verify ORIGINAL PLANT_R` is equal when the original has not changed since the import.

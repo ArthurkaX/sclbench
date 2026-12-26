@@ -1,0 +1,57 @@
+[package]
+name = "s7daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A tray companion for SIMATIC Manager (STEP 7 V5.x): the project's blocks and sources as text files, synced both ways; the library and its console program (s7daemon.exe is s7daemon-app)"
+publish.workspace = true
+
+[lib]
+name = "s7daemon"
+path = "src/lib.rs"
+
+# the same commands as a console program, for agents and scripts
+[[bin]]
+name = "s7daemon-cli"
+path = "src/bin/s7daemon-cli.rs"
+
+[dependencies]
+sclbench-awl.workspace = true
+sclbench-s7p.workspace = true
+# block interfaces (SSBPART) for the Standard Library swap graph
+sclbench-mc7.workspace = true
+sclbench-stamps.workspace = true
+# the channel to sclbench-gui and the lock of writes into STEP 7
+sclbench-link.workspace = true
+# s7com32.exe's protocol and its client (`helper = rust`)
+s7com = { path = "../s7com" }
+# the write's report and sclbench's JSON answers (the link brings it already)
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+# the conflict window's times (local time of a file, STEP 7's 1984 epoch) and its text preview
+chrono = { workspace = true, features = ["clock"] }
+similar = "2.7"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Memory",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Controls",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }

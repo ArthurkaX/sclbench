@@ -1,0 +1,220 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='n'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION_BLOCK FB100
+VAR_INPUT
+  cmdOpen : BOOL;
+  fbOpen : BOOL;
+  fbClosed : BOOL;
+  travelMax : TIME;
+END_VAR
+VAR_OUTPUT
+  outOpen : BOOL;
+  fault : BOOL;
+END_VAR
+VAR
+  tmr : SFB4;
+  lastOpen : BOOL;
+  swCnt : DINT;
+END_VAR
+VAR_TEMP
+  moving : BOOL;
+END_VAR
+BEGIN
+  moving := (cmdOpen AND NOT fbOpen) OR (NOT cmdOpen AND NOT fbClosed);
+  tmr(IN := moving, PT := travelMax);
+  fault := tmr.Q;
+  outOpen := cmdOpen AND NOT fault;
+  IF outOpen AND NOT lastOpen THEN
+    swCnt := swCnt + 1;
+  END_IF;
+  lastOpen := outOpen;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB101
+VAR_INPUT
+  run : BOOL;
+  setSpeed : REAL;
+  n : INT;
+END_VAR
+VAR_OUTPUT
+  speed : REAL;
+  running : BOOL;
+END_VAR
+VAR
+  cfg : UDT5;
+  store : ARRAY[1..3] OF UDT7;
+  ramp : REAL;
+  bits : WORD;
+  bv AT bits : ARRAY[0..15] OF BOOL;
+END_VAR
+VAR_TEMP
+  i : INT;
+END_VAR
+BEGIN
+  cfg.cmd.start := run;
+  cfg.cmd.speedSet := setSpeed;
+  IF run THEN
+    ramp := ramp + (setSpeed - ramp) * 0.1;
+  ELSE
+    ramp := ramp * 0.9;
+  END_IF;
+  cfg.sts.speed := ramp;
+  cfg.sts.cur.scaled := ramp;
+  cfg.sts.cur.lim.lo := 0.0;
+  cfg.sts.cur.alm.flag[2] := ramp > cfg.cfg.maxSpd;
+  FOR i := 1 TO 3 DO
+    store[i].ain.scaled := ramp * INT_TO_REAL(i);
+    store[i].hist[i] := REAL_TO_INT(ramp);
+    store[i].tag.sub[i - 1] := INT_TO_BYTE(i);
+  END_FOR;
+  store[2].ain.lim.hi := cfg.cfg.tab[n MOD 8];
+  store[3].ain.alm.flag[n MOD 4] := run;
+  bv[1] := run;
+  bv[n MOD 16] := cfg.sts.fault;
+  speed := cfg.sts.speed;
+  running := cfg.sts.speed > 0.5;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB102
+VAR_INPUT
+  no : INT;
+  auto : BOOL;
+END_VAR
+VAR_OUTPUT
+  busy : BOOL;
+END_VAR
+VAR
+  v1 : FB100;
+  v2 : FB100;
+  d1 : FB101;
+  d2 : FB101;
+  cnt : SFB0;
+END_VAR
+BEGIN
+  v1(cmdOpen := DB1.stations[no].valves[1].cmd.opn,
+     fbOpen := DB1.stations[no].valves[1].fbk.openSw,
+     fbClosed := DB1.stations[no].valves[1].fbk.closeSw,
+     travelMax := T#3S);
+  DB1.stations[no].valves[1].alarms[0] := v1.fault;
+  v2(cmdOpen := DB1.stations[no].valves[2].cmd.opn,
+     fbOpen := DB1.stations[no].valves[2].fbk.openSw,
+     fbClosed := DB1.stations[no].valves[2].fbk.closeSw,
+     travelMax := T#3S);
+  DB1.stations[no].valves[2].alarms[0] := v2.fault;
+  d1(run := auto AND DB1.stations[no].drv[1].cmd.start,
+     setSpeed := DB1.stations[no].drv[1].cmd.speedSet,
+     n := no);
+  DB1.stations[no].drv[1].sts.speed := d1.speed;
+  DB1.stations[no].drv[1].sts.running := d1.running;
+  d2(run := auto AND DB1.stations[no].drv[2].cmd.start,
+     setSpeed := DB1.stations[no].drv[2].cmd.speedSet,
+     n := no + 1);
+  DB1.stations[no].drv[2].sts.speed := d2.speed;
+  cnt(CU := v1.outOpen, R := NOT auto, PV := 1000);
+  DB1.stations[no].seq.cur := cnt.CV;
+  busy := d1.running OR d2.running OR v1.outOpen OR v2.outOpen;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB103
+VAR_INPUT
+  add : BOOL;
+  recipe : INT;
+  qty : INT;
+  take : BOOL;
+END_VAR
+VAR_OUTPUT
+  current : DINT;
+  qtyOut : INT;
+  state : INT;
+END_VAR
+VAR
+  seqNo : DINT;
+  edgeAdd : BOOL;
+  rid : INT;
+  pushed : BOOL;
+END_VAR
+BEGIN
+  IF add AND NOT edgeAdd THEN
+    seqNo := seqNo + 1;
+    pushed := FC167(orderNo := seqNo, recipe := recipe, qty := qty, prio := B#16#1);
+  END_IF;
+  edgeAdd := add;
+  CASE state OF
+    0:
+      IF take THEN
+        rid := FC168(orderNo := current, qty := qtyOut);
+        IF rid >= 0 THEN
+          state := 1;
+        END_IF;
+      END_IF;
+    1:
+      DB5.active := FC142(x := rid, lo := -2, hi := 5);
+      state := 2;
+    2:
+      IF DB6.count = 0 OR qtyOut <= 0 THEN
+        state := 3;
+      END_IF;
+    3:
+      state := 0;
+    ELSE
+      state := 0;
+  END_CASE;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB104
+VAR_INPUT
+  post : BOOL;
+  code : WORD;
+END_VAR
+VAR_OUTPUT
+  pending : INT;
+END_VAR
+VAR
+  rdIdx : INT;
+  last : WORD;
+  seen : ARRAY[0..7] OF INT;
+END_VAR
+VAR_TEMP
+  i : INT;
+  w : INT;
+END_VAR
+BEGIN
+  IF post THEN
+    w := FC169(code := code, src := B#16#1, msg := 'posted', argA := DB10.dVal);
+  END_IF;
+  FOR i := 1 TO 4 DO
+    IF DB7.pending > 0 THEN
+      rdIdx := DB7.buf.rd;
+      last := DB7.buf.items[rdIdx].code;
+      seen[WORD_TO_INT(last) MOD 8] := seen[WORD_TO_INT(last) MOD 8] + 1;
+      DB7.buf.rd := (rdIdx + 1) MOD 32;
+      DB7.pending := DB7.pending - 1;
+    ELSE
+      EXIT;
+    END_IF;
+  END_FOR;
+  pending := DB7.pending;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB105
+VAR_INPUT
+  sample : REAL;
+  trig : BOOL;
+  idx : INT;
+END_VAR
+VAR_OUTPUT
+  pulseOut : BOOL;
+END_VAR
+VAR
+  cu : SFB0;
+  pulse : SFB3;
+END_VAR
+BEGIN
+  pulse(IN := trig, PT := T#1S);
+  pulseOut := pulse.Q;
+  cu(CU := trig, R := FALSE, PV := 100);
+  IF pulse.Q THEN
+    FC170(idx := idx, val := sample);
+  END_IF;
+  DB8.stats[idx].cnt[1] := INT_TO_DINT(cu.CV);
+  DB63.mirror := DB8.stats[idx];
+END_FUNCTION_BLOCK

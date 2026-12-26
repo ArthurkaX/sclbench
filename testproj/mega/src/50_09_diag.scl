@@ -1,0 +1,32 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='y'}
+FUNCTION_BLOCK FB109
+VAR_INPUT
+  req : BOOL;
+END_VAR
+VAR_OUTPUT
+  alive : BOOL;
+END_VAR
+VAR
+  rc : INT;
+  busy : BOOL;
+  dl : WORD;
+  pr : BOOL;
+  stp : DATE_AND_TIME;
+  cur : S5TIME;
+  cv : WORD;
+  cvBin : WORD;
+  bi : WORD;
+  q : BOOL;
+  qc : BOOL;
+END_VAR
+BEGIN
+  cur := S_ODT(T_NO := T30, S := req, TV := T#2S, R := FALSE, BI := bi, Q := q);
+  cv := S_CU(C_NO := C20, CU := q, S := FALSE, PV := 100, R := M199.0, CV := cvBin, Q := qc);
+  rc := FC158(req := req, laddr := W#16#100, busy := busy, dbLen := dl, prot := pr, stamp := stp);
+  rc := rc + FC159(go := q, code := W#16#1, busy := busy);
+  M100.0 := NOT M100.0;
+  alive := qc OR (rc = 0);
+  PQW260 := cv;
+  PQW262 := INT_TO_WORD(DB62.wr);
+  QB2 := WORD_TO_BYTE(cvBin);
+END_FUNCTION_BLOCK

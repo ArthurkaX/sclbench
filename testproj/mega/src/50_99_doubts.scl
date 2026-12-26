@@ -1,0 +1,172 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// Each block holds one construct STEP 7 may reject; a failure costs one block.
+DATA_BLOCK DB39
+  STRUCT
+    names : ARRAY[1..4] OF STRING[12];
+    flags : ARRAY[0..3] OF BOOL := TRUE, FALSE, TRUE, FALSE;
+    codes : ARRAY[1..3] OF CHAR := 'A', 'B', 'C';
+    cells : ARRAY[0..1, 0..2] OF STRUCT
+      a : INT;
+      b : REAL;
+    END_STRUCT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+FUNCTION FC190 : INT
+VAR_INPUT
+  x : INT;
+END_VAR
+BEGIN
+  FC190 := x + 1;
+END_FUNCTION
+
+FUNCTION FC191 : INT
+VAR_TEMP
+  k : INT;
+END_VAR
+BEGIN
+  k := FC190(5);
+  FC191 := k;
+END_FUNCTION
+
+FUNCTION FC192 : VOID
+VAR_INPUT
+  n : INT;
+  w : WORD;
+  d : DINT;
+END_VAR
+VAR_OUTPUT
+  r1 : INT;
+  r2 : WORD;
+  r3 : DINT;
+  r4 : DWORD;
+END_VAR
+BEGIN
+  r1 := BCD_TO_INT(w);
+  r2 := INT_TO_BCD(n);
+  r3 := BCD_TO_DINT(DINT_TO_DWORD(d));
+  r4 := DINT_TO_BCD_DWORD(d);
+END_FUNCTION
+
+FUNCTION FC193 : VOID
+VAR_INPUT
+  dtv : DATE_AND_TIME;
+END_VAR
+VAR_OUTPUT
+  dday : DATE;
+  tday : TIME_OF_DAY;
+  txt : STRING[30];
+END_VAR
+VAR_TEMP
+  dt2 : DATE_AND_TIME;
+END_VAR
+BEGIN
+  // IEC FC6 DT_DATE and FC8 DT_TOD by name
+  dt2 := dtv;
+  dday := DT_DATE(IN := dt2);
+  tday := DT_TOD(IN := dt2);
+  txt := 'dt';
+END_FUNCTION
+
+FUNCTION FC194 : VOID
+VAR_INPUT
+  dw : DWORD;
+  dwb AT dw : ARRAY[0..3] OF BYTE;
+  src : ANY;
+  sv AT src : STRUCT
+    syn : BYTE;
+    typ : BYTE;
+    num : INT;
+    blk : WORD;
+    ptr : DWORD;
+  END_STRUCT;
+END_VAR
+VAR_OUTPUT
+  cnt : INT;
+END_VAR
+BEGIN
+  cnt := sv.num;
+END_FUNCTION
+
+FUNCTION FC195 : VOID
+VAR_IN_OUT
+  box : UDT15;
+  rawb AT box : ARRAY[0..23] OF BYTE;
+END_VAR
+BEGIN
+  rawb[0] := B#16#1;
+END_FUNCTION
+
+FUNCTION FC196 : VOID
+VAR_TEMP
+  mbx : UDT15;
+  mbv AT mbx : ARRAY[0..23] OF BYTE;
+END_VAR
+BEGIN
+  mbx := DB9.box[0];
+  mbv[1] := B#16#2;
+  DB9.box[1] := mbx;
+END_FUNCTION
+
+FUNCTION FC197 : VOID
+VAR_INPUT
+  a : STRING[20];
+  b : STRING[20];
+END_VAR
+VAR_TEMP
+  s : STRING[40];
+  p : INT;
+  aCopy : STRING[20];
+  bCopy : STRING[20];
+END_VAR
+BEGIN
+  aCopy := a;
+  bCopy := b;
+  s := CONCAT(IN1 := aCopy, IN2 := bCopy);
+  s := LEFT(IN := s, L := 5);
+  p := FIND(IN1 := s, IN2 := 'x');
+  DB11.line1 := MID(IN := s, L := 3, P := 2);
+END_FUNCTION
+
+FUNCTION FC198 : VOID
+VAR_TEMP
+  stamp : DATE_AND_TIME;
+  rc : INT;
+END_VAR
+BEGIN
+  IF MB199 = 255 AND MB199 = 0 THEN
+    rc := SFC0(PDT := stamp);
+    SFC46();
+  END_IF;
+END_FUNCTION
+
+FUNCTION_BLOCK FB148
+// FB instances inside a STRUCT or as an ARRAY are refused by SCL (mega5: "Invalid data type
+// specification", "Declaration of a call instance ... not permitted"): two plain multi-instances
+VAR
+  v1 : FB100;
+  v2 : FB100;
+END_VAR
+BEGIN
+  v1(cmdOpen := TRUE, fbOpen := FALSE, fbClosed := FALSE, travelMax := T#1S);
+  v2(cmdOpen := v1.outOpen, fbOpen := FALSE, fbClosed := FALSE, travelMax := T#1S);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB149
+{S7_server := 'alarm_archiv'; S7_a_type := 'alarm_8'}
+TITLE = 'Attributes'
+VERSION : '1.0'
+AUTHOR : Demo
+NAME : Attr
+FAMILY : Plant
+VAR_INPUT
+  trig {S7_m_c := 'true'} : BOOL;
+  setp {S7_m_c := 'true'} : INT;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+BEGIN
+  q := trig AND (setp > 0);
+END_FUNCTION_BLOCK

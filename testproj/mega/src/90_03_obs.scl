@@ -1,0 +1,163 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+ORGANIZATION_BLOCK OB35
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  rtmp : REAL;
+  x : INT;
+  y : INT;
+  z : INT;
+END_VAR
+BEGIN
+  rtmp := DB160.value;
+  FC211(inI := 1, outI := y, ioI := z);
+  x := FC212(inA := y, inB := z);
+  FB201.DB202(in1 := x, io := z);
+  FB322.DB316(i := x, j := y);
+  FB202.DB303(go := I64.4, pt := T#5S);
+  DB63.ticks := DB63.ticks + 1;
+  QB66 := INT_TO_BYTE(x);
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK OB100
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  k : INT;
+END_VAR
+BEGIN
+  DB232.recipeNo := 1;
+  DB232.mode := 1;
+  FOR k := 1 TO 4 DO
+    DB232.dflt[k] := INT_TO_REAL(k) * 10.0;
+  END_FOR;
+  DB232.codes[0] := 'A';
+  DB232.codes[1] := 'B';
+  DB232.seed := DW#16#1234;
+  DB230.selNo := 1;
+  DB230.cells[1].slots[1].act := TRUE;
+  DB230.rt[1].mode := 1;
+  DB230.rt[1].par.gain := 100.0;
+  DB231.slots[2].act := FALSE;
+  DB63.runSecs := 0;
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK OB80
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  k : INT;
+END_VAR
+BEGIN
+  DB63.ticks := info.PREV_CYCLE;
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK OB82
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  k : INT;
+END_VAR
+BEGIN
+  Q64.5 := TRUE;
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK OB86
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  k : INT;
+END_VAR
+BEGIN
+  Q64.6 := TRUE;
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK OB121
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  k : INT;
+END_VAR
+BEGIN
+  Q64.7 := TRUE;
+END_ORGANIZATION_BLOCK
+
+ORGANIZATION_BLOCK OB122
+VAR_TEMP
+  info : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    OB_NUM : BYTE;
+    RES1 : BYTE;
+    RES2 : BYTE;
+    PREV_CYCLE : INT;
+    MIN_CYCLE : INT;
+    MAX_CYCLE : INT;
+    DATE_TIME : DATE_AND_TIME;
+  END_STRUCT;
+  k : INT;
+END_VAR
+BEGIN
+  Q65.0 := TRUE;
+END_ORGANIZATION_BLOCK

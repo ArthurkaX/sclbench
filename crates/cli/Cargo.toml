@@ -1,0 +1,50 @@
+[package]
+name = "sclbench-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sclbench"
+path = "src/cmd/main.rs"
+
+[dependencies]
+sclbench-awl.workspace = true
+sclbench-decl.workspace = true
+sclbench-hmi.workspace = true
+sclbench-db.workspace = true
+sclbench-s7p.workspace = true
+sclbench-stamps.workspace = true
+sclbench-mc7.workspace = true
+sclbench-lift.workspace = true
+# the lock every writer into STEP 7 of a session takes (`vm import` on this PC)
+sclbench-link.workspace = true
+encoding_rs.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+regex = "1"
+# a source's creation time is kept in UTC, block times in local time
+chrono = { workspace = true, features = ["clock"] }
+sha2 = "0.10"
+similar = "2.7"
+# the model client of `name`: blocking, rustls for an https endpoint
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[[test]]
+name = "io"
+path = "tests/io/list.rs"
+
+[[test]]
+name = "io_roundtrip"
+path = "tests/io/roundtrip.rs"
+
+[[test]]
+name = "names_from"
+path = "tests/names/from.rs"
+
+[[test]]
+name = "names_seed"
+path = "tests/names/seed.rs"

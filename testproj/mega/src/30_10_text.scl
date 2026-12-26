@@ -1,0 +1,193 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// Zero padded INT as text
+FUNCTION FC50 : STRING[16]
+VAR_INPUT
+  value : INT;
+  width : INT;
+END_VAR
+VAR_TEMP
+  txt : STRING[16];
+  wid : INT;
+END_VAR
+BEGIN
+  wid := LIMIT(MN := 1, IN := width, MX := 15);
+  txt := I_STRNG(value);
+  WHILE LEN(txt) < wid DO
+    txt := CONCAT(IN1 := '0', IN2 := txt);
+  END_WHILE;
+  FC50 := txt;
+END_FUNCTION
+
+FUNCTION FC51 : STRING[40]
+VAR_INPUT
+  key : STRING[16];
+  val : STRING[20];
+END_VAR
+VAR_TEMP
+  // an FC's STRING parameter is passed on through a copy: as an actual it is an
+  // "Illegal parameter transfer" (mega4 probe6 p1/p2)
+  k2 : STRING[16];
+  v2 : STRING[20];
+  res : STRING[40];
+END_VAR
+BEGIN
+  k2 := key;
+  v2 := val;
+  res := CONCAT(IN1 := CONCAT(IN1 := k2, IN2 := '='), IN2 := v2);
+  FC51 := res;
+END_FUNCTION
+
+// The nth field (1 based) of a text split at semicolons
+FUNCTION FC52 : STRING[20]
+VAR_INPUT
+  src : STRING[40];
+  nth : INT;
+END_VAR
+VAR_TEMP
+  rest : STRING[40];
+  pos : INT;
+  idx : INT;
+END_VAR
+BEGIN
+  rest := src;
+  FOR idx := 2 TO nth DO
+    pos := FIND(IN1 := rest, IN2 := ';');
+    IF pos = 0 THEN
+      rest := '';
+      EXIT;
+    END_IF;
+    rest := DELETE(IN := rest, L := pos, P := 1);
+  END_FOR;
+  pos := FIND(IN1 := rest, IN2 := ';');
+  IF pos > 0 THEN
+    rest := LEFT(IN := rest, L := pos - 1);
+    FC52 := rest;
+  ELSE
+    FC52 := rest;
+  END_IF;
+END_FUNCTION
+
+// Replace the first occurrence of a text with another
+FUNCTION FC53 : STRING[40]
+VAR_INPUT
+  src : STRING[40];
+  oldtxt : STRING[10];
+  newtxt : STRING[10];
+END_VAR
+VAR_TEMP
+  pos : INT;
+  oldlen : INT;
+  res : STRING[40];
+  o2 : STRING[10];
+  n2 : STRING[10];
+END_VAR
+BEGIN
+  res := src;
+  o2 := oldtxt;
+  n2 := newtxt;
+  pos := FIND(IN1 := res, IN2 := o2);
+  oldlen := LEN(o2);
+  IF (pos > 0) AND (oldlen > 0) THEN
+    res := REPLACE(IN1 := res, IN2 := n2, L := oldlen, P := pos);
+  END_IF;
+  FC53 := res;
+END_FUNCTION
+
+FUNCTION FC54 : STRING[16]
+VAR_INPUT
+  x : REAL;
+END_VAR
+VAR_TEMP
+  t : STRING[16];
+END_VAR
+BEGIN
+  t := R_STRNG(x);
+  FC54 := t;
+END_FUNCTION
+
+// Text to INT; the OK flag of the conversion is not used
+FUNCTION FC55 : INT
+VAR_INPUT
+  txt : STRING[16];
+END_VAR
+VAR_TEMP
+  t : STRING[16];
+END_VAR
+BEGIN
+  t := txt;
+  FC55 := STRNG_I(t);
+END_FUNCTION
+
+// One hex digit as CHAR
+FUNCTION FC56 : CHAR
+VAR_INPUT
+  digit : INT;
+END_VAR
+BEGIN
+  CASE digit OF
+    0..9:
+      FC56 := INT_TO_CHAR(48 + digit);
+    10..15:
+      FC56 := INT_TO_CHAR(55 + digit);
+    ELSE
+      FC56 := '?';
+  END_CASE;
+END_FUNCTION
+
+// A byte as two hex digits from a table text
+FUNCTION FC57 : STRING[2]
+VAR_INPUT
+  value : BYTE;
+END_VAR
+VAR_TEMP
+  digits : STRING[16];
+  num : INT;
+  himid : STRING[1];
+  lomid : STRING[1];
+  res : STRING[2];
+END_VAR
+BEGIN
+  digits := '0123456789ABCDEF';
+  num := BYTE_TO_INT(value);
+  himid := MID(IN := digits, L := 1, P := num DIV 16 + 1);
+  lomid := MID(IN := digits, L := 1, P := num MOD 16 + 1);
+  res := CONCAT(IN1 := himid, IN2 := lomid);
+  FC57 := res;
+END_FUNCTION
+
+// TRUE if the text starts with the prefix
+FUNCTION FC58 : BOOL
+VAR_INPUT
+  src : STRING[40];
+  prefix : STRING[10];
+END_VAR
+VAR_TEMP
+  plen : INT;
+  head : STRING[10];
+  s2 : STRING[40];
+  p2 : STRING[10];
+END_VAR
+BEGIN
+  s2 := src;
+  p2 := prefix;
+  plen := LEN(p2);
+  head := LEFT(IN := s2, L := plen);
+  FC58 := (head = p2) AND (LEN(s2) >= plen);
+END_FUNCTION
+
+// The last characters with a decimal number inserted before them
+FUNCTION FC59 : STRING[40]
+VAR_INPUT
+  src : STRING[20];
+  num : INT;
+END_VAR
+VAR_TEMP
+  res : STRING[40];
+  s2 : STRING[20];
+END_VAR
+BEGIN
+  s2 := src;
+  res := RIGHT(IN := s2, L := 4);
+  res := INSERT(IN1 := res, IN2 := I_STRNG(num), P := 0);
+  FC59 := res;
+END_FUNCTION

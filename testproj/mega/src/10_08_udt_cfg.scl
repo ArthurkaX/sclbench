@@ -1,0 +1,12 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+TYPE UDT22
+  STRUCT
+    lines : ARRAY[1..2] OF STRUCT
+      id : INT;
+      caption : STRING[10];
+      lim : UDT1;
+      mb : UDT20;
+    END_STRUCT;
+    ver : INT := 1;
+  END_STRUCT
+END_TYPE

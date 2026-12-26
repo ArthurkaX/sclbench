@@ -1,0 +1,101 @@
+{Scl_CreateDebugInfo:='y'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// adapted from stkit/STOUT pid/STO_PidGains
+FUNCTION FC100 : VOID
+VAR_INPUT
+  kp : REAL;
+  ti_s : REAL;
+  td_s : REAL;
+  cycle_s : REAL;
+END_VAR
+VAR_OUTPUT
+  gain_i : REAL;
+  gain_d : REAL;
+END_VAR
+BEGIN
+  IF ti_s > 0.0 THEN
+    gain_i := kp * cycle_s / ti_s;
+  ELSE
+    gain_i := 0.0;
+  END_IF;
+  IF cycle_s > 0.0 THEN
+    gain_d := kp * td_s / cycle_s;
+  ELSE
+    gain_d := 0.0;
+  END_IF;
+END_FUNCTION
+
+// adapted from stkit/STOUT pid/STO_Pid
+FUNCTION_BLOCK FB55
+VAR_INPUT
+  sp_val : REAL;
+  pv_val : REAL;
+  cycle_s : REAL;
+  manual : BOOL;
+  man_out : REAL;
+  enable : BOOL := TRUE;
+END_VAR
+VAR_IN_OUT
+  par : UDT52;
+END_VAR
+VAR_OUTPUT
+  y_out : REAL;
+  err_val : REAL;
+  limited : BOOL;
+END_VAR
+VAR
+  integ : REAL;
+  pv_prev : REAL;
+  first : BOOL := TRUE;
+END_VAR
+VAR_TEMP
+  gi : REAL;
+  gd : REAL;
+  raw : REAL;
+  d_term : REAL;
+END_VAR
+BEGIN
+  err_val := sp_val - pv_val;
+  IF NOT enable THEN
+    y_out := 0.0;
+    integ := 0.0;
+    first := TRUE;
+    RETURN;
+  END_IF;
+  FC100(kp := par.kp, ti_s := par.ti_s, td_s := par.td_s, cycle_s := cycle_s, gain_i := gi, gain_d := gd);
+  IF first THEN
+    pv_prev := pv_val;
+    first := FALSE;
+  END_IF;
+  d_term := -gd * (pv_val - pv_prev);
+  pv_prev := pv_val;
+  IF manual THEN
+    y_out := LIMIT(MN := par.out_min, IN := man_out, MX := par.out_max);
+    integ := y_out - par.kp * err_val;
+    limited := FALSE;
+  ELSE
+    raw := par.kp * err_val + integ + gi * err_val + d_term;
+    y_out := LIMIT(MN := par.out_min, IN := raw, MX := par.out_max);
+    limited := raw <> y_out;
+    IF NOT limited THEN
+      integ := integ + gi * err_val;
+    END_IF;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// not STOUT: ramp of a REAL setpoint with ABS, SEL, MIN, MAX
+FUNCTION FC108 : REAL
+VAR_INPUT
+  cur : REAL;
+  target : REAL;
+  rate : REAL;
+  cycle_s : REAL;
+END_VAR
+VAR_TEMP
+  stp : REAL;
+  diff : REAL;
+END_VAR
+BEGIN
+  diff := target - cur;
+  stp := MIN(IN1 := ABS(diff), IN2 := ABS(rate) * cycle_s);
+  FC108 := cur + SEL(G := diff < 0.0, IN0 := stp, IN1 := -stp);
+END_FUNCTION

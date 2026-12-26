@@ -1,0 +1,3 @@
+# The main thread of a Windows exe has 2 MB; deep recursion in the lifter overflowed it under wine in debug builds.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-arg=-Wl,--stack,16777216"]

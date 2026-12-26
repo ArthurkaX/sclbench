@@ -1,0 +1,9 @@
+// FUNCTION FC 99 : INT
+FUNCTION "Unit A" : VOID
+TITLE = "Example"
+{ S7_language := 'SCL' }
+BEGIN
+// FUNCTION FC 2 : INT
+// END_FUNCTION
+  X := 'DATA_BLOCK DB 8';
+END_FUNCTION

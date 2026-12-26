@@ -1,0 +1,104 @@
+TYPE UDT50
+  STRUCT
+    code : INT;
+    stamp : DINT;
+    value : REAL;
+    flags : BYTE;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT51
+  STRUCT
+    target : REAL;
+    ramp_ms : DINT;
+    hold_ms : DINT;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT52
+  STRUCT
+    kp : REAL := 1.0;
+    ti_s : REAL := 30.0;
+    td_s : REAL := 0.0;
+    out_min : REAL := 0.0;
+    out_max : REAL := 100.0;
+    enable : BOOL;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT54
+  STRUCT
+    count : INT;
+    head : INT;
+    items : ARRAY[0..15] OF UDT50;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT55
+  STRUCT
+    nsteps : INT;
+    cur_step : INT;
+    steps : ARRAY[1..8] OF UDT51;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT56
+  STRUCT
+    run : BOOL;
+    fault : BOOL;
+    fault_code : INT;
+    starts : DINT;
+    run_s : REAL;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT57
+  STRUCT
+    outs : WORD;
+    dur_ms : DINT;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT58
+  STRUCT
+    nrows : INT;
+    rows : ARRAY[1..8] OF UDT57;
+  END_STRUCT
+END_TYPE
+
+DATA_BLOCK DB50
+  STRUCT
+    elog : UDT54;
+    prof : UDT55;
+    drum : UDT58;
+    gains : UDT52;
+    motors : ARRAY[1..3] OF UDT56;
+    setpoint : REAL := 50.0;
+    pulses : ARRAY[0..3] OF INT;
+  END_STRUCT
+BEGIN
+  setpoint := 55.0;
+END_DATA_BLOCK
+
+DATA_BLOCK DB51
+  STRUCT
+    limits : ARRAY[1..4] OF REAL;
+    raw_in : INT;
+    scaled : REAL;
+    total : DINT;
+    flags : STRUCT
+      alarm : BOOL;
+      warn : BOOL;
+    END_STRUCT;
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK DB52
+  STRUCT
+    seq_last : INT;
+    beat : BOOL;
+    msg : STRING[20];
+  END_STRUCT
+BEGIN
+END_DATA_BLOCK

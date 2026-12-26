@@ -1,0 +1,4 @@
+// s7daemon.exe's icons (make_icons.py draws them): 1 is the exe's and the tray's, 2 the tray's
+// while a run goes. The manifest gpui embeds is resource 1 of another type (RT_MANIFEST).
+1 ICON "s7daemon.ico"
+2 ICON "s7daemon-busy.ico"

@@ -1,0 +1,205 @@
+// B-216 B-217 B-218 B-219 B-220 B-221 B-222 B-223 B-224 B-225 B-226 B-227 B-228 B-229 B-230 B-258 B-261 B-273 B-274
+// B-628 B-629 B-631 B-640 B-642 B-643 B-645 B-649
+FUNCTION FC205 : VOID
+TITLE = 'arithmetic expressions and numeric literals'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk205
+VERSION : '0.1'
+VAR_INPUT
+  a : INT; b : INT; dA : DINT; dBv : DINT; rA : REAL; rB : REAL;
+END_VAR
+VAR_OUTPUT
+  oI : INT; oD : DINT; qR : REAL;
+END_VAR
+VAR_TEMP
+  tI : INT;
+END_VAR
+BEGIN
+// B-216
+qR := rA ** 2;
+// B-217
+qR := rA ** rB;
+// B-218
+qR := -rA ** 2;
+// B-219
+oI := +a;
+// B-220 B-629
+oI := -a;
+// B-221
+oI := a * b;
+oD := dA * dBv;
+// B-222
+qR := rA / rB;
+// B-223
+oI := a / b;
+// B-224
+oI := a DIV b;
+oD := dA DIV dBv;
+// B-225
+oI := a MOD b;
+// B-226 B-227
+oI := a + b - a;
+// B-261
+oI := a - b - a - b - a;
+// B-228
+oD := a + dA;
+// B-229
+qR := a * rB;
+// B-230
+qR := dA / rB;
+// B-258
+qR := (rA + rB) * rA - (rB / (rA + 1.0));
+// B-273 B-628
+oI := 3 * 4 + 1;
+// B-274 B-643
+oI := a * (-3);
+qR := -0.5;
+// B-631
+oD := 100000;
+// B-640 B-642
+qR := 1.5;
+qR := 1234;
+// B-641
+qR := 1.5E3 + 2.0e-3;
+// B-630
+oI := 20_000;
+tI := oI;
+END_FUNCTION
+
+// B-231 B-232 B-233 B-234 B-235 B-236 B-239 B-238 B-240 B-241 B-242 B-245 B-246 B-247 B-248 B-249 B-250 B-251
+// B-252 B-253 B-254 B-255 B-256 B-259 B-260 B-262 B-264 B-265 B-645 B-635 B-647
+FUNCTION FC206 : VOID
+TITLE = 'logic, comparison and time expressions'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk206
+VERSION : '0.1'
+VAR_INPUT
+  a : INT; rA : REAL;
+  b1 : BOOL; b2 : BOOL; b3 : BOOL;
+  y1 : BYTE; y2 : BYTE; w1 : WORD; w2 : WORD; d1 : DWORD; d2 : DWORD;
+  ch1 : CHAR; ch2 : CHAR;
+  t1v : TIME; t2v : TIME; dtA : DATE; dtB : DATE; tdA : TIME_OF_DAY; tdB : TIME_OF_DAY;
+END_VAR
+VAR_OUTPUT
+  qB : BOOL; oY : BYTE; oW : WORD; oD : DWORD; oT : TIME;
+END_VAR
+BEGIN
+// B-231 B-232 B-233 B-234 B-235 B-236
+qB := a < 5;
+qB := a > 5;
+qB := a <= 5;
+qB := a >= 5;
+qB := a = 5;
+qB := a <> 5;
+// B-239 B-245
+qB := rA < 1.5;
+qB := a < rA;
+// B-238
+qB := w1 = w2;
+qB := y1 <> y2;
+qB := d1 = d2;
+// B-240
+qB := ch1 < ch2;
+// B-241
+qB := t1v > t2v;
+// B-242
+qB := dtA <= dtB;
+qB := tdA >= tdB;
+// B-246
+qB := NOT b1;
+// B-247
+oW := NOT w1;
+// B-248 B-250 B-251
+qB := b1 AND b2;
+qB := b1 OR b2;
+qB := b1 XOR b2;
+// B-249
+qB := b1 & b2;
+// B-252
+oY := y1 AND y2;
+oY := y1 OR y2;
+oY := y1 XOR y2;
+// B-253
+oW := w1 AND w2;
+oW := w1 OR w2;
+oW := w1 XOR w2;
+// B-254
+oD := d1 AND d2;
+oD := d1 OR d2;
+oD := d1 XOR d2;
+// B-255
+oW := y1 AND w2;
+// B-256 B-635
+oW := w1 AND W#16#00FF;
+// B-259
+qB := NOT (b1 OR (b2 AND b3)) XOR b1;
+// B-260
+qB := a > 1 AND a < 2 OR a = 3;
+// B-264 B-265
+oT := t1v + t2v - t1v;
+// B-645
+qB := TRUE;
+qB := FALSE;
+// B-647
+IF ch1 = 'A' THEN
+  qB := TRUE;
+END_IF;
+END_FUNCTION
+
+// B-280 B-281 B-282 B-283 B-284 B-285
+// B-636 B-637 B-633 B-634 B-651 B-652 B-655 B-656 B-657 B-658 B-650 B-648
+FUNCTION FC207 : VOID
+TITLE = 'implicit conversions and typed literals'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk207
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL; y : BYTE; w : WORD; i : INT; d : DINT;
+END_VAR
+VAR_OUTPUT
+  oY : BYTE; oW : WORD; oD : DWORD; oDi : DINT; qR : REAL; oT : TIME; oT5 : S5TIME;
+  oDate : DATE; oTod : TIME_OF_DAY; oDt : DATE_AND_TIME; oC : CHAR;
+END_VAR
+BEGIN
+// B-280
+oY := b;
+oW := b;
+oD := b;
+// B-281
+oW := y;
+oD := y;
+// B-282
+oD := w;
+// B-283
+oDi := i;
+// B-284
+qR := i;
+// B-285
+qR := d;
+// B-636
+oY := B#16#7F;
+// B-637
+oD := DW#16#DEADBEEF;
+// B-633
+oW := 2#0000_1010;
+// B-634
+oW := 8#17;
+// B-650 B-651
+oT := T#1D_2H_3M_4S_5MS;
+oT := T#500MS;
+// B-652
+oT := T#0MS - T#5S;
+// B-655
+oT5 := T#1M_30S;
+// B-656
+oDate := D#2020-02-29;
+// B-657
+oTod := TOD#12:30:15.250;
+// B-658
+oDt := DT#2020-02-29-12:30:15.250;
+// B-648
+oC := '$0D';
+END_FUNCTION

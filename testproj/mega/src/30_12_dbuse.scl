@@ -1,0 +1,31 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// Lookup in the table of DB42 (symbol Interpolate called without quotes)
+FUNCTION FC438 : REAL
+VAR_INPUT
+  x : REAL;
+END_VAR
+BEGIN
+  FC438 := Interpolate(x := x, n := DB42.count, xs := DB42.xs, ys := DB42.ys);
+END_FUNCTION
+
+// Push a sample into the ring of DB41 and read the newest back (symbols with and without quotes)
+FUNCTION FC439 : VOID
+VAR_INPUT
+  value : REAL;
+END_VAR
+BEGIN
+  RingPush(value := value, ring := DB41.ring);
+  DB41.lastvalue := "RingAt"(age := 0, ring := DB41.ring);
+END_FUNCTION
+
+// Two-dimensional lookup in DB43 and a polynomial of DB44, results to DB40 (statistics)
+FUNCTION FC49 : REAL
+VAR_INPUT
+  x : REAL;
+  y : REAL;
+END_VAR
+BEGIN
+  DB40.n := DB40.n + 1;
+  DB40.mean := FC432(x := x, y := y, zt := DB43.z, xs := DB43.xs, ys := DB43.ys);
+  FC49 := FC80(x := x, degree := 2, coef := DB44.coef);
+END_FUNCTION

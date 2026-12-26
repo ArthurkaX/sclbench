@@ -1,0 +1,155 @@
+// B-294
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC261 : VOID
+TITLE = 'string escapes (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk261
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oS : STRING[20];
+END_VAR
+BEGIN
+oS := 'ab$>' // c  '<$cd';
+END_FUNCTION
+
+// B-562
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC262 : VOID
+TITLE = 'CHAR as CONCAT argument (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk262
+VERSION : '0.1'
+VAR_INPUT
+  c : CHAR; s : STRING[10];
+END_VAR
+VAR_OUTPUT
+  oS : STRING[20];
+END_VAR
+VAR_TEMP
+  s_c : STRING[10];
+END_VAR
+BEGIN
+  // an FC's STRING/DT input passes on only through a copy (mega4 probe6)
+  s_c := s;
+oS := CONCAT(IN1 := c, IN2 := s_c);
+END_FUNCTION
+
+// B-198
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC271 : VOID
+TITLE = '# prefix of a local variable (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk271
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+#oI := 2;
+END_FUNCTION
+
+// B-383
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC277 : VOID
+TITLE = 'FC call statement dropping the return value (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk277
+VERSION : '0.1'
+VAR_INPUT
+
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+FC212(inA := 1, inB := 2);
+oI := 0;
+END_FUNCTION
+
+// B-387
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC278 : VOID
+TITLE = 'FC called with positional arguments (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk278
+VERSION : '0.1'
+VAR_INPUT
+
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := FC212(1, 2);
+END_FUNCTION
+
+// B-510
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC287 : VOID
+TITLE = 'SHR on INT (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk287
+VERSION : '0.1'
+VAR_INPUT
+  i : INT;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+BEGIN
+oI := SHR(IN := i, N := 1);
+END_FUNCTION
+
+// B-292
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION FC289 : VOID
+TITLE = 'literal longer than the STRING variable (doubt)'
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk289
+VERSION : '0.1'
+VAR_INPUT
+  b : BOOL;
+END_VAR
+VAR_OUTPUT
+  oI : INT;
+END_VAR
+VAR_TEMP
+  sc : STRING[4];
+END_VAR
+BEGIN
+sc := 'longer than 4';
+oI := 0;
+END_FUNCTION
+
+// B-115
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+FUNCTION_BLOCK FB242
+TITLE = 'CODE_VERSION1 (doubt)'
+CODE_VERSION1
+AUTHOR : SYN
+FAMILY : SYN
+NAME : Bk242
+VERSION : '0.1'
+VAR_INPUT
+  a : INT;
+END_VAR
+VAR_OUTPUT
+  o : INT;
+END_VAR
+BEGIN
+o := a;
+END_FUNCTION_BLOCK
+

@@ -1,0 +1,23 @@
+# Interfaces of the IEC functions of STEP 7's Standard Library (family IEC) that an upload holds as stubs:
+# the record has the sections and types, this text the names. The result is not listed (its record member keeps its slot).
+# DT_DATE and DT_TOD: STEP 7's generated source in oracle runs (gen/FC6.awl, gen/FC8.awl; the formal is IN).
+# AD_DT_TM and SB_DT_TM: the call `AD_DT_TM(T := .., D := ..)` of the mega project's sources, compiled by STEP 7
+# (FC254, FC255); no run holds a generated source of FC 1 or FC 35.
+== AD_DT_TM
+VAR_INPUT
+   T : DATE_AND_TIME;
+   D : TIME;
+END_VAR
+== SB_DT_TM
+VAR_INPUT
+   T : DATE_AND_TIME;
+   D : TIME;
+END_VAR
+== DT_DATE
+VAR_INPUT
+   IN : DATE_AND_TIME;
+END_VAR
+== DT_TOD
+VAR_INPUT
+   IN : DATE_AND_TIME;
+END_VAR

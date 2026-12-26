@@ -1,0 +1,25 @@
+mod evaluation_orders;
+mod leading_tak;
+mod pushed_operands;
+mod source_order;
+mod spilled_holders;
+mod spilled_kept_one;
+mod spilled_kept_zero;
+mod spilled_order;
+mod spilled_zero_remainders;
+mod staged_element_order;
+mod swapped_back;
+mod swapped_times;
+
+pub(in crate::tests) use evaluation_orders::*;
+pub(in crate::tests) use leading_tak::*;
+pub(in crate::tests) use pushed_operands::*;
+pub(in crate::tests) use source_order::*;
+pub(in crate::tests) use spilled_holders::*;
+pub(in crate::tests) use spilled_kept_one::*;
+pub(in crate::tests) use spilled_kept_zero::*;
+pub(in crate::tests) use spilled_order::*;
+pub(in crate::tests) use spilled_zero_remainders::*;
+pub(in crate::tests) use staged_element_order::*;
+pub(in crate::tests) use swapped_back::*;
+pub(in crate::tests) use swapped_times::*;

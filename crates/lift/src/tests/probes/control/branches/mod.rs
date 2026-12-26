@@ -1,0 +1,27 @@
+mod folded_after_assign;
+mod folded_after_else;
+mod folded_after_inner_if;
+mod folded_after_return;
+mod folded_else;
+mod folded_elsif_ends;
+mod folded_if;
+mod folded_if_elsif;
+mod folded_if_ends_a_then;
+mod folded_if_true;
+mod folded_ifs_in_loops;
+mod if_ends_on_jumps;
+mod threaded_folded_ifs;
+
+pub(in crate::tests) use folded_after_assign::*;
+pub(in crate::tests) use folded_after_else::*;
+pub(in crate::tests) use folded_after_inner_if::*;
+pub(in crate::tests) use folded_after_return::*;
+pub(in crate::tests) use folded_else::*;
+pub(in crate::tests) use folded_elsif_ends::*;
+pub(in crate::tests) use folded_if::*;
+pub(in crate::tests) use folded_if_elsif::*;
+pub(in crate::tests) use folded_if_ends_a_then::*;
+pub(in crate::tests) use folded_if_true::*;
+pub(in crate::tests) use folded_ifs_in_loops::*;
+pub(in crate::tests) use if_ends_on_jumps::*;
+pub(in crate::tests) use threaded_folded_ifs::*;

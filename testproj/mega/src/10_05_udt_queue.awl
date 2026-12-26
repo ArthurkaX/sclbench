@@ -1,0 +1,21 @@
+TYPE UDT 11
+TITLE = Order queue
+  STRUCT
+   head : INT ;
+   tail : INT ;
+   count : INT ;
+   items : ARRAY [0 .. 15 ] OF UDT 10;
+  END_STRUCT ;
+END_TYPE
+
+TYPE UDT 20
+TITLE = Communication
+  STRUCT
+   rx : UDT 15;
+   tx : UDT 15;
+   st : STRUCT
+    good : BOOL ;
+    errs : ARRAY [0 .. 3 ] OF INT ;
+   END_STRUCT ;
+  END_STRUCT ;
+END_TYPE

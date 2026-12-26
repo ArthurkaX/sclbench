@@ -1,0 +1,37 @@
+[package]
+name = "s7daemon-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "s7daemon.exe: the tray program of s7daemon with its quick window drawn by gpui, the Win32 menu as the fallback"
+publish.workspace = true
+
+[[bin]]
+name = "s7daemon"
+path = "src/main.rs"
+
+[dependencies]
+s7daemon = { path = "../s7daemon" }
+# the toolkit of crates/gui; without its component library, which the window does not use
+gpui-kit.workspace = true
+async-channel.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+
+[build-dependencies]
+# the icons as resources (`build.rs`); gpui embeds its manifest with the same crate
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+log = "0.4"
+raw-window-handle = "0.6"
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }

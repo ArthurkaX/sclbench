@@ -1,0 +1,148 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='y'}
+// adapted from stkit/STOUT analog/STO_AnalogIn
+FUNCTION_BLOCK FB62
+VAR_INPUT
+  raw : INT;
+  lo_eng : REAL := 0.0;
+  hi_eng : REAL := 100.0;
+  filt_s : REAL := 1.0;
+  cycle_s : REAL := 0.1;
+END_VAR
+VAR_OUTPUT
+  value : REAL;
+  bad : BOOL;
+END_VAR
+VAR
+  filt : REAL;
+  alpha : REAL;
+END_VAR
+BEGIN
+  bad := (raw < -500) OR (raw > 27900);
+  IF NOT bad THEN
+    value := lo_eng + INT_TO_REAL(raw) / 27648.0 * (hi_eng - lo_eng);
+    alpha := LIMIT(MN := 0.0, IN := cycle_s / MAX(IN1 := filt_s, IN2 := cycle_s), MX := 1.0);
+    filt := filt + alpha * (value - filt);
+    value := filt;
+  END_IF;
+  MW210 := INT_TO_WORD(raw);
+  M212.0 := bad;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT analog/STO_LimitAlarms
+FUNCTION_BLOCK FB63
+VAR_INPUT
+  value : REAL;
+  hh : REAL := 90.0;
+  hi : REAL := 80.0;
+  lo : REAL := 20.0;
+  ll : REAL := 10.0;
+  hyst : REAL := 1.0;
+  delay : TIME := T#3S;
+END_VAR
+VAR_OUTPUT
+  a_hh : BOOL;
+  a_hi : BOOL;
+  a_lo : BOOL;
+  a_ll : BOOL;
+END_VAR
+VAR
+  dly_hi : SFB4;
+  dly_lo : SFB4;
+  raw_hi : BOOL;
+  raw_lo : BOOL;
+END_VAR
+BEGIN
+  IF value >= hi THEN
+    raw_hi := TRUE;
+  ELSIF value < hi - hyst THEN
+    raw_hi := FALSE;
+  END_IF;
+  IF value <= lo THEN
+    raw_lo := TRUE;
+  ELSIF value > lo + hyst THEN
+    raw_lo := FALSE;
+  END_IF;
+  dly_hi(IN := raw_hi, PT := delay);
+  dly_lo(IN := raw_lo, PT := delay);
+  a_hi := dly_hi.Q;
+  a_lo := dly_lo.Q;
+  a_hh := value >= hh;
+  a_ll := value <= ll;
+  MB214 := 0;
+  M214.0 := a_hh;
+  M214.1 := a_hi;
+  M214.2 := a_lo;
+  M214.3 := a_ll;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT analog/STO_Totalizer
+FUNCTION_BLOCK FB64
+VAR_INPUT
+  flow : REAL;
+  cycle_s : REAL;
+  reset : BOOL;
+END_VAR
+VAR_OUTPUT
+  total_int : DINT;
+  total_frac : REAL;
+END_VAR
+BEGIN
+  IF reset THEN
+    total_int := 0;
+    total_frac := 0.0;
+    RETURN;
+  END_IF;
+  total_frac := total_frac + flow * cycle_s;
+  WHILE total_frac >= 1.0 DO
+    total_frac := total_frac - 1.0;
+    total_int := total_int + 1;
+  END_WHILE;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT analog/STO_PulseMeter
+FUNCTION_BLOCK FB65
+VAR_INPUT
+  pulse : BOOL;
+  cycle_s : REAL;
+  window_s : REAL := 10.0;
+  per_unit : REAL := 100.0;
+END_VAR
+VAR_OUTPUT
+  rate : REAL;
+  count : DINT;
+END_VAR
+VAR
+  pulse_prev : BOOL;
+  win_t : REAL;
+  win_n : DINT;
+END_VAR
+BEGIN
+  IF pulse AND NOT pulse_prev THEN
+    count := count + 1;
+    win_n := win_n + 1;
+  END_IF;
+  pulse_prev := pulse;
+  win_t := win_t + cycle_s;
+  IF win_t >= window_s THEN
+    rate := DINT_TO_REAL(win_n) / per_unit / win_t;
+    win_t := 0.0;
+    win_n := 0;
+  END_IF;
+END_FUNCTION_BLOCK
+
+// adapted from stkit/STOUT analog/STO_MidSelect
+FUNCTION FC102 : REAL
+VAR_INPUT
+  a : REAL;
+  b : REAL;
+  c : REAL;
+END_VAR
+BEGIN
+  IF (a >= b AND a <= c) OR (a <= b AND a >= c) THEN
+    FC102 := a;
+  ELSIF (b >= a AND b <= c) OR (b <= a AND b >= c) THEN
+    FC102 := b;
+  ELSE
+    FC102 := c;
+  END_IF;
+END_FUNCTION

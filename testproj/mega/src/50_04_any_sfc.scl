@@ -1,0 +1,121 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='y'}
+FUNCTION FC157 : INT
+VAR_INPUT
+  src : ANY;
+  n : INT;
+END_VAR
+VAR_IN_OUT
+  dst : ANY;
+END_VAR
+VAR_OUTPUT
+  kind : BYTE;
+  cnt : INT;
+  dbn : WORD;
+  area : DWORD;
+END_VAR
+VAR_TEMP
+  tmp : ANY;
+  view AT tmp : STRUCT
+    syn : BYTE;
+    typ : BYTE;
+    num : INT;
+    blk : WORD;
+    ptr : DWORD;
+  END_STRUCT;
+  rc : INT;
+END_VAR
+BEGIN
+  tmp := src;
+  kind := view.typ;
+  cnt := view.num;
+  dbn := view.blk;
+  area := view.ptr;
+  rc := 0;
+  IF view.syn = B#16#10 THEN
+    rc := SFC20(SRCBLK := src, DSTBLK := dst);
+  END_IF;
+  view.syn := B#16#10;
+  view.typ := B#16#2;
+  view.num := n;
+  view.blk := W#16#F;
+  view.ptr := DW#16#84000000;
+  IF rc = 0 THEN
+    rc := SFC20(SRCBLK := tmp, DSTBLK := DB61.bytes);
+  END_IF;
+  rc := rc + SFC21(BVAL := DB10.iVal, BLK := DB61.ints);
+  rc := rc + SFC21(BVAL := DB10.rVal, BLK := DB61.reals);
+  FC157 := rc;
+END_FUNCTION
+
+FUNCTION FC158 : INT
+VAR_INPUT
+  req : BOOL;
+  laddr : WORD;
+END_VAR
+VAR_OUTPUT
+  busy : BOOL;
+  dbLen : WORD;
+  prot : BOOL;
+  stamp : DATE_AND_TIME;
+END_VAR
+VAR_TEMP
+  rc : INT;
+  st : DATE_AND_TIME;
+END_VAR
+BEGIN
+  rc := SFC1(CDT := st);
+  stamp := st;
+  DB62.clk := st;
+  rc := rc + SFC24(DB_NUMBER := W#16#F, DB_LENGTH := dbLen, WRITE_PROT := prot);
+  rc := rc + SFC13(REQ := req, LADDR := laddr, RECORD := DB62.rdInfo, BUSY := busy);
+  FC158 := rc;
+END_FUNCTION
+
+FUNCTION FC159 : INT
+VAR_INPUT
+  go : BOOL;
+  code : WORD;
+END_VAR
+VAR_OUTPUT
+  busy : BOOL;
+END_VAR
+VAR_TEMP
+  rc : INT;
+  info1 : INT;
+  info2 : DWORD;
+  top : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    NUM : BYTE;
+    TYP2_3 : BYTE;
+    TYP1 : BYTE;
+    ZI1 : WORD;
+    ZI2_3 : DWORD;
+  END_STRUCT;
+  startup : STRUCT
+    EV_CLASS : BYTE;
+    EV_NUM : BYTE;
+    PRIORITY : BYTE;
+    NUM : BYTE;
+    TYP2_3 : BYTE;
+    TYP1 : BYTE;
+    ZI1 : WORD;
+    ZI2_3 : DWORD;
+  END_STRUCT;
+END_VAR
+BEGIN
+  rc := SFC58(REQ := go, IOID := B#16#54, LADDR := W#16#100, RECNUM := B#16#5, RECORD := DB62.rec, BUSY := busy);
+  info1 := DB62.wr;
+  info2 := DB62.entries[DB62.wr MOD 20].stamp;
+  IF go THEN
+    rc := rc + SFC52(SEND := FALSE, EVENTN := W#16#A001, INFO1 := info1, INFO2 := info2);
+  END_IF;
+  rc := rc + SFC6(TOP_SI := top, START_UP_SI := startup);
+  DB62.entries[DB62.wr MOD 20].code := code;
+  DB62.rdInfo[0] := top.PRIORITY;
+  IF MB199 = 255 AND MB199 = 0 THEN
+    DB61.rc := BYTE_TO_INT(startup.NUM);
+  END_IF;
+  FC159 := rc + BYTE_TO_INT(top.NUM);
+END_FUNCTION

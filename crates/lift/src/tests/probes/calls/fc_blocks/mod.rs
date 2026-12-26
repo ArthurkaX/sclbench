@@ -1,0 +1,27 @@
+mod fc_array;
+mod fc_bool;
+mod fc_call;
+mod fc_case;
+mod fc_instance_di;
+mod fc_instance_early;
+mod fc_loop;
+mod fc_narrow;
+mod fc_num;
+mod fc_slice;
+mod instance_aggregate;
+mod instance_call_en;
+mod instance_zero_identities;
+
+pub(in crate::tests) use fc_array::*;
+pub(in crate::tests) use fc_bool::*;
+pub(in crate::tests) use fc_call::*;
+pub(in crate::tests) use fc_case::*;
+pub(in crate::tests) use fc_instance_di::*;
+pub(in crate::tests) use fc_instance_early::*;
+pub(in crate::tests) use fc_loop::*;
+pub(in crate::tests) use fc_narrow::*;
+pub(in crate::tests) use fc_num::*;
+pub(in crate::tests) use fc_slice::*;
+pub(in crate::tests) use instance_aggregate::*;
+pub(in crate::tests) use instance_call_en::*;
+pub(in crate::tests) use instance_zero_identities::*;

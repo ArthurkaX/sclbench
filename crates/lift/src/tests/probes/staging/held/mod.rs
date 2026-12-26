@@ -1,0 +1,27 @@
+mod held_composed_stores;
+mod held_conditions;
+mod held_dint_dividend;
+mod held_folded;
+mod held_function_operands;
+mod held_past_checks;
+mod held_past_copies;
+mod held_right_operand_rlo;
+mod held_right_operands;
+mod held_shifted;
+mod held_swaps;
+mod held_whole_logic;
+mod kept_reloads;
+
+pub(in crate::tests) use held_composed_stores::*;
+pub(in crate::tests) use held_conditions::*;
+pub(in crate::tests) use held_dint_dividend::*;
+pub(in crate::tests) use held_folded::*;
+pub(in crate::tests) use held_function_operands::*;
+pub(in crate::tests) use held_past_checks::*;
+pub(in crate::tests) use held_past_copies::*;
+pub(in crate::tests) use held_right_operand_rlo::*;
+pub(in crate::tests) use held_right_operands::*;
+pub(in crate::tests) use held_shifted::*;
+pub(in crate::tests) use held_swaps::*;
+pub(in crate::tests) use held_whole_logic::*;
+pub(in crate::tests) use kept_reloads::*;

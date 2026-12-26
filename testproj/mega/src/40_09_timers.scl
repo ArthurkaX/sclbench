@@ -1,0 +1,218 @@
+{Scl_CreateDebugInfo:='n'; Scl_OptimizeObjectCode:='y'; Scl_MonitorArrayLimits:='n'; Scl_SetOKFlag:='n'}
+// IEC timers as multi-instances: TON, TP, TOF
+FUNCTION_BLOCK FB70
+VAR_INPUT
+  go : BOOL;
+  pt : TIME := T#2S;
+END_VAR
+VAR_OUTPUT
+  q_on : BOOL;
+  q_pulse : BOOL;
+  q_off : BOOL;
+  et_ms : DINT;
+END_VAR
+VAR
+  t_on : SFB4;
+  t_pulse : SFB3;
+  t_off : SFB5;
+END_VAR
+BEGIN
+  t_on(IN := go, PT := pt);
+  t_pulse(IN := go, PT := pt);
+  t_off(IN := go, PT := pt);
+  q_on := t_on.Q;
+  q_pulse := t_pulse.Q;
+  q_off := t_off.Q;
+  et_ms := TIME_TO_DINT(t_on.ET) + TIME_TO_DINT(t_pulse.ET) + TIME_TO_DINT(t_off.ET);
+END_FUNCTION_BLOCK
+
+// S5 timer functions with absolute timers
+FUNCTION_BLOCK FB71
+VAR_INPUT
+  start : BOOL;
+  rst : BOOL;
+  tv : S5TIME;
+END_VAR
+VAR_OUTPUT
+  q_odt : BOOL;
+  q_odts : BOOL;
+  q_offdt : BOOL;
+  q_pulse : BOOL;
+  q_pext : BOOL;
+  t_left : S5TIME;
+  bin : WORD;
+END_VAR
+VAR_TEMP
+  bcd : S5TIME;
+END_VAR
+BEGIN
+  t_left := S_ODT(T_NO := T10, S := start, TV := tv, R := rst, BI := bin, Q := q_odt);
+  bcd := S_ODTS(T_NO := T11, S := start, TV := T#2S, R := rst, Q := q_odts);
+  bcd := S_OFFDT(T_NO := T12, S := start, TV := T#3S, R := rst, Q := q_offdt);
+  bcd := S_PULSE(T_NO := T13, S := start, TV := T#500MS, R := rst, Q := q_pulse);
+  bcd := S_PEXT(T_NO := T14, S := start, TV := tv, R := rst, BI := bin, Q := q_pext);
+END_FUNCTION_BLOCK
+
+// TIMER and COUNTER parameters
+FUNCTION FC107 : VOID
+VAR_INPUT
+  tmr : TIMER;
+  cnt : COUNTER;
+  start : BOOL;
+  up : BOOL;
+  preset : S5TIME;
+END_VAR
+VAR_OUTPUT
+  busy : BOOL;
+  count : WORD;
+END_VAR
+VAR_TEMP
+  bcd : S5TIME;
+  cv_bcd : WORD;
+  bin : WORD;
+END_VAR
+BEGIN
+  bcd := S_ODT(T_NO := tmr, S := start, TV := preset, R := FALSE, BI := bin, Q := busy);
+  cv_bcd := S_CU(C_NO := cnt, CU := up, S := FALSE, PV := W#16#0, R := FALSE, CV := count);
+END_FUNCTION
+
+// counters: S_CU, S_CD, S_CUD with absolute C10.., SFB0/1/2 instances, FC107 with T15 and C12
+FUNCTION_BLOCK FB72
+VAR_INPUT
+  up : BOOL;
+  down : BOOL;
+  load : BOOL;
+  rst : BOOL;
+END_VAR
+VAR_OUTPUT
+  q_cu : BOOL;
+  q_cd : BOOL;
+  q_cud : BOOL;
+  q_ctu : BOOL;
+  q_ctd : BOOL;
+  qu : BOOL;
+  qd : BOOL;
+  cv_ctu : INT;
+  cv_ctud : INT;
+  busy : BOOL;
+  cnt_w : WORD;
+END_VAR
+VAR
+  c_up : SFB0;
+  c_down : SFB1;
+  c_both : SFB2;
+END_VAR
+VAR_TEMP
+  bcd : WORD;
+  cv1 : WORD;
+  cv2 : WORD;
+  cv3 : WORD;
+END_VAR
+BEGIN
+  bcd := S_CU(C_NO := C10, CU := up, S := load, PV := W#16#50, R := rst, CV := cv1, Q := q_cu);
+  bcd := S_CD(C_NO := C11, CD := down, S := load, PV := W#16#25, R := rst, CV := cv2, Q := q_cd);
+  bcd := S_CUD(C_NO := C13, CU := up, CD := down, S := load, PV := W#16#10, R := rst, CV := cv3, Q := q_cud);
+  c_up(CU := up, R := rst, PV := 10);
+  q_ctu := c_up.Q;
+  cv_ctu := c_up.CV;
+  c_down(CD := down, LOAD := load, PV := 5);
+  q_ctd := c_down.Q;
+  c_both(CU := up, CD := down, R := rst, LOAD := load, PV := 20);
+  qu := c_both.QU;
+  qd := c_both.QD;
+  cv_ctud := c_both.CV;
+  FC107(tmr := T15, cnt := C12, start := up, up := down, preset := T#4S, busy := busy, count := cnt_w);
+END_FUNCTION_BLOCK
+
+// time arithmetic in DINT, conversions
+FUNCTION FC109 : DINT
+VAR_INPUT
+  a : TIME;
+  b : TIME;
+END_VAR
+VAR_TEMP
+  da : DINT;
+  db_ms : DINT;
+END_VAR
+BEGIN
+  da := TIME_TO_DINT(a);
+  db_ms := TIME_TO_DINT(b);
+  FC109 := da - db_ms;
+END_FUNCTION
+
+FUNCTION_BLOCK FB73
+VAR_INPUT
+  a : TIME;
+  b : TIME;
+  scale : INT := 2;
+END_VAR
+VAR_OUTPUT
+  sum : TIME;
+  diff_ms : DINT;
+  longer : BOOL;
+END_VAR
+VAR_TEMP
+  tmp : DINT;
+END_VAR
+BEGIN
+  diff_ms := FC109(a := a, b := b);
+  tmp := (TIME_TO_DINT(a) + TIME_TO_DINT(b)) * INT_TO_DINT(scale) DIV 2;
+  sum := DINT_TO_TIME(tmp);
+  longer := diff_ms > 0;
+END_FUNCTION_BLOCK
+
+// three levels of multi-instances: FB76 holds FB75 holds two FB74 hold TON
+FUNCTION_BLOCK FB74
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR_OUTPUT
+  q : BOOL;
+END_VAR
+VAR
+  tmr : SFB4;
+END_VAR
+BEGIN
+  tmr(IN := go, PT := T#1S);
+  q := tmr.Q;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB75
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR_OUTPUT
+  q_both : BOOL;
+  q_any : BOOL;
+END_VAR
+VAR
+  t_left : FB74;
+  t_right : FB74;
+END_VAR
+BEGIN
+  t_left(go := go);
+  t_right(go := t_left.q);
+  q_both := t_left.q AND t_right.q;
+  q_any := t_left.q OR t_right.q;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB76
+VAR_INPUT
+  go : BOOL;
+END_VAR
+VAR_OUTPUT
+  done : BOOL;
+  count : INT;
+END_VAR
+VAR
+  mid_val : FB75;
+  done_prev : BOOL;
+END_VAR
+BEGIN
+  mid_val(go := go);
+  done := mid_val.q_both;
+  IF done AND NOT done_prev THEN
+    count := count + 1;
+  END_IF;
+  done_prev := done;
+END_FUNCTION_BLOCK

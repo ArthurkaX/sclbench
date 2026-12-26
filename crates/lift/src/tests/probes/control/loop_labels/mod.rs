@@ -1,0 +1,25 @@
+mod a_while_true_takes_two_labels;
+mod cleared_for_exits;
+mod for_by;
+mod for_by_labels;
+mod for_header_call;
+mod goto_loop_shared_end;
+mod goto_then_loop;
+mod held_for_steps;
+mod kept_for_steps;
+mod repeat_with_exit_takes_two_labels;
+mod spilled_loop_bounds;
+mod while_continue_long_latch;
+
+pub(in crate::tests) use a_while_true_takes_two_labels::A_WHILE_TRUE_TAKES_TWO_LABELS;
+pub(in crate::tests) use cleared_for_exits::*;
+pub(in crate::tests) use for_by::*;
+pub(in crate::tests) use for_by_labels::*;
+pub(in crate::tests) use for_header_call::*;
+pub(in crate::tests) use goto_loop_shared_end::*;
+pub(in crate::tests) use goto_then_loop::*;
+pub(in crate::tests) use held_for_steps::*;
+pub(in crate::tests) use kept_for_steps::*;
+pub(in crate::tests) use repeat_with_exit_takes_two_labels::*;
+pub(in crate::tests) use spilled_loop_bounds::*;
+pub(in crate::tests) use while_continue_long_latch::*;

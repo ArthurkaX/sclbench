@@ -1,0 +1,21 @@
+mod array_formal;
+mod fc_struct_formal;
+mod formal_element;
+mod formal_view;
+mod in_out_slot;
+mod out_element;
+mod reloaded_call_results;
+mod spilled_call_operands;
+mod struct_array_formal;
+mod temp_before_call;
+
+pub(in crate::tests) use array_formal::*;
+pub(in crate::tests) use fc_struct_formal::*;
+pub(in crate::tests) use formal_element::*;
+pub(in crate::tests) use formal_view::*;
+pub(in crate::tests) use in_out_slot::*;
+pub(in crate::tests) use out_element::*;
+pub(in crate::tests) use reloaded_call_results::*;
+pub(in crate::tests) use spilled_call_operands::*;
+pub(in crate::tests) use struct_array_formal::*;
+pub(in crate::tests) use temp_before_call::*;

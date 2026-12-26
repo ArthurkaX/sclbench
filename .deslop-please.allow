@@ -1,0 +1,30 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+field-leak sclbench_cli::compare::Export::split
+shallow-module sclbench_cli::project::core
+shallow-module sclbench_cli::project::names
+shallow-module sclbench_cli::project::view
+time-in-test s7com::client::tests::silence_stops_the_helper
+time-in-test s7daemon::desktop::menu_cli::socket_tests::<Fake as Handler>::call
+time-in-test s7daemon::ops::evidence::tests::fake
+time-in-test s7daemon::ops::state::tests::the_mark_follows_what_the_state_reads
+time-in-test s7daemon::ops::tests::sclb::fake_sclbench
+time-in-test s7daemon::ops::write_build::beat::tests::changes_then_the_same_again_every_two_seconds
+time-in-test s7daemon::ops::write_build::beat::tests::the_loop_ends_with_the_run
+time-in-test s7daemon::ops::write_build::sclbench::tests::fake_cli
+time-in-test s7daemon::progress::pace_tests::progress_lines_come_every_fifty_blocks_or_every_thirty_seconds
+time-in-test s7daemon::sync::tests::clean_scratch_keeps_the_queue_and_removes_transient_files
+time-in-test sclbench_cli::naming::llm::pool::tests::results_keep_the_order_of_the_items_and_every_item_runs_once
+time-in-test sclbench_cli::project::edit::take_names::sync::tests::a_sync_file_changed_between_prepare_and_finish_is_left_alone
+time-in-test sclbench_cli::project::vm::guest::tests::<Slow as Agent>::call
+time-in-test sclbench_gui::chain::tests::a_child_deaf_to_sigterm_is_killed_before_terminate_returns
+time-in-test sclbench_gui::chain::tests::an_ended_child_is_not_signalled_or_waited_for
+time-in-test sclbench_gui::naming_run::tests::a_process_seen_ended_has_its_last_lines_read
+time-in-test sclbench_gui::naming_run::tests::cancel_stops_the_whole_group_even_a_member_deaf_to_term
+time-in-test sclbench_gui::naming_run::tests::group_stub
+time-in-test sclbench_gui::naming_run::tests::still_alive
+time-in-test sclbench_gui::sys::daemon::watch::tests::the_card_and_the_comparison_follow_the_daemon
+time-in-test sclbench_gui::sys::daemon::watch::tests::up_then_each_state_then_gone
+time-in-test sclbench_gui::sys::daemon::write::tests::on_a_fake_daemon::the_card_follows_the_events
+time-in-test sclbench_gui::sys::platform::tests::the_opener_is_started_with_the_path
+time-in-test sclbench_gui::workbench::job::tests::wait

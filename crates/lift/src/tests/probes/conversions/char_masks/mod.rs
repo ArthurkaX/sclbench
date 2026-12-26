@@ -1,0 +1,27 @@
+mod bcd;
+mod char_byte_store;
+mod char_mask_copy;
+mod char_stored_as_byte;
+mod held_char_chains;
+mod held_chars;
+mod held_masks;
+mod masked_byte_sinks;
+mod masked_narrowing;
+mod masked_operands;
+mod masked_reloads;
+mod staged_bit_pair;
+mod staged_char_masks;
+
+pub(in crate::tests) use bcd::*;
+pub(in crate::tests) use char_byte_store::*;
+pub(in crate::tests) use char_mask_copy::*;
+pub(in crate::tests) use char_stored_as_byte::*;
+pub(in crate::tests) use held_char_chains::*;
+pub(in crate::tests) use held_chars::*;
+pub(in crate::tests) use held_masks::*;
+pub(in crate::tests) use masked_byte_sinks::*;
+pub(in crate::tests) use masked_narrowing::*;
+pub(in crate::tests) use masked_operands::*;
+pub(in crate::tests) use masked_reloads::*;
+pub(in crate::tests) use staged_bit_pair::*;
+pub(in crate::tests) use staged_char_masks::*;

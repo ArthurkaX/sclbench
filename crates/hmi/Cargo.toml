@@ -1,0 +1,11 @@
+[package]
+name = "sclbench-hmi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The parser reads bytes and returns typed data: no I/O and no other crate
+# (AGENTS.md, "Layout").
+[dependencies]

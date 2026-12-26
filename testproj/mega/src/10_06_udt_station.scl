@@ -1,0 +1,27 @@
+TYPE UDT16
+  STRUCT
+    no : INT;
+    mode : INT;
+    enabled : BOOL;
+    drv : ARRAY[1..4] OF UDT5;
+    valves : ARRAY[1..6] OF UDT6;
+    sens : ARRAY[1..8] OF UDT7;
+    seq : STRUCT
+      cur : INT;
+      nxt : INT;
+      inStep : TIME;
+      hist : ARRAY[0..9] OF INT;
+    END_STRUCT;
+  END_STRUCT
+END_TYPE
+
+TYPE UDT21
+  STRUCT
+    shf : ARRAY[0..2] OF STRUCT
+      good : DINT;
+      bad : DINT;
+      rate : REAL;
+    END_STRUCT;
+    total : DINT;
+  END_STRUCT
+END_TYPE

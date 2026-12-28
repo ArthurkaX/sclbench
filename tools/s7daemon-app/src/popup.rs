@@ -26,8 +26,9 @@ pub const HEADER: f32 = 64.;
 /// The header's third line: what is selected in the Manager, or a page's own line (cts has none).
 const NOTE: f32 = 18.;
 pub const FOOTER: f32 = 44.;
-/// The header's line of a run is drawn again this often while the window shows.
-const TICK: Duration = Duration::from_millis(250);
+/// The header's line of a run is drawn again this often while the window shows (its time is
+/// whole seconds, so once a second is enough; no frame-by-frame redraw on a processor).
+const TICK: Duration = Duration::from_secs(1);
 /// The commit message prompt's block: a label and a one-line field.
 const COMMIT_H: f32 = 108.;
 
@@ -68,6 +69,12 @@ pub trait Host {
     fn dialog_open(&self, open: bool) {
         let _ = open;
     }
+    /// Open the text report of the last failed run.
+    fn open_report(&self, path: &str) {
+        let _ = path;
+    }
+    /// Forget the last failure line (Esc on it).
+    fn dismiss_report(&self) {}
 }
 
 /// Whether a lost activation hides the quick window: only while it shows and no file dialog of
@@ -85,10 +92,10 @@ enum PickKind {
 }
 
 impl PickKind {
-    fn pick(self, owner: usize) -> Result<Vec<PathBuf>, String> {
+    fn pick(self, owner: usize, initial: Option<&Path>) -> Result<Vec<PathBuf>, String> {
         match self {
-            PickKind::Io => crate::pick_io(owner),
-            PickKind::Documents => crate::pick_documents(owner),
+            PickKind::Io => crate::pick_io(owner, initial),
+            PickKind::Documents => crate::pick_documents(owner, initial),
             PickKind::Offline => crate::pick_offline(owner),
         }
     }
@@ -124,6 +131,14 @@ pub struct Popup {
     waiting: bool,
     /// The commit message prompt, while the user edits the prefilled text.
     commit: Option<CommitUi>,
+}
+
+/// The folder that holds the project's folder: the evidence dialogs open
+/// there when it exists, else where Windows last left them.
+fn project_parent(project: Option<&str>) -> Option<PathBuf> {
+    let path = Path::new(project?);
+    let parent = path.parent()?;
+    parent.is_dir().then(|| parent.to_path_buf())
 }
 
 /// The commit command and its editable message.
@@ -194,7 +209,7 @@ impl Popup {
         self.waiting = false;
     }
 
-    /// The header's line follows `live` while the window shows (about 4 times a second); nothing
+    /// The header's line follows `live` while the window shows (once a second); nothing
     /// runs without a run or once the window is hidden, so an idle window costs no CPU.
     pub fn follow(&mut self, live: Option<Live>, cx: &mut Context<Self>) {
         self.live = live;
@@ -230,16 +245,20 @@ impl Popup {
 
     /// The window's height for what it shows, in logical pixels.
     pub fn height(&self) -> f32 {
-        let note = if self.nav.note().is_some() { NOTE } else { 0. };
+        let note = if self.commit.is_none() && self.nav.note().is_some() {
+            NOTE
+        } else {
+            0.
+        };
         if self.commit.is_some() {
-            return HEADER + note + COMMIT_H + FOOTER;
+            return HEADER + COMMIT_H + FOOTER;
         }
-        let evidence = if self.nav.view() == Some(Sub::Evidence) && self.commit.is_none() {
+        let evidence = if self.nav.view() == Some(Sub::Evidence) {
             self.evidence_lines().len() as f32 * EVIDENCE_LINE + 8.
         } else {
             0.
         };
-        HEADER + note + evidence + ROW * self.nav.rows().len().max(1) as f32 + FOOTER
+        card_height(false, note, evidence, self.nav.rows().len())
     }
 
     /// The evidence page's block, wrapped to the card's width: the first line, then the panel
@@ -436,6 +455,11 @@ impl Popup {
             Outcome::PrepareSclb(project) => self.prepare_sclb(project, window, cx),
             Outcome::ConfirmSclb(project) => self.confirm_sclb(project, window, cx),
             Outcome::PickUpload(project) => self.pick_upload(project, window, cx),
+            Outcome::OpenReport(path) => self.host.open_report(&path),
+            Outcome::DismissReport => {
+                self.host.dismiss_report();
+                self.host.hide(window);
+            }
             Outcome::RunUpload { command, choice } => {
                 self.host.upload(command, &choice);
                 if by_mouse {
@@ -617,13 +641,17 @@ impl Popup {
             return;
         };
         let owner = crate::pick_owner(window);
+        let initial = self
+            .nav
+            .page_of(project)
+            .and_then(|p| project_parent(p.info.project.path.as_deref()));
         let (tx, rx) = async_channel::bounded(1);
         self.host.dialog_open(true);
         let host = self.host.clone();
         // the system dialog runs on a thread of its own: not inside gpui's update, owned by
         // the window; cancel changes nothing
         std::thread::spawn(move || {
-            let _ = tx.send_blocking(crate::pick_panels(owner));
+            let _ = tx.send_blocking(crate::pick_panels(owner, initial.as_deref()));
         });
         let tool = self.nav.sclbench().clone();
         let sclb = self.nav.evidence_sclb();
@@ -703,11 +731,15 @@ impl Popup {
             return;
         };
         let owner = crate::pick_owner(window);
+        let initial = self
+            .nav
+            .page_of(project)
+            .and_then(|p| project_parent(p.info.project.path.as_deref()));
         let (tx, rx) = async_channel::bounded(1);
         self.host.dialog_open(true);
         let host = self.host.clone();
         std::thread::spawn(move || {
-            let _ = tx.send_blocking(kind.pick(owner));
+            let _ = tx.send_blocking(kind.pick(owner, initial.as_deref()));
         });
         let tool = self.nav.sclbench().clone();
         let sclb = self.nav.evidence_sclb();
@@ -1140,6 +1172,16 @@ fn projects_chip(shown: usize, of: usize) -> impl IntoElement {
         .child(format!("Tab {}/{of}", shown + 1))
 }
 
+/// The card's height: header, note line (when it shows), evidence block, rows, footer; a commit
+/// prompt drops the note line of the last run.
+fn card_height(commit: bool, note: f32, evidence: f32, rows: usize) -> f32 {
+    if commit {
+        HEADER + COMMIT_H + FOOTER
+    } else {
+        HEADER + note + evidence + ROW * rows.max(1) as f32 + FOOTER
+    }
+}
+
 impl Popup {
     fn header(&self, page: &Page, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tone = match page.tone {
@@ -1155,7 +1197,16 @@ impl Popup {
         };
         let top = self.header_top(page, title);
         let under = self.header_under(page, cx, tone);
-        let note = self.nav.note();
+        let note = if self.commit.is_some() {
+            None
+        } else {
+            self.nav.note()
+        };
+        let report = if self.commit.is_some() {
+            None
+        } else {
+            page.report.clone()
+        };
         let mut h = div()
             .flex()
             .flex_col()
@@ -1176,6 +1227,13 @@ impl Popup {
                 .child(note.text.clone());
             if note.text.chars().count() > PLACE_CHARS {
                 line = line.tooltip(tip(note.text));
+            }
+            if let Some(path) = report {
+                line = line
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.apply(Outcome::OpenReport(path.clone()), false, None, window, cx);
+                    }));
             }
             h = h.child(line);
         }
@@ -1332,18 +1390,12 @@ impl Popup {
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let keys = if self.commit.is_some() {
             "Enter: commit   Esc: cancel"
+        } else if matches!(self.nav.view(), Some(Sub::Evidence))
+            && self.nav.evidence_confirm().is_some()
+        {
+            "Enter: confirm   Esc: cancel"
         } else {
-            match self.nav.view() {
-                None => "digit or ↑↓ Enter: run   → open   Esc close",
-                Some(Sub::More) => "letter or ↑↓ Enter: run",
-                Some(Sub::Branches) => "digit or ↑↓ Enter: switch the disk",
-                Some(Sub::Settings) => "digit or ↑↓ Enter: run",
-                Some(Sub::Evidence) if self.nav.evidence_confirm().is_some() => {
-                    "Enter: confirm   Esc: cancel"
-                }
-                Some(Sub::Evidence) => "key or ↑↓ Enter: run",
-                Some(Sub::Upload) => "digit or ↑↓ Enter: compare   Esc cancel",
-            }
+            "↑↓ Enter: run   → open   Esc close/back"
         };
         let mut line = div()
             .flex()
@@ -1490,8 +1542,24 @@ impl Render for Popup {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Popup, commit_default, hide_on_focus_lost};
+    use super::{
+        COMMIT_H, Command, FOOTER, HEADER, NOTE, Popup, card_height, commit_default,
+        hide_on_focus_lost, project_parent,
+    };
     use s7daemon::desktop::menu::Action;
+
+    #[test]
+    fn evidence_dialogs_start_in_the_folder_holding_the_project_folder() {
+        let base = std::env::temp_dir().join(format!("s7daemon-parent-{}", std::process::id()));
+        let plant = base.join("plant");
+        std::fs::create_dir_all(&plant).unwrap();
+        let path = plant.to_string_lossy().into_owned();
+        assert_eq!(project_parent(Some(&path)), Some(base.clone()));
+        let missing = base.join("gone").join("plant");
+        assert_eq!(project_parent(Some(&missing.to_string_lossy())), None);
+        assert_eq!(project_parent(None), None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn the_commit_default_is_the_usual_stamp() {
@@ -1525,6 +1593,17 @@ mod tests {
         )));
         assert!(!Popup::run_in_place(&Command::Run(0, Action::OpenSclbench)));
         assert!(!Popup::run_in_place(&Command::Quit));
+    }
+
+    #[test]
+    fn the_commit_prompt_has_no_line_of_the_last_run() {
+        let plain = card_height(false, NOTE, 0., 7);
+        let commit = card_height(true, NOTE, 0., 7);
+        assert_eq!(commit, HEADER + COMMIT_H + FOOTER);
+        assert!(
+            commit < plain,
+            "the note line is dropped on the commit page"
+        );
     }
 
     #[test]

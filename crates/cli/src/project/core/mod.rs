@@ -7,7 +7,6 @@ pub(in crate::project) mod declarations;
 pub mod dump;
 pub mod folders;
 pub(crate) mod interfaces;
-pub(in crate::project) mod layout;
 pub mod naming;
 pub(in crate::project) mod ob_start;
 pub mod platform;

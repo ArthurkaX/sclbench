@@ -7,17 +7,18 @@
 //! checked with `sclbench project sources --diff`, and the sync folder's copy written.
 
 use super::common::{hides_code, stl_text, unit_is_block, unit_text};
-use crate::blocks::{decode, decode_cp1252, encode_cp1252};
+use crate::blocks::decode_cp1252;
 use crate::desktop::online_diff::{Origin, SourceState, SourceUpdate};
 use crate::desktop::selection::ProgramRef;
 use crate::desktop::title::ProjectRef;
+use crate::ops::export::fragment::{fit_fragment, only_unit, unit_of, verify_replacement};
 use crate::ops::sclbench_exe::Sclbench;
 use crate::step7::{Step7, Wanted};
-use crate::sync::{self, File as SyncFile, SyncDir};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// A source of the project that defines `block`.
+#[derive(Debug, Clone)]
 pub(super) struct SourceRef {
     pub(super) name: String,
     pub(super) kind: SourceKind,
@@ -49,6 +50,8 @@ pub struct UpdateRequest<'a> {
     pub scratch: &'a Path,
     /// The source program's Blocks folder id in the scratch copy, when known.
     pub scratch_folder: Option<&'a str>,
+    /// Blocks in step before this update: their unchanged units keep their match evidence.
+    pub before_in_step: &'a std::collections::BTreeSet<String>,
     pub origin: Origin,
     pub out: &'a Path,
     pub sclbench: &'a Path,
@@ -74,6 +77,7 @@ pub fn update_after_copy(req: UpdateRequest<'_>) -> Result<SourceUpdate, String>
             detail: String::new(),
             updated: false,
             file: None,
+            with: Vec::new(),
         });
     };
     let unit_text_old = unit_of(&src.raw, req.block, &symbols).map(|u| decode_cp1252(&u.source));
@@ -83,6 +87,7 @@ pub fn update_after_copy(req: UpdateRequest<'_>) -> Result<SourceUpdate, String>
             detail: "KNOW_HOW_PROTECT — source not updated".into(),
             updated: false,
             file: Some(src.file_name),
+            with: Vec::new(),
         });
     }
     (req.progress)("updating source…");
@@ -110,30 +115,34 @@ pub fn update_after_copy(req: UpdateRequest<'_>) -> Result<SourceUpdate, String>
             back,
         ));
     }
-    if let Err(why) = check_matches(req.sclbench, project_dir, req.program, req.block) {
-        let back = restore_source(req.com, req.program, &src.name, &backup, req.out);
-        return Err(with_back(
-            format!("checking source {}: {why}", src.file_name),
-            back,
-        ));
-    }
-    let note = sync_source(
-        req.project,
+    let note = match check_matches(req.sclbench, project_dir, req.program, req.block) {
+        Ok(note) => note,
+        Err(why) => {
+            let back = restore_source(req.com, req.program, &src.name, &backup, req.out);
+            return Err(with_back(
+                format!("checking source {}: {why}", src.file_name),
+                back,
+            ));
+        }
+    };
+    if let Err(why) = super::evidence::record_update(
+        project_dir,
         req.program,
-        &src.name,
-        src.kind,
+        &src.file_name,
+        &src.raw,
         &new_raw,
-        req.origin,
-    );
+        req.block,
+        &symbols,
+        req.before_in_step,
+    ) {
+        crate::ops::sclbench_exe::daemon_log(&format!("source match evidence: {why}"));
+    }
     Ok(SourceUpdate {
         state: SourceState::Match,
-        detail: match note {
-            Ok(n) if !n.is_empty() => format!("updated; {n}"),
-            Ok(_) => "updated".into(),
-            Err(e) => format!("updated; sync folder not updated: {e}"),
-        },
+        detail: updated_detail(note),
         updated: true,
         file: Some(src.file_name),
+        with: Vec::new(),
     })
 }
 
@@ -238,78 +247,6 @@ pub(super) fn find_for(
     find_source(project_dir, program, block, &symbols)
 }
 
-/// The unit of `block` in `raw`.
-pub(super) fn unit_of(
-    raw: &[u8],
-    block: &str,
-    symbols: &BTreeMap<String, String>,
-) -> Option<sclbench_awl::Unit> {
-    sclbench_awl::split_source(raw)
-        .units
-        .into_iter()
-        .find(|u| unit_is_block(&unit_text(&u.identifier), block, Some(symbols)))
-}
-
-/// The one unit of `block` in `split`, or why there is none or several.
-pub(super) fn only_unit<'a>(
-    split: &'a sclbench_awl::SplitSource,
-    block: &str,
-    symbols: Option<&BTreeMap<String, String>>,
-) -> Result<&'a sclbench_awl::Unit, String> {
-    let hits: Vec<_> = split
-        .units
-        .iter()
-        .filter(|u| unit_is_block(&unit_text(&u.identifier), block, symbols))
-        .collect();
-    match hits.as_slice() {
-        [] => Err(format!("block {block} not found in source")),
-        [one] => Ok(*one),
-        _ => Err(format!(
-            "block {block} appears more than once in the source"
-        )),
-    }
-}
-
-/// The line ending of `unit` (what a replaced fragment keeps).
-pub(super) fn unit_eol(original: &[u8], unit: &sclbench_awl::Unit) -> &'static str {
-    if unit.source.windows(2).any(|w| w == b"\r\n") {
-        "\r\n"
-    } else if original.contains(&b'\r') && !original.contains(&b'\n') {
-        "\r"
-    } else if original.windows(2).any(|w| w == b"\r\n") && !unit.source.contains(&b'\n') {
-        "\r\n"
-    } else if unit.source.contains(&b'\n') {
-        "\n"
-    } else if original.windows(2).any(|w| w == b"\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    }
-}
-
-/// `new_text` in the line endings of `unit` and cp1252, with the unit's trailing newline.
-pub(super) fn fit_fragment(
-    original: &[u8],
-    unit: &sclbench_awl::Unit,
-    new_text: &str,
-) -> Result<Vec<u8>, String> {
-    let eol = unit_eol(original, unit);
-    let trailing = unit.source.ends_with(b"\n");
-    let mut text = new_text.replace("\r\n", "\n").replace('\r', "\n");
-    while text.ends_with('\n') {
-        text.pop();
-    }
-    let mut fragment = if text.is_empty() {
-        String::new()
-    } else {
-        text.split('\n').collect::<Vec<_>>().join(eol)
-    };
-    if trailing {
-        fragment.push_str(eol);
-    }
-    encode_cp1252(&fragment).map_err(|c| format!("character {c:?} cannot be encoded as cp1252"))
-}
-
 /// `new_text` in the line endings of `unit` and cp1252, replacing only its byte range.
 pub fn replace_awl_fragment(
     original: &[u8],
@@ -324,43 +261,8 @@ pub fn replace_awl_fragment(
     out.extend_from_slice(&original[..unit.byte_start]);
     out.extend_from_slice(&encoded);
     out.extend_from_slice(&original[unit.byte_end..]);
-    verify_replacement(original, &out, &split, unit, block, symbols)?;
+    verify_replacement(&out, &split, unit, block, symbols)?;
     Ok(out)
-}
-
-pub(super) fn verify_replacement(
-    original: &[u8],
-    out: &[u8],
-    before: &sclbench_awl::SplitSource,
-    unit: &sclbench_awl::Unit,
-    block: &str,
-    symbols: Option<&BTreeMap<String, String>>,
-) -> Result<(), String> {
-    let after = sclbench_awl::split_source(out);
-    if after.units.len() != before.units.len() {
-        return Err(format!(
-            "block count after replacement is {}, was {}",
-            after.units.len(),
-            before.units.len()
-        )
-        .replace("block count", &format!("{block}: block count")));
-    }
-    for (a, b) in before.units.iter().zip(&after.units) {
-        if a.byte_start == unit.byte_start {
-            if unit_is_block(&unit_text(&b.identifier), block, symbols) {
-                continue;
-            }
-            return Err(format!("{block}: replaced block does not parse"));
-        }
-        if a.source != b.source {
-            return Err(format!(
-                "{block}: another block changed: {}",
-                unit_text(&a.identifier)
-            ));
-        }
-    }
-    let _ = original;
-    Ok(())
 }
 
 /// STEP 7's `GenerateSource` of the block in the project (just copied from the CPU).
@@ -401,14 +303,17 @@ fn fallback_text(req: &UpdateRequest<'_>, gen_why: &str) -> Result<String, Strin
     })
 }
 
-/// `sclbench project sources --diff BLOCK`: exit 0 (the source text matches the block).
-pub(super) fn check_matches(
-    exe: &Path,
-    project: &Path,
-    program: &ProgramRef,
-    block: &str,
-) -> Result<(), String> {
-    let folder = crate::s7p_read::program_folder(project, Some(program));
+/// One `project sources --diff BLOCK` run, shared by the take's check and the fresh status.
+/// `--ignore-missing-initials` is asked only for a code block and only the CLI decides whether
+/// source-only initial values are ignored; `note` is the count note the CLI printed.
+pub(super) struct SourceDiff {
+    pub(super) code: Option<i32>,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    pub(super) note: Option<String>,
+}
+
+fn source_diff_args(project: &Path, folder: Option<&str>, block: &str) -> Vec<String> {
     let mut args = vec![
         "project".to_string(),
         "sources".to_string(),
@@ -416,16 +321,60 @@ pub(super) fn check_matches(
         "--diff".to_string(),
         block.to_string(),
     ];
-    if let Some(folder) = &folder {
-        args.extend(["--folder".to_string(), folder.clone()]);
+    if let Some(folder) = folder {
+        args.extend(["--folder".to_string(), folder.to_string()]);
     }
+    let compact: String = block.chars().filter(|c| !c.is_whitespace()).collect();
+    let code_block = crate::blocks::parse_any_block(&compact)
+        .is_some_and(|name| !name.starts_with("DB") && !name.starts_with("UDT"));
+    if code_block {
+        args.push("--ignore-missing-initials".to_string());
+    }
+    args
+}
+
+pub(super) fn run_source_diff(
+    exe: &Path,
+    project: &Path,
+    folder: Option<&str>,
+    block: &str,
+) -> Result<SourceDiff, String> {
+    let args = source_diff_args(project, folder, block);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let ran = Sclbench {
         exe: exe.to_path_buf(),
     }
     .run(&refs)?;
+    Ok(SourceDiff {
+        code: ran.code,
+        note: source_only_initial_note(&ran.stdout),
+        stdout: ran.stdout,
+        stderr: ran.stderr,
+    })
+}
+
+/// The status detail of a source whose text matches the block, keeping the source-only initial
+/// values note the shared diff printed.
+pub(super) fn match_detail(note: Option<&str>) -> String {
+    match note {
+        Some(note) => format!("text matches; {note}"),
+        None => "text matches".into(),
+    }
+}
+
+/// `sclbench project sources --diff BLOCK`: exit 0 (the source text matches the block). The
+/// take may ignore source-only initial values for a code block, and returns that count note for
+/// the result line. The fresh status uses [`run_source_diff`] too.
+pub(super) fn check_matches(
+    exe: &Path,
+    project: &Path,
+    program: &ProgramRef,
+    block: &str,
+) -> Result<Option<String>, String> {
+    let folder = crate::s7p_read::program_folder(project, Some(program));
+    let ran = run_source_diff(exe, project, folder.as_deref(), block)?;
     if ran.code == Some(0) {
-        return Ok(());
+        return Ok(ran.note);
     }
     let line = ran
         .stdout
@@ -435,73 +384,95 @@ pub(super) fn check_matches(
         .find(|l| l.contains("line(s) apart"))
         .or_else(|| ran.stderr.lines().rev().find(|l| !l.trim().is_empty()))
         .unwrap_or("source did not match the block");
-    Err(line.trim().to_string())
+    let pairs = first_differing_pairs(&ran.stdout, 3);
+    let message = if pairs.is_empty() {
+        line.trim().to_string()
+    } else {
+        format!("{}; {pairs}", line.trim())
+    };
+    crate::ops::sclbench_exe::daemon_log(&format!("source check {block}: {message}"));
+    Err(message)
 }
 
-/// Writes the updated source into the sync folder's `view/<plc>/Sources` and its base.
-pub(super) fn sync_source(
-    project: &ProjectRef,
+fn updated_detail(note: Option<String>) -> String {
+    match note {
+        Some(note) => format!("updated; {note}"),
+        None => "updated".into(),
+    }
+}
+
+fn source_only_initial_note(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            line.starts_with("initial values of ") && line.ends_with(" are in the source only")
+        })
+        .map(str::to_string)
+}
+
+/// The first differing line pairs from `project sources --diff` output, for the log: a hunk's
+/// removed source lines against its added block lines. Never used to decide the verdict.
+pub(super) fn first_differing_pairs(stdout: &str, max: usize) -> String {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+    let mut added: Vec<String> = Vec::new();
+    let flush =
+        |removed: &mut Vec<String>, added: &mut Vec<String>, pairs: &mut Vec<(String, String)>| {
+            for (i, left) in removed.iter().enumerate() {
+                let right = added.get(i).cloned().unwrap_or_else(|| "(no line)".into());
+                pairs.push((left.clone(), right));
+            }
+            for right in added.iter().skip(removed.len()) {
+                pairs.push(("(no line)".into(), right.clone()));
+            }
+            removed.clear();
+            added.clear();
+        };
+    for line in stdout.lines() {
+        if line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("@@") {
+            flush(&mut removed, &mut added, &mut pairs);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('-') {
+            removed.push(rest.to_string());
+        } else if let Some(rest) = line.strip_prefix('+') {
+            added.push(rest.to_string());
+        } else if line.contains("line(s) apart") || line.trim().is_empty() {
+            flush(&mut removed, &mut added, &mut pairs);
+        }
+    }
+    flush(&mut removed, &mut added, &mut pairs);
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<String> = pairs
+        .into_iter()
+        .take(max)
+        .map(|(a, b)| format!("source {a:?} / block {b:?}"))
+        .collect();
+    format!("first differing pairs: {}", shown.join(" | "))
+}
+
+/// The bytes of the source `name` as the project holds them now.
+pub(super) fn read_source_bytes(
+    project_dir: &Path,
     program: &ProgramRef,
     name: &str,
-    kind: SourceKind,
-    new_raw: &[u8],
-    origin: Origin,
-) -> Result<String, String> {
-    let Some(root) = sync::sync_folder(project) else {
-        return Ok(String::new());
+) -> Result<Vec<u8>, String> {
+    let project = sclbench_s7p::Project::open(project_dir)
+        .map_err(|e| format!("{}: {e}", project_dir.display()))?;
+    let programs = project.programs();
+    let Some(prog) = crate::s7p_read::find_program(&programs, program) else {
+        return Err("program not found".into());
     };
-    let root = PathBuf::from(root);
-    if !root.join(sync::SETTINGS).is_file() {
-        return Ok(String::new());
+    let sources = project.sources(prog).map_err(|e| e.to_string())?;
+    for src in sources {
+        if crate::s7p_read::decode_field(&src.name).eq_ignore_ascii_case(name) {
+            return project.source_text(&src).map_err(|e| e.to_string());
+        }
     }
-    let sync = SyncDir::new(&root, "git");
-    let plc = plc_folder(&sync, program);
-    let key = sync::source_key(&plc, name);
-    let (disk, _) = sync.read_disk()?;
-    let old_path = disk.get(&key).map(|f| f.path.clone());
-    let path = old_path
-        .clone()
-        .unwrap_or_else(|| sync::source_view_path(&plc, name, sync_kind(kind)));
-    let file = SyncFile {
-        path,
-        text: crate::blocks::normalize(&decode(new_raw)),
-    };
-    sync.write_file(&file, old_path.as_deref())?;
-    let message = format!(
-        "s7sync: source updated after Take from {}",
-        origin.take_source()
-    );
-    sync.update_base(&[(key, Some(file))], &message)?;
-    Ok(String::new())
-}
-
-fn sync_kind(kind: SourceKind) -> crate::sources::SourceKind {
-    match kind {
-        SourceKind::Awl => crate::sources::SourceKind::Awl,
-        SourceKind::Scl => crate::sources::SourceKind::Scl,
-    }
-}
-
-fn plc_folder(sync: &SyncDir, program: &ProgramRef) -> String {
-    let settings = sync.settings();
-    if let Some(plc) = settings.plc_of(program) {
-        return plc.to_string();
-    }
-    let view = sync.root.join("view");
-    let dirs: Vec<String> = (std::fs::read_dir(&view).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    match dirs.as_slice() {
-        [one] => one.clone(),
-        _ => sync::plc_names(std::slice::from_ref(program))
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "S7_Program".into()),
-    }
+    Err(format!("source {name} not found in the project"))
 }
 
 #[cfg(test)]
@@ -667,5 +638,112 @@ mod tests {
         )
         .unwrap();
         assert!(String::from_utf8_lossy(&out).contains("SET;"));
+    }
+
+    #[test]
+    fn the_source_only_initial_note_reaches_the_update_detail() {
+        let stdout = "--- source batch001.awl\n+++ block FC110\n2 line(s) apart of 10 and 10 after normalization\ninitial values of 2 members are in the source only\n";
+        let note = source_only_initial_note(stdout);
+        assert_eq!(
+            note.as_deref(),
+            Some("initial values of 2 members are in the source only")
+        );
+        assert_eq!(
+            updated_detail(note),
+            "updated; initial values of 2 members are in the source only"
+        );
+        assert_eq!(
+            updated_detail(source_only_initial_note("2 line(s) apart\n")),
+            "updated"
+        );
+    }
+
+    #[test]
+    fn the_first_differing_pairs_come_from_the_diff_hunks() {
+        let stdout = "--- source batch001.awl lines 1-9\n+++ block FC110\n@@\n L 1\n- L 2\n+ L 3\n L 4\n--- source\n+++ block\n-L 5\n+L 6\n 3 line(s) apart of 10 and 10 after normalization\n";
+        let pairs = first_differing_pairs(stdout, 3);
+        assert!(
+            pairs.contains("source \" L 2\" / block \" L 3\""),
+            "{pairs}"
+        );
+        assert!(pairs.contains("source \"L 5\" / block \"L 6\""), "{pairs}");
+        assert_eq!(first_differing_pairs("2 line(s) apart\n", 3), "");
+    }
+
+    #[test]
+    fn only_added_lines_get_an_empty_source_side() {
+        let stdout = "--- source\n+++ block\n@@\n+L 1\n+L 2\n 2 line(s) apart\n";
+        let pairs = first_differing_pairs(stdout, 3);
+        assert!(
+            pairs.contains("source \"(no line)\" / block \"L 1\""),
+            "{pairs}"
+        );
+        assert!(
+            pairs.contains("source \"(no line)\" / block \"L 2\""),
+            "{pairs}"
+        );
+    }
+
+    #[test]
+    fn more_added_than_removed_lines_do_not_panic() {
+        let stdout = "--- source\n+++ block\n@@\n-L old\n+L new 1\n+L new 2\n 3 line(s) apart\n";
+        let pairs = first_differing_pairs(stdout, 3);
+        assert!(
+            pairs.contains("source \"L old\" / block \"L new 1\""),
+            "{pairs}"
+        );
+        assert!(
+            pairs.contains("source \"(no line)\" / block \"L new 2\""),
+            "{pairs}"
+        );
+    }
+
+    #[test]
+    fn source_diff_args_ask_for_source_only_initials_only_for_code_blocks() {
+        let project = Path::new("/tmp/project");
+        for (block, want) in [
+            ("FC110", true),
+            ("FB 110", true),
+            ("OB 80", true),
+            ("DB206", false),
+            ("DB 206", false),
+            ("UDT3", false),
+            ("UDT 3", false),
+        ] {
+            let args = source_diff_args(project, Some("0001"), block);
+            assert_eq!(
+                args.iter().any(|a| a == "--ignore-missing-initials"),
+                want,
+                "{block}: {args:?}"
+            );
+            assert!(
+                args.windows(2)
+                    .any(|w| w[0] == "--folder" && w[1] == "0001"),
+                "{block}: {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn match_detail_keeps_the_source_only_initial_note() {
+        assert_eq!(match_detail(None), "text matches");
+        assert_eq!(
+            match_detail(Some("initial values of 2 members are in the source only")),
+            "text matches; initial values of 2 members are in the source only"
+        );
+    }
+
+    #[test]
+    fn only_removed_lines_get_an_empty_block_side() {
+        let stdout = "--- source\n+++ block\n@@\n-L old 1\n-L old 2\n 2 line(s) apart\n";
+        let pairs = first_differing_pairs(stdout, 3);
+        assert!(
+            pairs.contains("source \"L old 1\" / block \"(no line)\""),
+            "{pairs}"
+        );
+        assert!(
+            pairs.contains("source \"L old 2\" / block \"(no line)\""),
+            "{pairs}"
+        );
     }
 }

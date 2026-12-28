@@ -31,8 +31,8 @@ fn doing(kind: JobKind) -> &'static str {
 }
 
 impl Workbench {
-    /// `kind` going: its bar (indeterminate: the command says no count), what it does and
-    /// for how long (its watch draws the card again every 300 ms), with its Cancel.
+    /// `kind` going: its still bar (the command says no count), what it does and
+    /// for how long (its watch draws the card again every second), with its Cancel.
     pub(super) fn running_row(&self, kind: JobKind, cx: &mut Context<Self>) -> Option<Div> {
         let job = self.guide.job.as_ref().filter(|j| j.kind == kind)?;
         let took = elapsed(job.started.elapsed().as_secs());
@@ -44,6 +44,7 @@ impl Workbench {
                     "guide-busy",
                     format!("{} · {took}", doing(kind)),
                     None,
+                    cx,
                 ))
                 .child(
                     Button::new("guide-cancel")
@@ -63,6 +64,10 @@ impl Workbench {
             (None, false) => "the command failed:".to_owned(),
         };
         let tail = end.last_lines(TAIL);
+        let tail = match end.kind {
+            JobKind::Io => crate::settings::plain_text(&tail),
+            _ => tail,
+        };
         v_flex()
             .gap_1()
             .child(div().text_sm().text_color(danger).child(head))

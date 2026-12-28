@@ -15,6 +15,49 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+/// Whether the quick window shows, and whether a model change made while it was hidden or
+/// between building the model and showing it still has to reach the window: `set_visible(true)`
+/// says to ask for the model again then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Showing {
+    visible: bool,
+    pending: bool,
+}
+
+impl Showing {
+    pub const fn new() -> Self {
+        Showing {
+            visible: false,
+            pending: false,
+        }
+    }
+
+    /// The window shows (`true`) or hid; `true` when a model change waited for it to show.
+    pub fn set_visible(&mut self, visible: bool) -> bool {
+        self.visible = visible;
+        visible && std::mem::take(&mut self.pending)
+    }
+
+    /// A model change: refresh now (`true`) or once the window shows (`false`).
+    pub fn changed(&mut self) -> bool {
+        if self.visible {
+            true
+        } else {
+            self.pending = true;
+            false
+        }
+    }
+
+    /// A model went to the window: it holds what was stored before.
+    pub fn sent(&mut self) {
+        self.pending = false;
+    }
+
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+}
+
 /// What the window shows of a sync folder.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SyncState {
@@ -340,6 +383,25 @@ mod tests {
             change(dir);
             assert_eq!(mark(dir) != before, changes, "{what}");
         }
+    }
+
+    #[test]
+    fn a_change_while_hidden_reaches_the_shown_window() {
+        let mut s = Showing::new();
+        assert!(!s.visible());
+        // a state read before the window is shown: kept, refreshed when it shows
+        assert!(!s.changed());
+        assert!(s.set_visible(true));
+        // while it shows, a change refreshes at once
+        assert!(s.changed());
+        assert!(!s.set_visible(false));
+        assert!(!s.changed());
+        // the model built for the next show already holds it: no second refresh
+        s.sent();
+        assert!(!s.set_visible(true));
+        assert!(s.changed());
+        assert!(!s.set_visible(true));
+        assert!(!s.set_visible(false));
     }
 
     #[test]

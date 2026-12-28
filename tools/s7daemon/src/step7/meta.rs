@@ -54,6 +54,7 @@ pub fn meta_block(
             stamp,
             compile_sig,
             timestamp_ms,
+            content: None,
         },
     );
 }

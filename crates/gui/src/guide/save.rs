@@ -186,7 +186,7 @@ pub fn steps(plc: &PlcFiles) -> Vec<String> {
         ));
     }
     steps.push(
-        "Check the compiled project here (or run `sclbench verify ORIGINAL.sclb COMPILED_DIR` \
+        "Check the compiled project here (or run sclbench verify ORIGINAL.sclb COMPILED_DIR \
          in the CLI)."
             .into(),
     );

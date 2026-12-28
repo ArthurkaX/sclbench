@@ -299,11 +299,10 @@ pub fn language_label(language: Language) -> String {
     match language {
         Language::Scl => "SCL".to_owned(),
         Language::Stl => "STL".to_owned(),
+        Language::Lad => "LAD".to_owned(),
+        Language::Fbd => "FBD".to_owned(),
         Language::Db => "DB".to_owned(),
-        // LAD and FBD are shown by their code, as before they had a name.
-        Language::Lad | Language::Fbd | Language::Other(_) => {
-            format!("language {}", language.code())
-        }
+        Language::Other(_) => format!("language {}", language.code()),
     }
 }
 

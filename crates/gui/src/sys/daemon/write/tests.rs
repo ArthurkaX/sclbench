@@ -255,6 +255,20 @@ fn when_the_write_cannot_start() {
         assert_eq!(b.start, start, "{want}");
     }
     assert_eq!(blocked(Some(&up(manager(vec![]))), true, &idle), None);
+
+    // only SIMATIC Manager running is needed: the original need not be opened
+    let not_running = blocked(Some(&Seen::NotRunning { can_start: true }), true, &idle).unwrap();
+    assert_eq!(
+        not_running.why,
+        "s7daemon does not run in this session: start it; SIMATIC Manager need only run, \
+         opening the original is not needed (the project file keeps it)"
+    );
+    let no_manager = blocked(Some(&up(Projects::default())), true, &idle).unwrap();
+    assert_eq!(
+        no_manager.why,
+        "SIMATIC Manager is not running: start STEP 7; opening the original is not needed \
+         (the project file keeps it)"
+    );
 }
 
 #[cfg(unix)]
@@ -265,7 +279,6 @@ mod on_a_fake_daemon {
     use sclbench_link::{
         Accepted, Cancel, GUI, Handler, Hub, Op, Progress, Reply, Step, Target, WriteBuild, serve,
     };
-    use serde_json::json;
     use std::sync::mpsc::{Receiver, channel};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -286,7 +299,7 @@ mod on_a_fake_daemon {
     }
 
     /// A daemon that takes one write as `w1` and refuses its cancel as the real one does while
-    /// the import runs.
+    /// the import runs (the new short answer; an older daemon's longer one is just text too).
     struct Fake {
         asked: Mutex<Vec<WriteBuild>>,
     }
@@ -306,7 +319,10 @@ mod on_a_fake_daemon {
                     asked.push(w.clone());
                     Ok(Reply::Accepted(Accepted { run: "w1".into() }))
                 }
-                Op::Cancel(_) => Err("the import cannot be stopped".into()),
+                Op::Cancel(_) => Err(
+                    "The import cannot be stopped halfway. The remaining steps will be skipped."
+                        .into(),
+                ),
                 _ => Ok(Reply::Done),
             }
         }
@@ -369,7 +385,10 @@ mod on_a_fake_daemon {
         let again = watch::call(&connector, &me, Op::WriteBuild(write_request())).unwrap_err();
         assert_eq!(again, "wait: s7daemon is writing Plant_A_R");
         let cancel = watch::call(&connector, &me, Op::Cancel(Cancel::default())).unwrap_err();
-        assert_eq!(cancel, "the import cannot be stopped");
+        assert_eq!(
+            cancel,
+            "The import cannot be stopped halfway. The remaining steps will be skipped."
+        );
 
         let progress = |run: &str, done| {
             Event::Progress(Progress {
@@ -402,7 +421,7 @@ mod on_a_fake_daemon {
         );
         assert_eq!(r.copy, r"D:\S7\Plant_A_R");
 
-        let report = json!({"ok": false, "end": "written", "name": "Plant_A_R",
+        let report = serde_json::json!({"ok": false, "end": "written", "name": "Plant_A_R",
             "copy": r"D:\S7\Plant_A_R", "log": "import.log", "compiled": 444,
             "failed": ["FB12", "FC40"], "put_back": true,
             "errors": [["FB12", "E: L 3 C 1: Syntax error"]],
@@ -427,7 +446,34 @@ mod on_a_fake_daemon {
 }
 
 #[test]
-fn a_daemon_gone_during_the_write() {
+fn a_cancelled_write_says_written_but_not_compared() {
+    let report = serde_json::json!({"ok": false, "end": "cancelled",
+        "why": "written into D:\\S7\\Plant_A_R, not compared: cancelled by the user",
+        "summary": "cancelled: written into D:\\S7\\Plant_A_R, not compared: cancelled by the user",
+        "name": "Plant_A_R", "copy": "D:\\S7\\Plant_A_R", "log": "import.log",
+        "compiled": 102, "failed": [], "put_back": false, "problems": []});
+    let w = Written::of(&report);
+    assert!(!w.ok);
+    assert_eq!(w.end, "cancelled");
+    assert_eq!(w.compiled, 102);
+    assert_eq!(
+        w.why.as_deref(),
+        Some("written into D:\\S7\\Plant_A_R, not compared: cancelled by the user")
+    );
+    assert!(w.verify.is_none());
+    // an older daemon's answer (before the import's cancel was remembered) reads the same way
+    let old = serde_json::json!({"ok": false, "end": "cancelled", "why": "cancelled before verify",
+        "summary": "cancelled: cancelled before verify", "name": "Plant_A_R",
+        "copy": "D:\\S7\\Plant_A_R", "log": "import.log", "compiled": 0,
+        "failed": [], "put_back": false, "problems": []});
+    let old = Written::of(&old);
+    assert!(!old.ok);
+    assert_eq!(old.end, "cancelled");
+    assert_eq!(old.why.as_deref(), Some("cancelled before verify"));
+}
+
+#[test]
+fn a_daemon_gone_during_the_write_is_settled_by_fresh_checks() {
     let mut card = Card::Asking {
         what: "write".into(),
         copy: r"D:\S7\Plant_A_R".into(),
@@ -435,8 +481,11 @@ fn a_daemon_gone_during_the_write() {
         plan: &[],
     };
     card.accepted("w1".into());
-    // the watcher's next look finds the pipe gone
-    assert!(card.seen(&Seen::NotRunning { can_start: true }));
+    // cached idle before or after acceptance never settles the card
+    assert!(matches!(card, Card::Running(_)));
+    assert!(!card.lost("other"));
+    // the fresh probes of the accepted run not seeing it end it as lost
+    assert!(card.lost("w1"));
     assert_eq!(
         card,
         Card::Lost {
@@ -447,7 +496,7 @@ fn a_daemon_gone_during_the_write() {
     );
     // a card not writing does not change
     let mut done = Card::Done(Written::default());
-    assert!(!done.seen(&Seen::Failed("x".into())));
+    assert!(!done.lost("w1"));
 }
 
 /// The card of a write going on at each state, the clock given: the step of the plan, the

@@ -21,4 +21,4 @@ pub use german::{Translation, TranslationError, translate_german_stl};
 pub use sclbench_decl::{Comments, Kind, Lexeme, lexeme_at, lexemes};
 pub use sdf::{SDF_WIDTHS, SdfEntry, SdfParse, parse_sdf, sdf_line, step7_sdf_fields};
 pub use split::{SplitSource, split_source};
-pub use unit::{Attribute, Unit, UnitKind};
+pub use unit::{Attribute, Unit, UnitKind, unit_block_name};

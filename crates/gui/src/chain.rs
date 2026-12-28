@@ -62,8 +62,8 @@ impl Drop for ChainPanel {
 }
 
 /// A chain going on as its bar shows it: `Step 3 of 6 · verify · 4 min 10 s`, and the share of
-/// its steps ended (0–100). Each step is a process of its own that says no count: the bar moves
-/// by steps.
+/// its steps ended (0–100). Each step is a process of its own that says no count: the bar counts
+/// the steps ended.
 pub fn progress_words(rows: &[StepRow], secs: u64) -> (String, f32) {
     use sclbench_cli::project::chain::status::StepState;
     let planned: Vec<&StepRow> = rows

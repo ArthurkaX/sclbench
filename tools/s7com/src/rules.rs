@@ -27,6 +27,18 @@ pub const TEMP_PREFIX: &str = "s7sync_";
 /// holding it may receive `Upload(1)`, and never the project itself.
 pub const SCRATCH_MARKER: &str = "sclbench-scratch.txt";
 
+/// What an empty CPU listing means: a CPU always lists its system blocks, so no block read
+/// from the CPU is no connection (the CPU or PLCSIM not running, or the PG/PC interface not
+/// set).
+pub const NO_CPU_BLOCKS: &str = "the CPU listed no blocks: check that the CPU or PLCSIM is \
+                                 running and the PG/PC interface is set";
+
+/// Whether a listing has no block on the CPU side: true for a full listing (`only` empty) whose
+/// rows carry no CPU block, never for a wanted subset of blocks.
+pub fn no_cpu_blocks(rows: &[crate::protocol::OnlineRow], only: &[String]) -> bool {
+    only.is_empty() && !rows.iter().any(|row| row.cpu.is_some())
+}
+
 /// The temporary source a block is written through (and removed again).
 pub fn temp_source(block: &str) -> String {
     format!("{TEMP_PREFIX}{block}")
@@ -792,6 +804,25 @@ pub fn project_add_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_full_listing_is_no_connection_but_a_subset_may_be_empty() {
+        let row = |cpu: bool| crate::protocol::OnlineRow {
+            name: "OB1".into(),
+            cpu: cpu.then(|| crate::protocol::OnlineProps {
+                modified: String::new(),
+                size: None,
+                language: String::new(),
+            }),
+            offline: None,
+            step7: None,
+        };
+        assert!(no_cpu_blocks(&[], &[]));
+        assert!(no_cpu_blocks(&[row(false)], &[]));
+        assert!(!no_cpu_blocks(&[row(false), row(true)], &[]));
+        // a wanted subset with no CPU block is not a connection error
+        assert!(!no_cpu_blocks(&[row(false)], &["FC1".into()]));
+    }
 
     #[test]
     fn an_editor_that_did_not_start_is_told_from_a_failed_source() {

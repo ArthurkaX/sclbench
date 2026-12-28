@@ -22,7 +22,7 @@ use std::time::Duration;
 
 impl Workbench {
     pub fn chain_panel(window: &mut Window, cx: &mut Context<Workbench>) -> ChainPanel {
-        let work = input("work folder (default: chain/ beside the .sclb)", window, cx);
+        let work = input("work folder (default: chain/)", window, cx);
         let reload = cx.subscribe_in(&work, window, |this, _, event, _, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.refresh_chain(cx);
@@ -30,7 +30,7 @@ impl Workbench {
         });
         ChainPanel {
             work,
-            guest: input("guest path of the original, C:\\work\\orig", window, cx),
+            guest: input("guest path of the original", window, cx),
             template: input("template (optional)", window, cx),
             iface: input("iface (optional)", window, cx),
             proposed: false,
@@ -261,7 +261,7 @@ impl Workbench {
             false => v_flex().child(
                 div()
                     .text_color(muted)
-                    .child("A chain runs on a .sclb store; this is a project folder."),
+                    .child("A chain runs on a project file (.sclb); this is a project folder."),
             ),
             true => v_flex()
                 .gap_2()
@@ -280,7 +280,7 @@ impl Workbench {
                 let secs = self.chain.started.map_or(0, |at| at.elapsed().as_secs());
                 let (words, share) = crate::chain::progress_words(&self.chain.rows, secs);
                 // the chain's watch reads its rows every second: the time moves on with them
-                col.child(busy("chain-busy", words, Some(share)))
+                col.child(busy("chain-busy", words, Some(share), cx))
                     .child(div().text_xs().text_color(muted).child(
                     "Renaming and accepting names wait while the chain runs: the build reads them. \
                      Cancel stops the process here; a VM step already started finishes in the guest.",
@@ -416,7 +416,7 @@ impl Workbench {
                     .flex_wrap()
                     .child(field("original (guest)", &self.chain.guest, 260.))
                     .child(field("template", &self.chain.template, 200.))
-                    .child(field("iface", &self.chain.iface, 70.))
+                    .child(field("iface", &self.chain.iface, 120.))
                     .child(field("work", &self.chain.work, 280.)),
             )
     }

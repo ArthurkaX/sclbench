@@ -329,6 +329,42 @@ fn only_the_selected_table() {
 }
 
 #[test]
+fn a_symbol_table_commit_keeps_its_cp1252_bytes_and_git_lf() {
+    let (_t, sync, project) = setup("sym-commit");
+    let mut s7 = fake();
+    let mut skip = Always(Resolution::Skip);
+    let only = [Wanted::symbols(program())];
+    let r = export(&sync, &project, &mut s7, &mut skip, Some(&only)).unwrap();
+    assert!(r.ok, "{r:?}");
+    let path = sync.root.join(SDF);
+    let disk = std::fs::read(&path).unwrap();
+    assert!(disk.contains(&0xb8), "cp1252 byte on disk: {:?}", disk);
+    assert!(disk.windows(2).any(|w| w == b"\r\n"), "CRLF on disk");
+    std::fs::write(&path, &disk).unwrap();
+    // a path neither on disk nor in HEAD does not stop the commit
+    let paths = [SDF.to_string(), "view/gone.awl".to_string()];
+    let commit = sync
+        .git
+        .commit_paths(&sync.scratch("test-commit"), &paths, "table")
+        .unwrap()
+        .unwrap();
+    sync.git.reset_paths(&commit, &paths).unwrap();
+    let blob = sync
+        .git
+        .run_bytes(&["show", &format!("{commit}:{SDF}")], &[], None)
+        .unwrap();
+    assert!(blob.contains(&0xb8), "cp1252 byte kept: {:?}", blob);
+    assert!(blob.contains(&b'\n'), "LF in git");
+    assert!(!blob.contains(&b'\r'), "no CR in the committed table");
+    std::fs::write(&path, &disk).unwrap();
+    let status = sync.git.run(&["status", "--porcelain"]).unwrap();
+    assert!(
+        !status.lines().any(|l| l.ends_with(SDF)),
+        "the table is clean after its commit: {status:?}"
+    );
+}
+
+#[test]
 fn an_older_sync_folder_gets_the_sdf_attribute() {
     let (_t, sync, _) = setup("sym-attr");
     let p = sync.root.join(".gitattributes");

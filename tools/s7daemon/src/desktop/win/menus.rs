@@ -22,7 +22,7 @@ fn append_menu(menu: HMENU, lines: &[MenuLine]) {
                     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 }
                 MenuKind::Entry => {
-                    let t = wide(&line.text);
+                    let t = wide(&menu::classic_text(line));
                     let flags = if line.enabled.unwrap_or(false) {
                         MF_STRING
                     } else {
@@ -31,7 +31,7 @@ fn append_menu(menu: HMENU, lines: &[MenuLine]) {
                     AppendMenuW(menu, flags, line.id.unwrap_or(0) as usize, t.as_ptr());
                 }
                 MenuKind::Submenu => {
-                    let t = wide(&line.text.replace('&', "&&"));
+                    let t = wide(&line.text);
                     let child = CreatePopupMenu();
                     append_menu(child, &line.submenu);
                     AppendMenuW(menu, MF_POPUP, child as usize, t.as_ptr());
@@ -54,7 +54,16 @@ pub(super) fn tray_lines() -> Vec<Item> {
 }
 
 pub(super) fn show(hwnd: HWND, asked: Instant, hotkey: bool) {
-    with(|s| s.last_result = None);
+    // a failure of a project stays for its next show until the next run or Esc; a success is
+    // shown once, as before
+    with(|s| {
+        if s.last_result
+            .as_ref()
+            .is_some_and(|r| r.ok || r.project.is_none())
+        {
+            s.last_result = None;
+        }
+    });
     let has_popup = with(|s| s.popup.is_some());
     let m = gather(!has_popup);
     let built_ms = since_ms(asked);
@@ -120,6 +129,8 @@ fn hand_over(
         p(shown);
         with(|s| s.popup = Some(p));
     }
+    // the model holds every state stored before it was built
+    sent();
 }
 
 fn show_menu(hwnd: HWND, m: Model, asked: Instant) {
@@ -217,15 +228,21 @@ pub(super) fn run_command_with(
         log(&format!("{what}: {e}"));
         balloon(hwnd, &what, &e, true);
         if matches!(Command::from_id(chosen), Some(Command::Run(..))) {
+            let project = match Command::from_id(chosen) {
+                Some(Command::Run(i, _)) => infos.get(i).map(|info| info.project.key()),
+                _ => None,
+            };
             with(|s| {
                 s.last_result = Some(RunResult {
                     what: what.clone(),
                     ok: false,
                     text: e.clone(),
+                    project,
+                    open: None,
                 })
             });
         }
-        if is_showing() {
+        if changed() {
             refresh(false);
         }
     }

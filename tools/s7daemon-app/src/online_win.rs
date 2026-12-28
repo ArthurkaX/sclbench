@@ -56,8 +56,9 @@ impl Host for WinHost {
         block: &str,
         keep_startup: bool,
         update_source: bool,
+        source_only: bool,
     ) -> Result<(), String> {
-        if restore_online(block, keep_startup, update_source) {
+        if restore_online(block, keep_startup, update_source, source_only) {
             Ok(())
         } else {
             Err("the tray did not take the restore request".into())

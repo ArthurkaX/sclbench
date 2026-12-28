@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 /// The version of these messages. A side whose `hello` says another one is shown and asked for
 /// its status only: no write, no cancel (`Op::needs_same_proto`).
-pub const PROTO: u32 = 1;
+pub const PROTO: u32 = 3;
 
 /// Who speaks: the first request on a connection and its answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -91,6 +91,10 @@ pub struct Running {
     /// 120/446 · 18 s`. A state goes out at a run's start and end, not at each stage.
     pub line: String,
     pub seconds: u64,
+    /// The run's id, when it has one (`write-…`, `keep-…`): a window following an accepted run
+    /// tells the same run going on from another run or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
 }
 
 /// The answer to `projects`, and the `state` event.
@@ -141,6 +145,27 @@ pub struct WriteBuild {
     /// imported from, when it is on this PC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<String>,
+}
+
+/// `keep_original`: put the stored original of one block into the written copy and cut its
+/// source unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepOriginal {
+    pub sclb: String,
+    pub block: String,
+    /// Why the original is kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// The sync/STEP 7 program to use when the copy has several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plc: Option<String>,
+    /// Check and print what would happen; write nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    /// The fingerprint the dry run returned; a confirmed request sends it back, so a copy or
+    /// source that changed since the check is refused before any backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 /// Which menu `menu` describes, or `front` for the one the foreground calls for now:
@@ -278,6 +303,7 @@ pub enum Op {
     Hello(Hello),
     Projects,
     WriteBuild(WriteBuild),
+    KeepOriginal(KeepOriginal),
     Cancel(Cancel),
     Show(Show),
     Subscribe,
@@ -287,10 +313,11 @@ pub enum Op {
 }
 
 /// The ops this protocol knows, as they are spelled on the wire.
-pub const OPS: [&str; 9] = [
+pub const OPS: [&str; 10] = [
     "hello",
     "projects",
     "write_build",
+    "keep_original",
     "cancel",
     "show",
     "subscribe",
@@ -306,6 +333,7 @@ impl Op {
             Op::Hello(_) => "hello",
             Op::Projects => "projects",
             Op::WriteBuild(_) => "write_build",
+            Op::KeepOriginal(_) => "keep_original",
             Op::Cancel(_) => "cancel",
             Op::Show(_) => "show",
             Op::Subscribe => "subscribe",
@@ -318,7 +346,10 @@ impl Op {
     /// Whether it changes something only a side of the same protocol may be asked for: a side of
     /// another one gets the status and the window only (SPEC 3.5).
     pub fn needs_same_proto(&self) -> bool {
-        matches!(self, Op::WriteBuild(_) | Op::Cancel(_) | Op::Choose(_))
+        matches!(
+            self,
+            Op::WriteBuild(_) | Op::KeepOriginal(_) | Op::Cancel(_) | Op::Choose(_)
+        )
     }
 }
 
@@ -467,7 +498,9 @@ impl Reply {
         Ok(match op {
             "hello" => Reply::Hello(serde_json::from_value(value).map_err(shape)?),
             "projects" => Reply::Projects(serde_json::from_value(value).map_err(shape)?),
-            "write_build" => Reply::Accepted(serde_json::from_value(value).map_err(shape)?),
+            "write_build" | "keep_original" => {
+                Reply::Accepted(serde_json::from_value(value).map_err(shape)?)
+            }
             "choose" => Reply::Chosen(serde_json::from_value(value).map_err(shape)?),
             "menu" => Reply::Menu(serde_json::from_value(value).map_err(shape)?),
             _ => Reply::Done,

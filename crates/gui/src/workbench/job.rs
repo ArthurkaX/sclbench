@@ -144,7 +144,7 @@ impl Watch {
             .is_ok_and(|mut c| matches!(c.try_wait(), Ok(None)))
     }
 
-    /// Looks at the command every 300 ms: while it runs the view is drawn
+    /// Looks at the command once a second: while it runs the view is drawn
     /// again (the elapsed time it shows moves on), once it has ended `ended`
     /// runs. The task stops with the view.
     pub fn follow<V: 'static>(
@@ -155,9 +155,7 @@ impl Watch {
     ) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(300))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let running = self.running();
                 let alive = this.update_in(cx, |this, window, cx| match running {
                     true => cx.notify(),

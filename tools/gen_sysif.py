@@ -3,6 +3,9 @@
 
     python3 -I tools/gen_sysif.py BIN STDLIB OUT
 
+The Rust command `sclbench sysif build STDLIB [--out OUT]` is the current
+generator and produces the same text; this script remains the reference.
+
 BIN is sclbench, STDLIB a STEP 7 library folder (its .s7p directory), OUT the
 data file (`crates/mc7/src/sysif.txt`). Every SFC and SFB of the library gets
 its declaration text as `project stl` prints it (VAR_INPUT, VAR_OUTPUT,

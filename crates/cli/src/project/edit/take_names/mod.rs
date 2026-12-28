@@ -14,11 +14,11 @@ pub(super) mod text;
 mod write;
 
 use crate::exit::Failure;
-use crate::project::core::layout::ParsedText;
 use crate::project::core::subblocks::code_subblock;
 use callers::Caller;
 use matcher::Offer;
 use sclbench_db::{Edit, Rows, Store};
+use sclbench_mc7::layout::ParsedText;
 use sclbench_mc7::{DbOrigin, db_origin};
 use sclbench_s7p::BlockType;
 use sha2::{Digest, Sha256};
@@ -63,6 +63,10 @@ struct Listed {
 
 fn store_error(e: sclbench_db::Error) -> Failure {
     Failure::input(e.to_string())
+}
+
+fn edit_error(req: &Request<'_>, e: sclbench_db::Error) -> Failure {
+    super::store_error_for(req.project, e)
 }
 
 fn generated_for(

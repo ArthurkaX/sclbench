@@ -43,10 +43,16 @@ pub fn stamp_of(secs: u64) -> String {
     )
 }
 
-/// A tag no other call in this process returns.
+/// A tag no call in this or another process returns within a second: the time stamp, the
+/// process and a counter.
 pub fn unique() -> String {
     static N: AtomicU32 = AtomicU32::new(0);
-    format!("{}-{}", stamp(), N.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "{}-{}-{}",
+        stamp(),
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// One line appended to the daemon's log, UTF-8, with the byte order mark written when the file
@@ -296,6 +302,16 @@ mod tests {
     }
 
     #[test]
+    fn unique_tags_differ_within_a_second() {
+        assert_ne!(unique(), unique());
+        let tag = unique();
+        assert!(
+            tag.starts_with(&format!("{}-{}-", stamp(), std::process::id())),
+            "{tag}"
+        );
+    }
+
+    #[test]
     fn json() {
         assert_eq!(json_str("a\"b\\c\nd\u{1}é"), "\"a\\\"b\\\\c\\nd\\u0001é\"");
     }
@@ -325,5 +341,36 @@ mod tests {
             1
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod test_script {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
+
+    /// Write a shell script and make it executable without racing another test thread's fork.
+    ///
+    /// The write goes through a separate process into a fresh temporary file that is closed,
+    /// marked executable and then renamed into place. No test thread can inherit a write
+    /// descriptor of this process for the script's inode, so running it cannot fail with
+    /// `Text file busy` (26).
+    pub(crate) fn write_script(path: &Path, body: &str) {
+        let name = path.file_name().expect("script name").to_string_lossy();
+        let tmp = path.with_file_name(format!(".{name}.{}.tmp", crate::util::unique()));
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "cat > \"$1\"", "sh"])
+            .arg(&tmp)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("start script writer");
+        let mut stdin = child.stdin.take().expect("script writer stdin");
+        stdin.write_all(body.as_bytes()).expect("write script");
+        drop(stdin);
+        assert!(child.wait().expect("wait for script writer").success());
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+            .expect("make script executable");
+        std::fs::rename(&tmp, path).expect("put script in place");
     }
 }

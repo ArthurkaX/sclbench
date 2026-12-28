@@ -3,7 +3,8 @@
 //! a source unit's identifier to a block name.
 
 use crate::ops::sclbench_exe::Sclbench;
-use std::collections::BTreeMap;
+use sclbench_s7p::Block as S7Block;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// `KNOW_HOW_PROTECT` among the block's header lines (before its declarations or code).
@@ -67,16 +68,7 @@ pub(crate) fn unit_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_string()
 }
 
-/// The block a unit's identifier names (`FC 110` → `FC110`, `"Motor"` → its block through the
-/// symbol table).
-pub(crate) fn unit_block_name(ident: &str, symbols: &BTreeMap<String, String>) -> Option<String> {
-    let id = ident.trim();
-    if let Some(sym) = id.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        return symbols.get(&sym.to_ascii_lowercase()).cloned();
-    }
-    let norm: String = id.chars().filter(|c| !c.is_whitespace()).collect();
-    (!norm.is_empty()).then_some(norm)
-}
+pub(crate) use sclbench_awl::unit_block_name;
 
 pub(crate) fn unit_is_block(
     ident: &str,
@@ -91,6 +83,31 @@ pub(crate) fn unit_is_block(
     let empty = BTreeMap::new();
     unit_block_name(ident, symbols.unwrap_or(&empty))
         .is_some_and(|name| name.eq_ignore_ascii_case(&want))
+}
+
+/// The undirected block dependency graph of decoded interfaces and calls (multi-instances,
+/// calls and instance DBs, plus the UDT declarations the shared decoder also reports).
+pub(super) fn dependency_edges(blocks: &[S7Block]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (user, useds) in sclbench_stamps::dependencies(blocks) {
+        let user = user.to_ascii_uppercase();
+        for used in useds {
+            let used = used.to_ascii_uppercase();
+            if user == used {
+                continue;
+            }
+            edges.entry(user.clone()).or_default().insert(used.clone());
+            edges.entry(used).or_default().insert(user.clone());
+        }
+    }
+    edges
+}
+
+/// Whether two blocks are related, either way, by a decoded dependency.
+pub(super) fn related(edges: &BTreeMap<String, BTreeSet<String>>, a: &str, b: &str) -> bool {
+    let a = a.to_ascii_uppercase();
+    let b = b.to_ascii_uppercase();
+    edges.get(&a).is_some_and(|set| set.contains(&b))
 }
 
 #[cfg(test)]
@@ -114,5 +131,32 @@ mod tests {
         assert!(unit_is_block("\"Motor\"", "FC12", Some(&syms)));
         assert!(!unit_is_block("\"Motor\"", "FC13", Some(&syms)));
         assert!(unit_is_block("FC 110", "FC110", None));
+    }
+
+    #[test]
+    fn only_the_units_own_name_comes_out() {
+        let mut syms = BTreeMap::new();
+        syms.insert("sym".to_string(), "DB226".to_string());
+        syms.insert("motor".to_string(), "FB201".to_string());
+        let cases = [
+            ("DB226 FB201", None, "DB226"),
+            ("DB 226 FB 201", None, "DB226"),
+            ("DB226 \"Sym\"", None, "DB226"),
+            ("\"Sym\" FB201", Some(&syms), "DB226"),
+            ("\"Motor\" \"Sym\"", Some(&syms), "FB201"),
+            ("DB5 UDT3", None, "DB5"),
+            ("FC 210", None, "FC210"),
+            ("FB 201", None, "FB201"),
+        ];
+        for (ident, symbols, want) in cases {
+            let empty = BTreeMap::new();
+            assert_eq!(
+                unit_block_name(ident, symbols.unwrap_or(&empty)).as_deref(),
+                Some(want),
+                "{ident}"
+            );
+            assert!(unit_is_block(ident, want, symbols), "{ident}");
+        }
+        assert!(unit_block_name("\"Missing\"", &syms).is_none());
     }
 }

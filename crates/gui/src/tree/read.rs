@@ -88,9 +88,9 @@ pub fn assemble(name: String, folders: Vec<Folder>, programs: Vec<Program>) -> P
         let folder = view.and_then(|ix| folders[ix].take());
         let placement = (program.placement.as_ref()).map(|p| (text(&p.station), text(&p.cpu)));
         let sources = match (sources, &program.sources) {
-            (_, None) => {
-                SourceList::Missing("the store keeps no source folder for this program".into())
-            }
+            (_, None) => SourceList::Missing(
+                "the project file keeps no source folder for this program".into(),
+            ),
             (Ok(list), Some(_)) => SourceList::Listed(list),
             (Err(error), Some(_)) => {
                 SourceList::Missing(format!("the source folder does not read: {error}"))

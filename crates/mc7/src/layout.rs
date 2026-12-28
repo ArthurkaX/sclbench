@@ -2,8 +2,8 @@
 //! lays a global DB out: field addresses, types, shapes and UDT expansion.
 //! The renamer keeps its own span edits; both use this parser.
 
+use crate::{Bounds, DataType, DeclaredType, TypeShape};
 use sclbench_decl::{Comments, Kind, lexemes};
-use sclbench_mc7::{Bounds, DataType, DeclaredType, TypeShape};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -586,7 +586,7 @@ fn parse_udt_body(text: &str) -> Result<Vec<Node>, String> {
     Ok(parsed.roots)
 }
 
-pub(in crate::project) fn unquote_name(raw: &str) -> String {
+pub fn unquote_name(raw: &str) -> String {
     if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
         inner.to_owned()
     } else {
@@ -840,7 +840,7 @@ fn opens_struct_stmt(text: &str, toks: &[Tok]) -> bool {
 
 fn clean_comments(raw: &str) -> String {
     raw.lines()
-        .map(|line| sclbench_mc7::split_comment(line).0)
+        .map(|line| crate::split_comment(line).0)
         .collect::<Vec<_>>()
         .join("\n")
 }

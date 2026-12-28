@@ -45,14 +45,15 @@ Files
   sclbench-gui.exe      the window: project tree, blocks, lifted SCL, names
   s7daemon.exe          the tray companion of SIMATIC Manager: the open project's blocks and sources as
                         text files in a git folder beside it, synced both ways; step 6 of the window's guide has it write a
-                        build into STEP 7 (quick window: Alt+Q while SIMATIC Manager or a window of a run is in
-                        front, or a click on the tray icon; `menu = classic` in s7daemon.ini beside it gives the
-                        plain Windows menu, as does a PC where the window cannot draw: see
+                        build into STEP 7, compare the blocks that still differ and keep a block's original
+                        (quick window: Alt+Q while SIMATIC Manager or a window of a run is in front, or a click
+                        on the tray icon; `menu = classic` in s7daemon.ini beside it gives the plain Windows
+                        menu, as does a PC where the window cannot draw: see
                         %LOCALAPPDATA%\\s7daemon\\daemon.log)
   s7daemon-cli.exe      the same as a console program (export, import, compare, status, commit, record-edits,
-                        menu, write-build, import-build, online-list, online-upload, plcsim-smoke, plcsim-diag,
-                        open-editor, name-block); `--detect` prints what the daemon sees to stdout and
-                        %LOCALAPPDATA%\\s7daemon\\detect.txt
+                        menu, write-build, import-build, keep-original, online-list, online-upload,
+                        plcsim-smoke, plcsim-diag, open-editor, name-block); `--detect` prints what the
+                        daemon sees to stdout and %LOCALAPPDATA%\\s7daemon\\detect.txt
   s7read32.exe, s7write32.exe   its 32-bit COM helpers; keep them beside s7daemon.exe
   s7com32.exe           the same as one process for a whole run (the default, `helper = rust` in s7daemon.ini;
                         `helper = c` uses the two above); keep it beside s7daemon.exe

@@ -7,7 +7,7 @@
 //! block's history. The originals stay as they are.
 
 use crate::{Error, Store};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub(crate) const CREATE: &str = "
 CREATE TABLE block_edit (
@@ -75,7 +75,25 @@ impl Store {
     /// Keeps a new edit of a block (or, without text, its return to the
     /// generated source) and records it in `history`; returns its id.
     pub fn add_edit(&mut self, edit: &NewEdit<'_>) -> Result<i64, Error> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if edit.text.is_some() {
+            let kept: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM keep_original
+                     WHERE folder = ?1 COLLATE NOCASE AND block = ?2 COLLATE NOCASE",
+                    params![edit.folder, edit.block],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if kept.is_some() {
+                return Err(Error::EditWhileKept {
+                    folder: edit.folder.to_owned(),
+                    block: edit.block.to_owned(),
+                });
+            }
+        }
         tx.execute(
             "INSERT INTO block_edit (folder, block, text, base, note) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![edit.folder, edit.block, edit.text, edit.base, edit.note],
@@ -169,5 +187,30 @@ mod tests {
             .map(|h| h.action)
             .collect();
         assert!(actions.contains(&"edit-revert".to_owned()), "{actions:?}");
+    }
+
+    #[test]
+    fn an_edit_with_text_is_refused_while_the_original_is_kept() {
+        let mut store = Store::in_memory().unwrap();
+        store
+            .set_keep_decision(&crate::KeepDecision {
+                folder: "00000001".into(),
+                block: "FC1".into(),
+                content_hash: "h".into(),
+                hash_version: 1,
+                reason: "mine".into(),
+                kept_by: "user".into(),
+                kept_at: String::new(),
+            })
+            .unwrap();
+        let err = store.add_edit(&edit("FC1", Some("FUNCTION FC1 : VOID\n")));
+        assert!(
+            matches!(err, Err(Error::EditWhileKept { ref block, .. }) if block == "FC1"),
+            "{err:?}"
+        );
+        assert!(store.edits(None, Rows::InForce).unwrap().is_empty());
+        // a revert (no text) writes no edit in force, and keeps stay
+        store.add_edit(&edit("FC1", None)).unwrap();
+        assert!(store.keep_decisions().unwrap().len() == 1);
     }
 }

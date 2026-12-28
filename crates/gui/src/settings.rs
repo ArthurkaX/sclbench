@@ -301,6 +301,46 @@ pub fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// CLI output in plain words: the `--sheet-cols` flag the command prints is not shown as a
+/// flag; the columns it names stay visible. Line endings are kept.
+pub(crate) fn plain_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let newline = line.ends_with('\n');
+        let raw = line.trim_end_matches('\n');
+        out.push_str(&plain_line(raw));
+        if newline {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn plain_line(raw: &str) -> String {
+    match raw.find("; --sheet-cols ") {
+        Some(at) => match raw[at..].find(" gives them)") {
+            Some(end) => {
+                let cols = &raw[at + "; --sheet-cols ".len()..at + end];
+                format!(
+                    "{}; columns read from the cells: {}){}",
+                    &raw[..at],
+                    cols,
+                    &raw[at + end + " gives them)".len()..]
+                )
+            }
+            None => raw.replace("--sheet-cols ", "columns "),
+        },
+        None => plain_columns(raw),
+    }
+}
+
+fn plain_columns(raw: &str) -> String {
+    raw.replace("the columns with --sheet-cols ", "the columns with ")
+        .replace("try --sheet-cols ", "try ")
+        .replace("--sheet-cols ", "")
+        .replace("--sheet-cols", "columns")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

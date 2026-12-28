@@ -7,6 +7,7 @@ use crate::msg::{Event, Hello, Op, PROTO, Projects, Reply, Request, from_server}
 use crate::transport::{Connector, Duplex};
 use crate::{Error, mismatch};
 use std::io::BufReader;
+use std::time::Duration;
 
 pub struct Client {
     conn: BufReader<Box<dyn Duplex>>,
@@ -19,7 +20,30 @@ pub struct Client {
 impl Client {
     /// A connection, and the hellos exchanged.
     pub fn connect(connector: &dyn Connector, me: Hello) -> Result<Client, Error> {
-        let conn = connector.connect()?;
+        Self::connect_limited(connector, me, None)
+    }
+
+    /// A connection bounded in its connect, hello and every read and write.
+    pub fn connect_within(
+        connector: &dyn Connector,
+        me: Hello,
+        limit: Duration,
+    ) -> Result<Client, Error> {
+        Self::connect_limited(connector, me, Some(limit))
+    }
+
+    fn connect_limited(
+        connector: &dyn Connector,
+        me: Hello,
+        limit: Option<Duration>,
+    ) -> Result<Client, Error> {
+        let mut conn = match limit {
+            Some(limit) => connector.connect_within(limit)?,
+            None => connector.connect()?,
+        };
+        if let Some(limit) = limit {
+            conn.set_timeout(Some(limit))?;
+        }
         let mut client = Client {
             conn: BufReader::new(conn),
             next: 1,

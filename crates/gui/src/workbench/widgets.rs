@@ -4,7 +4,6 @@
 use crate::sys::text::elapsed;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -33,13 +32,40 @@ pub(crate) fn section(title: &str, cx: &App) -> Div {
         )
 }
 
-/// A run's bar: at `count` (0–100) when the work is counted, else indeterminate (it moves on its
-/// own, so a run that cannot be counted never looks stopped).
-pub(crate) fn progress_bar(id: impl Into<ElementId>, count: Option<f32>) -> Progress {
-    let bar = Progress::new(id).small();
+/// A run's bar, drawn still: filled to `count` (0–100) when the work is counted, else a fixed
+/// short marker (the elapsed time beside it, drawn again once a second, says it lives; no frame
+/// animation, which on a machine without a graphics card takes the processor from the work).
+pub(crate) fn progress_bar(
+    id: impl Into<ElementId>,
+    count: Option<f32>,
+    cx: &App,
+) -> Stateful<Div> {
+    let color = cx.theme().progress_bar;
+    let track = div()
+        .id(id)
+        .w_full()
+        .h(px(6.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(color.opacity(0.2));
     match count {
-        Some(value) => bar.value(value),
-        None => bar.loading(true),
+        Some(value) => track.child(
+            div()
+                .h_full()
+                .w(relative((value / 100.0).clamp(0.0, 1.0)))
+                .rounded_full()
+                .bg(color),
+        ),
+        None => track.relative().child(
+            div()
+                .absolute()
+                .top_0()
+                .left(relative(0.325))
+                .right(relative(0.325))
+                .h_full()
+                .rounded_full()
+                .bg(color),
+        ),
     }
 }
 
@@ -49,11 +75,12 @@ pub(crate) fn busy(
     id: impl Into<ElementId>,
     words: impl Into<SharedString>,
     count: Option<f32>,
+    cx: &App,
 ) -> Div {
     v_flex()
         .gap_1()
         .w_full()
-        .child(progress_bar(id, count))
+        .child(progress_bar(id, count, cx))
         .child(div().text_sm().child(words.into()))
 }
 
@@ -147,4 +174,57 @@ pub(crate) fn field_row(
                 focus.update(cx, |input, cx| input.focus(window, cx));
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rs_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// No frame-by-frame animation anywhere in the windows: a loading bar redraws every frame,
+    /// and on a machine without a graphics card (VMs, remote desktops) that takes the processor
+    /// from the work. The bars are drawn still and the elapsed time, refreshed once a second,
+    /// shows a run lives.
+    #[test]
+    fn no_frame_animation_in_the_window() {
+        let needles = [
+            concat!(".loading", "(true)"),
+            concat!("component::progress", "::Progress"),
+            concat!("with_", "animation"),
+            concat!("Animation", "::"),
+            concat!("request_", "animation_frame"),
+        ];
+        let gui = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/s7daemon-app/src");
+        let mut files = Vec::new();
+        rs_files(&gui, &mut files);
+        rs_files(&app, &mut files);
+        let mut hits = Vec::new();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (line, text) in text.lines().enumerate() {
+                if needles.iter().any(|needle| text.contains(needle)) {
+                    hits.push(format!("{}:{}: {text}", path.display(), line + 1));
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "per-frame animation in the window:\n{}",
+            hits.join("\n")
+        );
+    }
 }

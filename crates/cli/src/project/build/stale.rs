@@ -7,12 +7,10 @@ use super::declared::{MovedDb, Moves};
 use super::order::Input;
 use super::{Built, Given, Tables, inflow};
 use crate::project::{
-    core::{
-        layout::{Field, layout_shape, layout_text, same_layout},
-        subblocks::{code_subblock, declaration_text},
-    },
+    core::subblocks::{code_subblock, declaration_text},
     view::{BlockEntry, ProgramView},
 };
+use sclbench_mc7::layout::{Field, layout_shape, layout_text, same_layout};
 use sclbench_mc7::{DeclaredType, Interface, Section, parse_interface_text};
 use sclbench_s7p::BlockType;
 use std::collections::{BTreeMap, BTreeSet};

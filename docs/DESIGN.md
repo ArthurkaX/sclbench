@@ -135,7 +135,7 @@ addresses a block or symbol uses, capped with the number left out. When a panel 
 more than one PLC connection every line names its connection and none is assumed to
 be this CPU. The whole file is kept, its user administration included; sclbench
 never reads or shows that part.
-`hmi add` accepts a supported OP277 ProSave `.psb` backup by content and stores only its extracted, checked PDATA.FWX, recording the backup's path as its origin (a `.hmi` project database is refused); `--json` reports kept/replaced, name, device, tags, connections and the notice (the text output stays). s7daemon's quick window has the page `E Project evidence`: its first line says what is kept (HMI panels, IO lists, documents) and the `.sclb` by name, the panels are listed from `hmi list --json` and the IO lists (`kind` `io-list`) and documents from `status --json`; `A` picks one or several backups (`*.psb;*.fwx`, the panel name from the file stem or, for `PDATA.FWX`, its folder) and runs one `hmi add` per file so one bad file does not stop the others (a kept name is reported, not replaced); `I` picks one or several IO lists (`*.csv;*.tsv;*.txt;*.sdf;*.asc`) and runs one `io import --json` per file, showing its row and count summary (a bad list is a warning, repeated imports report what is already there); `D` picks one or several text files (`*.txt;*.md;*.csv;*.log;*.sdf;*.asc`) and runs one `docs … add --json` per file, a kept or already-kept document a plain line and a refusal a warning without stopping the others; `O` picks one offline project (`.sclb`, or `.s7p` whose folder is passed) and runs `names-from --json`, showing the proposed, already, refused and unread counts, only proposing names and never accepting them; after any change it refreshes `sclbench export` (a failure is said, what was kept stays kept) and a panel add says once that the whole panel file is kept, user administration included; `C` copies one English text for an agent restoring the plant with the `.sclb`, export folder, `sclbench export`, `context … --only hmi`, `hmi propose --dry-run` (paths quoted for spaces), and that names are proposed, not accepted; the page shows at most 8 of each kind (panels, IO lists, documents, panel results, other results) then `and N more`, warnings before plain lines when cut so a refusal is never hidden behind a success. The last operation and its result are kept per project folder across shows and refreshes, a second start is refused with its reason, and while `N` imports the STEP 7/sync rows wait and Enter on its confirmation checks again. Without a `.sclb`, `A`, `I`, `D`, `O` and `C` are greyed `no .sclb linked`; `N Create .sclb for this project` asks first (Enter/Esc), imports into a fresh temporary file beside the target, puts it in place only while the target is still absent (never deleting a file that appeared meanwhile), runs only while no run goes and the Manager shows no dialog, writes `sclb =` through the Settings code, never overwrites an existing file (an existing `.sclb` of this project is offered to link after `status --json --paths` checks it, another project's is refused), and leaves neither a half-made `.sclb` nor a link on failure, removing only its own file and SQLite sidecars; without a sync folder it is greyed `2 creates it`. Classic menu/pipe rows that are only quick-window pages are greyed with that reason and `choose --dry-run` refuses likewise.
+`hmi add` accepts a supported OP277 ProSave `.psb` backup by content and stores only its extracted, checked PDATA.FWX, recording the backup's path as its origin (a `.hmi` project database is refused); `--json` reports kept/replaced, name, device, tags, connections and the notice (the text output stays). s7daemon's quick window has the page `E Project evidence`: its first line says what is kept (HMI panels, IO lists, documents) and the `.sclb` by name, the panels are listed from `hmi list --json` and the IO lists (`kind` `io-list`) and documents from `status --json`; `A` picks one or several backups (`*.psb;*.fwx`, the panel name from the file stem or, for `PDATA.FWX`, its folder) and runs one `hmi add` per file so one bad file does not stop the others (a kept name is reported, not replaced); `I` picks one or several IO lists (`*.csv;*.tsv;*.txt;*.sdf;*.asc`) and runs one `io import --json` per file, showing its row and count summary (a bad list is a warning, repeated imports report what is already there); `D` picks one or several text files (`*.txt;*.md;*.csv;*.log;*.sdf;*.asc`) and runs one `docs … add --json` per file, a kept or already-kept document a plain line and a refusal a warning without stopping the others; `O` picks one offline project (`.sclb`, or `.s7p` whose folder is passed) and runs `names-from --json`, showing the proposed, already, refused and unread counts, only proposing names and never accepting them; after any change it refreshes `sclbench export` (a failure is said, what was kept stays kept) and a panel add says once that the whole panel file is kept, user administration included; `C` copies one English text for an agent restoring the plant with the `.sclb`, export folder, `sclbench export`, `context … --only hmi`, `hmi propose --dry-run` (paths quoted for spaces), and that names are proposed, not accepted; the page shows at most 8 of each kind (panels, IO lists, documents, panel results, other results) then `and N more`, warnings before plain lines when cut so a refusal is never hidden behind a success. The last operation and its result are kept per project folder across shows and refreshes, a second start is refused with its reason, and while `N` imports the STEP 7/sync rows wait and Enter on its confirmation checks again. Without a `.sclb`, `A`, `I`, `D`, `O` and `C` are greyed `no .sclb linked`; `N Create .sclb for this project` asks first (Enter/Esc), imports into a fresh temporary file beside the target, puts it in place only while the target is still absent (never deleting a file that appeared meanwhile), runs only while no run goes and the Manager shows no dialog, writes `sclb =` through the Settings code, never overwrites an existing file (an existing `.sclb` of this project is offered to link after `status --json --paths` checks it, another project's is refused), and leaves neither a half-made `.sclb` nor a link on failure, removing only its own file and SQLite sidecars; without a sync folder (no git branch yet) it is greyed `2 creates it`. Classic menu/pipe rows that are only quick-window pages are greyed with that reason and `choose --dry-run` refuses likewise; the classic menu also lists `U Compare with upload…`, shows `&0  More` with its mnemonic, and puts a greyed row's reason into the Win32 menu text (`&U  Compare with upload… — wait: busy`). A failed run's notification gives the source and first compile error (`fc100: line 1: …`, cut at the end when long), and the quick window keeps that line for the same project on the next show until the next run or Esc on it, Enter/click opening the report; the Commit message prompt drops the line of the last run. A cancel during the import is remembered: the import finishes, its ledger stays, the run stops before verify with `end: cancelled`, `ok` false and `written into <copy>, not compared: cancelled by the user`.
 
 `sclbench hmi propose PLANT.sclb` turns a panel's tags into proposals of source `hmi` for
 the thing at the tag's address: a DB member at an exact match (same byte range and type
@@ -213,7 +213,15 @@ own copy there), stays `values` and is marked `unchecked`; the summary counts th
 `values` checked. The daemon's window counts `values` as its own group, hidden by
 "Differences only" until "Show DB value differences" is ticked; a sync folder's
 `s7sync.ini` may name the upload (`upload = PATH`), which row 6 passes on, and
-the window header says `layout checked against upload (date)` when it did.
+the window header says `layout checked against upload (date)` when it did. Row 3
+(STEP 7 against disk) maps a block without text in STEP 7 to its own neutral
+`no source in STEP 7` group with its own counter (not `differs`); the note points to
+`sclbench` (`9 Open in sclbench`) and the `GenerateSource` error with its code goes
+to the log. A list row shows its status once: the second line carries only what the
+group label does not already say. An empty CPU listing is `NoConnection` with what
+to check (CPU or PLCSIM running, PG/PC interface), no block list and no `R`; the
+`online-list` CLI fails with exit 1 and the recheck after a take is a failure; an
+empty answer for a wanted subset of blocks is not a connection error.
 
 The daemon's shared comparison window shows an upload pair as a third origin
 (`Origin::Upload`): row `U Compare with upload…` in the quick window runs
@@ -351,6 +359,39 @@ reverse run cannot recover from the bytes:
 `status` lists both as a `next` line while they are missing (no IO list
 imported; no documents), until a list or a document is kept.
 
+## System block interfaces
+
+The interfaces of STEP 7's own SFCs and SFBs (names, sections and types of their
+declarations) name the members of an upload's system-block stubs and the formals
+of a system block a program lacks. The text is not in the repository. The decoder
+in `crates/mc7` does no I/O: `crates/mc7/src/data/sysif.rs` keeps the table once,
+either the one embedded at build time from `crates/mc7/src/sysif.txt` (a build
+with it behaves as before) or one installed once from outside before the first
+decode, so a decode cannot change in the middle of a run.
+
+`sclbench` selects and installs the table at startup, before any decode;
+`sclbench-gui` calls the same function. Built in wins, else the table kept in the
+user's cache (`sysif.txt` with `sysif.meta`, its mark naming the library and a
+fingerprint of that folder), else empty. A kept table that is not a table, no
+longer matches its mark, or whose library folder changed is ignored as broken or
+stale. On Windows without a usable kept table, the program finds the Standard
+Library in the STEP 7 installation (the value `Path` of
+`HKLM\SOFTWARE\WOW6432Node\Siemens\AUTSW\STEP7`, else `step7_dir` in `vm.toml`,
+else the default install folder; libraries are `S7LIBS\*\*.s7l`), makes the table once
+from it (reading the library only, never writing there and using no COM), and
+keeps it in the cache with its mark. `sclbench sysif build STDLIB [--out FILE]`
+does the same by hand on any platform from a STEP 7 Standard Library folder or a
+copied one; `sclbench sysif status` says which table is in use. A missing or
+unreadable library is not an error: the program continues without the table and
+prints one short line saying what is lost and what to do.
+
+The generator is a Rust port of `tools/gen_sysif.py` over the existing project
+reader (`crates/cli/src/project/stl/sysif.rs`): it renders the SFCs and SFBs of the library's
+folders with `project stl` as the script did, keeps the first folder's text on a
+difference and reports the conflict (exit 1), and writes the same text byte for
+byte (SFCs first, then SFBs, by number, with the script's header). The old Python
+script stays as the reference and its test in CI.
+
 ## Project model
 
 The project is one SQLite file, `<name>.sclb`, and the source of truth.
@@ -457,11 +498,11 @@ with a name. Recovery of a block is proven by the closure (`build`, `verify`).
   (`build/feedback.rs`), the reason carries the run's ID and date, and the
   report ends with `retry` lines counting the ledger's copies by cause.
   `BLOCK<TAB>generate` for a copied FC or FB a source needs declared and the
-  project keeps without its declaration subblock (compiled from STEP 7's
-  generated source first, `decl/BLOCK.txt` its declarations as decoded for a
-  know-how protected one, put back as the original after the inputs; its instance
-  DB ends in `<TAB>original`), `SFCn<TAB>library` for an SFC or SFB the folder
-  lacks. An `<TAB>original` line compiles its source and then puts the original
+  project keeps without its declaration subblock, or whose original the user
+  keeps and SCL names (compiled from STEP 7's generated source first,
+  `decl/BLOCK.txt` its declarations as decoded for a know-how protected one,
+  put back as the original after the inputs; its instance DB ends in
+  `<TAB>original`), `SFCn<TAB>library` for an SFC or SFB the folder lacks. An `<TAB>original` line compiles its source and then puts the original
   project's block back (`--original`; for `build --patch` and the daemon write,
   the user's original or the `.sclb` original laid out). That put-back replaces
   what the source compiled, and where the two differ (actual or initial DB
@@ -666,8 +707,11 @@ What is guaranteed:
   text `build` writes, under the layer's names, with the UDTs synthesized from
   the upload's calls; a merge build lifts the upload under the offline project's
   names with other UDTs, so neither the edit nor the declarations cut from it fit
-  its sources. Edits are maintenance after the closure, a merge comes before it:
-  take them back (`edit --revert`) or build with `build`.
+  its sources. It also refuses a store with a keep in force (`merge build
+  refused, nothing written: kept originals in force (...)`) until keeps have
+  donor semantics: withdraw each keep first. Edits and keeps are maintenance
+  after the closure, a merge comes before it: take them back (`edit --revert`,
+  `keep-original ... --withdraw`) or build with `build`.
 - The proof of a maintenance is a verify of the new import against the one
   before with `--expect-changed`: exactly the blocks meant to change differ. A
   comment in SCL changes no code: such a block compiles again and verifies equal,
@@ -705,6 +749,98 @@ first STEP 7 says "Non-existent function block or missing instance declaration")
 The report's first line counts them (`N generated first`). A patch in which no
 source compiles and nothing is restored is refused by the daemon's write as
 `patch.txt compiles nothing`.
+
+### Keeping the original
+
+Besides accepting a difference after a write, the user can say **keep the
+original** for a lifted FC or FB. The decision lives in the `.sclb` (schema 11,
+table `keep_original`) keyed by folder and block with the original's
+`content_hash` and hash version, an optional reason, who (OS user) and when
+(UTC), apart from `accept_decision` (schema 10). Keeping an accepted block
+removes nothing: the acceptance row stays as it was, while `accept-diff` and
+step 6 show the block as `original kept, not in the copy yet` and do not ask
+for a decision. A keep is a decision about later writes: the written copy
+still holds the recompiled block until another write puts the original there,
+so a kept block that has a differing row is counted separately in `Overview`
+(`kept_not_written`, text `kept not written`, JSON `kept_not_written`) and
+step 6 stays yellow `needs you` with `N kept originals not written yet: write
+into STEP 7 again` (undecided blocks first when there are both). A kept block
+without a row (equal in the copy) stays `done`, `N originals kept`. A kept row
+is not accepted or withdrawn by `accept-diff`; `keep-original ... --withdraw`
+takes the keep back and leaves an acceptance intact.
+
+The command line mirrors `accept-diff`:
+
+```sh
+sclbench keep-original PLANT.sclb BLOCK [--reason TEXT] [--folder ID] [--dry-run]
+sclbench keep-original PLANT.sclb BLOCK --withdraw
+sclbench keep-original list PLANT.sclb [--json]
+```
+
+It refuses, with the reason in plain words: anything but an FC or FB; a block
+that is not lifted (it is copied anyway); a Siemens system block (Siemens
+author or STANDARD attribute); a block with an edit in force (and `edit
+--from`, `edit --check` and the s7daemon paths through them refuse a kept block
+naming the withdraw command); and a lifted interface not provably the
+original's, reusing `verify`'s comparison of original and written copy (only
+`SSBPART` refuses; `LOCDATALEN` is the block's own local stack, not an
+interface callers, instance DBs or enclosing FBs depend on; missing copy,
+missing block or a restored after failure is not provable). Not provable means
+refused. Keeping needs a written copy recorded in the ledger and readable, so
+the interface comparison is about that copy.
+
+In `build`, kept blocks are resolved before source selection, batches and
+dependency planning and taken as copied: no lifted source of a kept block is
+written anywhere, neither its own file nor inside a batch. If SCL names a kept
+block it takes the existing `generate` path (`build/regenerate.rs`): compiled
+from its declarations first, the original put back at the end; a kept block no
+source names stays `copy`. The build report says `original kept by you` on the
+copy line (or in the generate line). If the original in the `.sclb` no longer
+matches the kept hash, or the keep was written by another hash version, the
+build stops before writing and says so. The build record carries
+`kept = ["PLC/BLOCK", ...]` when any keep is in force (omitted without keeps, so
+a build without keeps stays byte for byte as before).
+
+`build --patch BASE` uses that record. A newly kept block that BASE compiled
+from source is restored by the existing `restore` line, and its callers are not
+compiled again without another cause. A kept block BASE also kept is unchanged:
+no restore, no compile line, no report line. A withdrawn keep compiles again
+even when its source text equals BASE's. When a later patch compiles a caller
+of a kept block, the patch's existing `generate` path declares the kept block
+first and puts the original back after; the patch does this today for copied
+blocks without declarations through `generate_first`, and the keep integration
+makes the kept block part of that set. The full-build and patch paths both keep
+the declarations in `decl/BLOCK.txt` and the original-put-back order (the
+daemon's `generate` verb), so no new mechanism is added.
+
+The HTML report and `status` count kept blocks briefly (a short card/list line);
+`status --json` holds the count; they do not read the overview's pending count.
+The GUI step 6 shows the kept row as `original kept, not in the copy yet` with
+the same explanation, no Accept, and the action `Put the original back now`; a
+kept block without a row stays done with `N originals kept`, and the kept
+originals are listed under the differences with block, reason, who, local time
+and `Use the restored source again` (which withdraws the keep and says the
+restored source returns with the next write; nothing is written then). A
+differing FC or FB that is to decide or accepted has `Keep the original` beside
+Compare/Accept, and a kept row has `Put the original back now`; DB, UDT, OB,
+edited and missing blocks have no action. The button asks the tray over the link
+for a `keep_original` dry run and shows the confirmation in the panel (not a
+window): what happens, the sources and units cut, the callers with `these can no
+longer be compiled by hand in STEP 7; sclbench's own writes still work`, the
+backup folder, a reason field, and the action or Cancel. A refusal is shown
+whole with no confirmation. While a keep runs the panel shows its steps and
+progress, no second keep starts and the other write actions of the window are
+greyed; after success the summary, accept list and kept list are read again, the
+block is gone from the differences and step 6 counts it. A failure shows the
+whole text in red with the backup folder and `Copy the text`. Without a running
+daemon or with one of another pack (including one too old for the operation) the
+button is there, greyed, with the reason beside it; a keep is never recorded
+silently. `keep-original` is the CLI for the same decision. On the write PC,
+`s7daemon-cli keep-original` and the link operation `keep_original` do the
+one-step restore of the `.sclb`'s original into the written copy (the block,
+its source in STEP 7 and the sync folder, a verify run recorded, the keep
+recorded last), with a backup and a full return on any failure
+(`tools/s7daemon/README.md`, "Keeping the original in the written copy").
 
 ## Text view
 
@@ -841,7 +977,8 @@ reading for naming (`status`, `context`, `vars`, `symbols`, `grep`, `addr`,
 `export`, `report`), the name layer (`rename`, `propose`, `name`, `names`,
 `accept`, `reject`, `withdraw`, `recheck`, `view`), the closure (`build`,
 `verify`, `chain`, `runs`, `vm`), maintenance (`edit`, `take-names`) and the decoder
-(`project folders|blocks|dump|stl|lift|sources|stamps|verify`). `inspect` and `compare` are
+(`project folders|blocks|dump|stl|lift|sources|stamps|verify`), and the Standard Library
+interface table (`sysif build|status`). `inspect` and `compare` are
 older commands on AWL exports and have no place in the way above.
 
 Shared agreements:
@@ -946,8 +1083,43 @@ Shared agreements:
   the first of the run. Time stamps cannot tell a one-block source compiled late from
   its block edited apart: `--diff BLOCK` shows the texts (lifted SCL or decoded STL
   against the source's, both normalized alike), evidence for a reader, not a
-  verdict. Blocks of Siemens' libraries (author `SIMATIC`), DBs, UDTs and LAD/FBD
-  blocks need no source; an OB, FC or FB in SCL or STL without one is `no source`.
+  verdict. S7daemon's own source update records, in the sync folder's
+  `.git/s7sync/source-matches.tsv`, for each block it updated (verified before the
+  write) and each unchanged in-step unit, the program, source file, normalized
+  unit hash and a content fingerprint of the block (MC7 code and interface, for a
+  DB its values and layout; time stamps and comments left out); a fresh status
+  accepts that evidence only for a source-newer SCL row whose current unit hash
+  and block content still match, so untouched units stay matching after a restart
+  while a user edit of a unit or another block in its place makes it stale
+  (carrying evidence over to another unit's update checks the same fingerprint; a
+  record in the old three-column form is ignored and a block that cannot be read
+  has no evidence). The daemon session's remembered update result is bound to the
+  same program and block content.
+  Beside it `.git/s7sync/source-not-updated.tsv` keeps, for a take that changed the
+  block's content without updating its source (checkbox off, or the update refused or
+  failed), the program, source file, block, unit hash, block content and the reason
+  (default `block taken without its source`). A fresh status shows the row stale while
+  unit text and block content still equal that record, whatever the time stamps say
+  (SCL always; AWL when a stamp-only `match` skipped the diff), and `in_step_blocks`
+  and `record_update` never treat such a block as in step. A later successful source
+  update clears the record; an edit of the unit or of the block stops it matching. Same
+  block content before and after a take leaves the record file as it was. When a one-unit
+  SCL source update would be refused because another block differs or the source does not
+  compile, s7daemon tries once more with the block plus the other units of that source whose
+  current not-updated records still match their unit hash and block content, joined to the
+  block or to a differing block by a decoded dependency (multi-instance, call, instance DB or
+  UDT, either way, transitively through such units only: an OB calling both relates nothing). A
+  member joins only when its project block has the same content fingerprint as its
+  scratch copy. All members' units are replaced in one staged source and compiled once
+  with the same acceptance rule, naming a differing block on refusal; a failed try
+  writes nothing, and a successful one writes the source once, records match evidence,
+  ends the not-updated records and remembers match for every member (the result detail
+  and the row say `updated (with FB203)`). Without a recorded member the single-unit
+  path and its compile count stay unchanged. The next-step hint names `take FB203 with
+  Update source: it updates both` when the differing block depends on the taken block,
+  is in the same SCL source and the taken block still has its not-updated record. Blocks of Siemens' libraries (author
+  `SIMATIC`), DBs, UDTs and LAD/FBD blocks need no source; an OB, FC or FB in SCL
+  or STL without one is `no source`.
   `--extract BLOCK --out FILE` writes the exact lines of an AWL block from one source to a
   new file (`--mnemonics english` translates its German STL mnemonics); `--source NAME` picks
   that source (named as the listing prints it, compared case-insensitively as STEP 7 compares
@@ -1099,13 +1271,15 @@ Shared agreements:
   `ops/import_build`; `vm import`, `chain run`, the daemon's write). It compiles
   a source over its block instead of removing the block first, so STEP 7 keeps
   the stamp of an unchanged interface and the kept callers get no time stamp
-  conflict. Before it opens a project copy, an existing `Global\Language`
-  that starts with a language STEP 7 has not installed (the registry's
-  `InstLanguages\Applications`, else the common ones) gets an installed
-  language moved or put first in the copy (a later installed record moves to
-  the front, else one is inserted before the old records, English first; the
-  original is never changed); a copied `--original`/`--other` on a remote drive
-  gets the same fix.
+  conflict. Before it opens a project copy it is to write into, an existing
+  `Global\Language` that starts with a language STEP 7 has not installed (the
+  registry's `InstLanguages\Applications`, else the common ones) gets an
+  installed language moved or put first in the copy (a later installed record
+  moves to the front, else one is inserted before the old records, English
+  first; the original is never changed); a copied `--original`/`--other` on a
+  remote drive gets the same fix. A write of a new copy does this before
+  `Projects.Add`, with its line in the run's log; a project that was there
+  before the write (the user's own copy, `--into`) is left untouched.
   A source name STEP 7 still reserves after a deleted `S7CONTAI.DBF` record (or
   a name it reports as already deleted) falls back to a short name after the
   block in the copy; when adding still fails, the error names the deleted source
@@ -1222,6 +1396,10 @@ The GUI opens on a guide for a PLC engineer; the existing views stay as the
 Workbench for experts, one toggle in the top bar, and a link from a step into the
 Workbench comes back with "Back to Guide". All wording is English and free of
 internal terms (no lift, store, unit: "reconstruction", "project file", "names").
+The Workbench's counters (lifting, lifted to SCL, SCL, not yet, STL, LAD or FBD, and
+blocks) sit in a wrapping status line under the top bar, not in the bar, so they
+neither overlap nor are cut from 1000 px up; the top bar keeps the tabs, the path
+and the names/settings buttons.
 Each step's state is derived from the project file every time it is drawn, so
 reopening resumes where the user was; nothing about the guide is kept in the GUI.
 Without a project the window shows a welcome screen: Open STEP 7 project...,
@@ -1246,14 +1424,20 @@ Open .sclb..., recent projects (kept in `gui.conf`).
    which keeps its names).
 2. Symbols, IO and documents (optional): "Save IO table to fill" (`io template`),
    importing it or any IO list (an .xlsx gets "Save as CSV in Excel first"), "Add
-   manuals and descriptions" (`docs add`).
+   manuals and descriptions" (`docs add`). The IO result speaks plain words: columns
+   read from the cells are shown without the command line's column flag, and rows
+   that need a name by hand are counted as such.
 3. Reconstruction STL -> SCL: runs by itself on opening; three counts
    (reconstructed as SCL; STL, LAD or FBD kept as they are; not reconstructed yet),
-   the reasons in plain words, a block opens with STL and SCL side by side.
+   the block list shows each block's language (STL, LAD, FBD, SCL, ...) and its reason
+   in plain words (a kept block says it is not SCL), a block opens in its own language
+   and, where there is SCL, with STL and SCL side by side; the hint under the list
+   follows the tab shown (no STL/SCL side-by-side promise for kept STL/LAD/FBD blocks).
 4. Names and comments, one of two ways: an OpenAI-compatible endpoint (URL, model,
    key kept only in the user's config with mode 0600 and never shown again, Test
    connection, Try on 3 blocks, Run, Cancel, the host the code goes to, a warning on
-   plain http); or the user's own agent (the export folder, a ready task with the
+   plain http); or the user's own agent (the export folder, a ready task naming
+   a nested STRUCT member by its full path, `STAT0.STAT1`, with the
    exact commands, a live count of the proposals arriving).
 5. Review names: per-block summary, accept or reject per block, Accept all and undo
    of the last batch (a decision of the command line is a batch too), each after a
@@ -1276,13 +1460,16 @@ Open .sclb..., recent projects (kept in `gui.conf`).
      the last write;
    - else the active project when it is neither the original nor a copy written before
      and `verify` finds it equal to the original the project file keeps (compared on a
-     background thread while the daemon says the project is quiet): `Write into X (your
-     copy of the original)`, `order.txt` in full, the project copied aside first;
+     background thread while the daemon says the project is quiet):
+     `Write into X (PATH, your copy of the original)`, `order.txt` in full, the project
+     copied aside first;
    - else a new copy `<original>_R` beside the original (`_R2`... when the name or its
      sync folder is taken), laid out from the original the project file keeps
      (`project restore`), added to the Manager and written into. The original is never
      written. A project that is compared and found different, or not yet compared, is
-     named in a note and a new copy is made.
+     named in a note and a new copy is made. A target line names the open project's full
+     path, not only its name, and a `Make a new copy instead` button switches any open-
+     project target to a fresh copy for this write (`Write into X instead` returns).
    A project folder (no `.sclb`) has no original kept: the button is greyed. The original
    whose blocks a failed source gets back is the one open in the Manager, else the folder
    the project file was imported from when it is on this PC, else the `.sclb`'s own original
@@ -1292,13 +1479,96 @@ Open .sclb..., recent projects (kept in `gui.conf`).
    daemon's `progress`, `step` and `done` events (the watcher's subscription, never a wait
    in a frame; the words of steps and phases are one table in `crates/link/src/words.rs`)
    and ends with written and failed counts, whether failed blocks got their originals
-   back, verify's counts, Show failed (or the blocks that differ), Open log and Report.
-   Blocks that differ from the original are the result of a write, shown as a warning, not
-   a failure. A daemon gone during the write leaves "the copy is not verified ... may be
+   back, verify's counts, Show failed, Open log and Report.
+   Blocks that differ from the original are the result of a write, not a failure: one row
+   each names the block, the number of differing code lines, the state (`to decide` or
+   `accepted`) and a `Compare` button. Compare opens the original and written code side by
+   side in one scroll under the column titles `Original` and `Written copy`, highlights only
+   differing code lines (no symbol names, label names, comments, titles or compiler stamp),
+   and has previous/next difference, an optional reason and Accept; previous/next moves from
+   one group of adjacent differing lines to the next (wrapping). Withdraw takes the decision
+   back (Accept is hidden once accepted); the decision's time is shown in local time as the
+   names review shows stamps, and only an error is in the warning colour. Compare, Accept
+   and Withdraw read the projects in the background with a visible "reading"; the comparison
+   draws a virtual list. A block that differs in verify's fields but in no code line shows
+   verify's own words instead of an empty comparison; a missing or extra block, one whose
+   source failed in the import, and one `verify` does not call `differs` cannot be accepted.
+   The overview also holds the blocks verify calls missing and those whose source failed by
+   name; the failed sources come from the ledger's import run(s) that wrote the copy (only
+   the outcome `failed` counts; a planned put-back is not a failure; the newest outcome of
+   each block counts across several imports into one copy, so a later compiled or put-back
+   block is no failure, and the file beside the copy is a fallback), and such blocks are
+   shown in the panel by name without Accept. While any is missing or failed,
+   step 6 is yellow `needs you` with `N blocks missing, N sources failed` (only the parts
+   that apply), also after every other difference is accepted or when no row differs. A block
+   with an edit in force in the `.sclb` is shown as `edited by you` with Compare, not counted
+   as to decide and not acceptable. Decisions live in the `.sclb` (schema 10) with both
+   content hashes (hash version and verify's field list kept), both code sides, who (OS
+   user) and when (UTC). The hash covers the compared content (MC5CODE, SSBPART with only its
+   excused own-number/alignment bytes normalized, LOCDATALEN; DB origin, positional layout
+   and stored values; UDT shape; language and NAME/FAMILY/AUTHOR/VERSION), never member
+   names, symbols, comments, titles, labels, ADDINFO, dates or stamps. The same content
+   after another write stays accepted; either side changing, another hash version or
+   another field list makes the row `to decide` again with "block changed". Only a copy an
+   import/write of this `.sclb` recorded is used, not a newer hand verify of another
+   project (a patch's verify names its backup as `orig` and still that copy as `new`).
+   Step 6 is yellow `needs you` with `N blocks differ: compare and accept` while any
+   differs undecided, green `done` with the accepted count once all are decided, and reports
+   a gone or unreadable written copy instead of turning green. A block whose original is
+   kept (schema 11 `keep_original`) shows as `original kept, not in the copy yet` when it still
+   has a differing row (counted separately as `kept_not_written`; step 6 is yellow `needs you`
+   with `N kept originals not written yet: write into STEP 7 again`, undecided first when both),
+   is not to decide, and a kept equal block without a row leaves step 6 done with `N originals
+   kept`; the HTML report and `status` count kept blocks briefly without reading the overview.
+   `verify`, its exit code and
+   the ledger keep the difference; the HTML report lists accepted blocks that still hold
+   with who, when and why, others apart as `no longer valid`, and says when the copy could
+   not be read and decisions were not checked. The same functions are the command line
+   `sclbench accept-diff list|accept|withdraw` (`--reason`, `--expect HASH` over block,
+   both side hashes and fields; `--json`; the list prints `missing` and `source failed`
+   blocks and its JSON holds them) and `sclbench keep-original PLANT.sclb BLOCK [--reason]`
+   / `--withdraw` / `list [--json]` (see "Keeping the original").
+   On a differing FC or FB (to decide or accepted) `Keep the original` sits beside Compare
+   and Accept; on a kept row `Put the original back now` sits beside the kept explanation.
+   Either asks s7daemon for the `keep_original` dry run over the link and opens a
+   confirmation in the panel (what happens, the sources cut and units left, the callers with
+   `these can no longer be compiled by hand in STEP 7; sclbench's own writes still work`, the
+   backup folder, a reason field, the action `Keep the original` / `Put the original back
+   now` and Cancel). A refused dry run is shown whole in red and cannot be confirmed. While
+   the keep runs (steps and progress as `write_build` sends them, about 17 s) no second start
+   and no other write from the window is accepted; after success the summary and lists are
+   read again and step 6 counts the kept original, the block leaving the differences; a
+   failure shows its whole text in red with the backup folder and a `Copy the text` button.
+   Without a running s7daemon, or with one of another pack (too old for `keep_original`), the
+   button is greyed with the reason beside it and nothing is recorded silently. Under the
+   differences `Kept originals` lists block, reason, who, local time and `Use the restored
+   source again`, which withdraws the keep and says the restored source returns with the next
+   write, nothing written now.
+   A daemon gone during the write leaves "the copy is not verified ... may be
    half written" and a new copy offered. After a write by the daemon the build card folds
    the steps by hand under `Do it by hand in SIMATIC Manager`: they would read as still to do.
    Greyed with the reason on Linux, without the daemon (Start s7daemon), without the Manager,
    while the daemon runs something, or when it is of another pack.
+
+**Keeping the original in one step.** `s7daemon-cli keep-original` (and the link op
+`keep_original`) writes the `.sclb`'s kept original of an FC or FB into the copy it wrote last:
+checks and dry-run plan (`sources` lists every source whose units are cut); backup of the whole
+copy, every source's bytes and the sync files in `.<project>-s7backup`; the marker
+`<sync>\.git\s7sync\keep-rollback-failed` written before the first change; every unit defining
+the block cut out of every source in Sources (raw bytes staged for `add_source`, no compile; a
+source with no units left is removed) with the same change in the sync source and base; the
+original laid out from the `.sclb` in a fresh marked scratch copy and copied through the
+online-restore path, scratch removed; a reread checks the block equals the original, no other
+block changed, no source unit defines it and no new stamp conflict appeared (unreadable time
+stamps fail); then generated text into the sync view, verify recorded into the ledger, sync
+committed and the keep recorded last. The marker is removed after success or a verified return;
+a run killed in between or a failed return leaves it and later writes into that copy refuse
+with the backup folder and the marker file to delete. The request, progress, step and done
+events and the lock are the same as `write_build`; a `backup` step names the backup folder
+before the first change. GUI step 6 drives it through the link op `keep_original` (its dry
+run fills the confirmation; the keep itself shows the steps and progress), and link protocol
+2 makes a daemon of an older pack show as another pack, greyed with the update reason rather
+than starting an op it does not know.
 
 On Windows the top bar shows what s7daemon, the tray companion of SIMATIC Manager,
 says (`crates/link`, `crates/gui/src/sys/daemon`), and its quick window's `0 More` → `E Project
@@ -1329,7 +1599,8 @@ lines, paths and markers are tested without Windows. Per-user files live in one
 place per platform (`crates/cli/src/project/platform.rs`): settings (`llm.toml`,
 `llm.key`, `vm.toml`) in `~/.config/sclbench/` or `%APPDATA%\sclbench\`, the reply
 cache of `name` in `$XDG_CACHE_HOME/sclbench/llm` (else `~/.cache/sclbench/llm`) or
-`%LOCALAPPDATA%\sclbench\cache\llm`. Paths shown or stored are plain (`C:\dir`,
+`%LOCALAPPDATA%\sclbench\cache\llm`; the Standard Library interface table sits beside
+the cache (`sysif.txt` and `sysif.meta`). Paths shown or stored are plain (`C:\dir`,
 never `\\?\C:\dir`): the prefix is dropped when the path is shorter than 260
 UTF-16 code units, as Windows counts the limit.
 

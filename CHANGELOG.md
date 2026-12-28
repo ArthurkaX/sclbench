@@ -1,5 +1,81 @@
 # Changes
 
+## 0.3.0 (2026-12-28)
+
+New:
+
+- After a write, step 6 lists the blocks that still differ from the original: Compare side by
+  side, Accept with a reason (or Withdraw), and missing or failed blocks named without Accept.
+  Accepting a difference keeps it accepted while the content is unchanged; the HTML report
+  marks those no longer valid.
+- `Keep the original` in step 6 keeps a lifted FC or FB as the original in later builds and in
+  the written copy, with its cut sources, callers, backup and a reason; it can put the original
+  back now, and a withdrawn keep has `Undo` while the copy is unchanged.
+- The same keep from the command line is `sclbench keep-original` and
+  `s7daemon-cli keep-original` (with `--dry-run`).
+- The SFC/SFB interface table of STEP 7's Standard Library is chosen at run time: built in when
+  present, else the user's cache, else on Windows made once from the user's STEP 7 library.
+  Without one, system-block calls keep positional names and some SCL blocks that call them are
+  copied. `sclbench sysif build STDLIB [--out FILE]` and `sclbench sysif status` make and
+  inspect it.
+
+Better:
+
+- Step 6's write card names the open project's full path, offers `Make a new copy instead`, and
+  scrolls its confirmation, refusal and failure into view; narrow windows wrap rows without
+  breaking state words.
+- `Take from CPU` and `Update source`: several blocks of one SCL source that depend on each other
+  are updated together when one alone would be refused; option lines no longer leak onto later
+  units; source checks treat array-bound blanks, named symbols and DB member addresses and
+  widths alike; source-only initial values are a take option.
+- A DB source follows its DB text; unsynced edits and untouched units stay; a changed neighbour
+  is proven already stale before an update refuses.
+- Compare STEP 7 and disk shows a block without text neutrally as `no source in STEP 7`;
+  Compare with upload names the upload, counts names, comments and titles alike, and calls the
+  backup the project backup.
+- s7daemon's quick window refreshes a sync state read before showing, says what runs, has one
+  key legend, greys `Create .sclb` without a sync folder, shows settings values in use, sizes
+  the confirm card and gives the merged-source card Confirm/Cancel; its messages say
+  `reconstruct`.
+- Compare with CPU and upload keep window focus on row click, select all with Ctrl+A and allow
+  `/` in Search; status lines wrap and clear per comparison, a new `Show difference` waits
+  behind a running one, `Name M` stays on marked STL blocks, and a failed run names its block
+  and error.
+- Workbench's counters sit in a wrapping status line; the write card puts the next run below the
+  result and the guide scrolls to the bottom; A/B has `Browse...`; backticks are gone and "store"
+  reads "project file".
+- Progress bars are still and the elapsed time updates once a second: no per-frame animation in
+  the window, so writes are much faster on a PC without a graphics card.
+
+Fixed:
+
+- A new copy of a project whose STEP 7 language is not installed (for example a project from a
+  Windows of another language) gets an installed language first before STEP 7 opens it; the
+  original and the user's own copy are left alone.
+- `Take from CPU`: an empty CPU listing is no connection with what to check; an SCL OB is refused
+  before the take; lift refusals are in words; a block only offline says to download or delete
+  it; an `Update source` next step is named only when it applies.
+- s7daemon's classic menu keeps its mnemonics and shows why a row is greyed; Commit drops the
+  last run's line; a cancel during a write's import is remembered and stops before verify.
+- Keep the original: the window's dry run is quiet; an interrupted or lost run says whether the
+  copy changed and names the backup; a changed plan or stored original refuses the old
+  confirmation.
+- Keep the original: a failed run puts back only the files it wrote itself; work saved in the sync
+  folder meanwhile, other commits and staged files stay, and what changed since is named. An
+  interrupted one stops every later write into that copy until it is put in order.
+  A setting s7daemon stored itself (the remembered upload) does not stop it.
+- A project whose blocks cannot be listed refuses a take before any backup or write; a rollback
+  removes a block only when it was proved absent before.
+- A block has either an edit or a kept original, also with two commands at once; a build names both
+  ways out for a file that holds both. A take refuses a block whose original is kept, before
+  anything is written.
+- Edits for the linked `.sclb` are queued on disk before the sync state moves, so a run stopped
+  halfway loses none: `R Record edits in sclbench` records the rest.
+- A compiler option changed only on disk is no longer overwritten without a word, and a replacement
+  that would change the options of another block is refused.
+- Step 6 reads its list and colour again after `Check` and when the window comes back to a changed
+  copy.
+
 ## 0.2.0
 
 New:

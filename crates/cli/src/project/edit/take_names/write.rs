@@ -9,10 +9,10 @@ use super::sync::{
     sync_state, sync_text,
 };
 use super::text;
-use super::{Context, Listed, Request, context, parse_db_name, refuse, store_error};
+use super::{Context, Listed, Request, context, edit_error, parse_db_name, refuse, store_error};
 use crate::exit::Failure;
-use crate::project::core::layout::{Node, layout_equal_text};
 use sclbench_db::{NewEdit, Store};
+use sclbench_mc7::layout::{Node, layout_equal_text};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn find_node<'a>(nodes: &'a [Node], path: &str) -> Option<&'a Node> {
@@ -50,7 +50,7 @@ fn write_sync_only(req: &Request<'_>, ctx: &Context, listed: &Listed) -> Result<
         .ok_or_else(|| Failure::input("no sync file"))?;
     // For sync-only the old text is the file's current text (the text before the names).
     let file_now = sync_text(path).map_err(|e| Failure::input(format!("sync file: {e}")))?;
-    let pending = prepare_sync(path, &file_now, &ctx.text)
+    let pending = prepare_sync(path, req.block, &file_now, &ctx.text)
         .map_err(|e| Failure::input(format!("sync file not written: {e}; nothing written")))?;
     let result = finish_sync(pending);
     let note = match &result {
@@ -228,7 +228,7 @@ fn prepare_pending(
     };
     let old_text =
         sync_text(path).map_err(|e| Failure::input(format!("sync file {e}; nothing written")))?;
-    prepare_sync(path, &old_text, new_text)
+    prepare_sync(path, req.block, &old_text, new_text)
         .map(Some)
         .map_err(|e| Failure::input(format!("sync file not written: {e}; nothing written")))
 }
@@ -398,7 +398,7 @@ pub(super) fn write_run(req: &Request<'_>) -> Result<(), Failure> {
             if let Some(p) = &pending {
                 let _ = std::fs::remove_file(&p.temp);
             }
-            store_error(e)
+            edit_error(req, e)
         })?;
     let sync_result = pending.map(finish_sync);
     finish_write(

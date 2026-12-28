@@ -224,6 +224,7 @@ mod tests {
                 what: "Disk -> STEP 7".into(),
                 started: std::time::Instant::now(),
                 meter: crate::progress::Meter::new(),
+                run: None,
             });
         });
         let c = Conflict {

@@ -18,7 +18,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use sclbench_cli::project::view::Status;
 
 impl Render for Workbench {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         v_flex()
             .size_full()
@@ -29,9 +29,12 @@ impl Render for Workbench {
                 cx.listener(|this, _: &JumpToBlock, window, cx| this.jump_to_block(window, cx)),
             )
             .child(self.render_top(cx))
+            .when(self.guide.mode == Mode::Workbench, |root| {
+                root.child(self.counts_line(cx))
+            })
             .children(self.render_preview_banner(cx))
             .when(self.guide.mode == Mode::Guide, |root| {
-                root.child(self.render_guide(cx))
+                root.child(self.render_guide(window, cx))
             })
             .when(self.guide.mode == Mode::Workbench, |root| {
                 root.child(h_flex().flex_1().min_h_0().child(self.tree.clone()).child(
@@ -118,64 +121,22 @@ impl Workbench {
         if self.guide.mode == Mode::Guide {
             return self.render_guide_top(cx);
         }
-        let danger = cx.theme().danger;
-        let counts = self.reconstruction();
-        let blocks = self.statuses.iter().map(Vec::len).sum();
-        let colors = StatusColors::of_theme(cx);
         self.top_bar(cx)
+            .gap_2()
             .child(self.view_button("view-summary", "Summary", View::Summary, cx))
             .child(self.pipeline_button(cx))
             .child(self.view_button("view-block", "Block", View::Block, cx))
             .child(self.view_button("view-compare", "Compare", View::Compare, cx))
             .child(self.view_button("view-ab", "A/B", View::Ab, cx))
             .when(self.holds_offline(), |bar| bar.child(self.merge_button(cx)))
-            // in a narrow window the path and the legend give way, the buttons stay
+            // the path gives way in a narrow window; the counters are below the bar
             .child(
-                h_flex()
+                div()
                     .flex_1()
                     .min_w_0()
-                    .gap_4()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.project.path.display().to_string()),
-                    )
-                    .when(counts.waiting > 0, |bar| {
-                        bar.child(legend(
-                            Dot::waiting(colors.native),
-                            "lifting",
-                            counts.waiting,
-                        ))
-                    })
-                    .child(legend(
-                        Dot::full(colors.lifted),
-                        "lifted to SCL",
-                        counts.done,
-                    ))
-                    .child(legend(
-                        Dot::full(colors.unsupported),
-                        "SCL, not yet",
-                        counts.not_yet,
-                    ))
-                    .child(legend(Dot::full(colors.native), "STL/LAD/FBD", counts.kept))
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(crate::sys::text::plural(blocks, "block")),
-                    )
-                    .when_some(
-                        self.names
-                            .error
-                            .clone()
-                            .filter(|_| self.names.target.is_none()),
-                        |bar, error| bar.child(div().text_color(danger).child(error)),
-                    ),
+                    .truncate()
+                    .child(self.project.path.display().to_string()),
             )
-            // past the row that gives way: the tabs and the legend do not push it out (it
-            // shrinks itself only when nothing else is left to give)
             .children(crate::sys::daemon::indicator(&self.project.path, cx))
             .when(self.project.keeps_names(), |bar| {
                 bar.child(self.view_button(
@@ -187,6 +148,59 @@ impl Workbench {
                 .child(self.preview_button(cx))
             })
             .child(Self::settings_menu(cx))
+    }
+
+    /// The workbench's counters under the top bar: the whole row wraps rather than cutting a
+    /// word, from 1000 px up.
+    fn counts_line(&self, cx: &mut Context<Self>) -> Div {
+        let counts = self.reconstruction();
+        let blocks = self.statuses.iter().map(Vec::len).sum();
+        let colors = StatusColors::of_theme(cx);
+        let mut line = h_flex()
+            .px_3()
+            .py_1()
+            .gap_4()
+            .flex_wrap()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .when(counts.waiting > 0, |bar| {
+                bar.child(legend(
+                    Dot::waiting(colors.native),
+                    "lifting",
+                    counts.waiting,
+                ))
+            })
+            .child(legend(
+                Dot::full(colors.lifted),
+                "lifted to SCL",
+                counts.done,
+            ))
+            .child(legend(
+                Dot::full(colors.unsupported),
+                "SCL, not yet",
+                counts.not_yet,
+            ))
+            .child(legend(
+                Dot::full(colors.native),
+                "STL, LAD or FBD",
+                counts.kept,
+            ))
+            .child(
+                div()
+                    .flex_none()
+                    .child(crate::sys::text::plural(blocks, "block")),
+            );
+        if let Some(error) = self
+            .names
+            .error
+            .clone()
+            .filter(|_| self.names.target.is_none())
+        {
+            line = line.child(div().text_color(cx.theme().danger).child(error));
+        }
+        line
     }
 
     fn view_button(

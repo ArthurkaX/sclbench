@@ -365,6 +365,9 @@ fn online_compare_with(
         Ok(list) => list,
         Err(why) => return State::NoConnection(why),
     };
+    if s7com::rules::no_cpu_blocks(&list.rows, only) {
+        return State::NoConnection(s7com::rules::NO_CPU_BLOCKS.into());
+    }
     let listed = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let text = crate::step7::online::format_listing(&list, &listed);
     let tsv = std::env::temp_dir()
@@ -743,7 +746,7 @@ pub fn online_block_diff(
         Err(why) => return DiffState::Failed(why),
     };
     crate::progress::phase(crate::progress::Phase::Named("online-scratch"));
-    if let Err(why) = crate::step7::online::prepare_scratch(project_dir, scratch) {
+    if let Err(why) = crate::step7::online::prepare_listed_scratch(project_dir, scratch) {
         return DiffState::Failed(why);
     }
     let setup = ComSetup {
@@ -1239,14 +1242,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn upload_check_blocks_runs_verify_once_with_all_names() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("s7daemon-check-block-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("sclbench");
-        std::fs::write(
+        crate::util::test_script::write_script(
             &script,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
 if [ -e "{dir}/fail" ]; then echo "boom" >&2; exit 2; fi
@@ -1255,9 +1257,7 @@ printf '%s\n' '{{"mode":"reconcile","upload_empty":false,"error":null,"offline_f
                 log = dir.join("args.log").display(),
                 dir = dir.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let project = ProjectRef {
             name: "plant".into(),
             path: Some(dir.join("project").display().to_string()),
@@ -1311,15 +1311,14 @@ printf '%s\n' '{{"mode":"reconcile","upload_empty":false,"error":null,"offline_f
     #[cfg(unix)]
     #[test]
     fn old_unrelated_conflicts_do_not_add_runs_to_the_single_check() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir =
             std::env::temp_dir().join(format!("s7daemon-check-conflicts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("sclbench");
-        std::fs::write(
+        crate::util::test_script::write_script(
             &script,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
 if [ "$1" = "project" ]; then echo "unavailable" >&2; exit 1; fi
@@ -1327,9 +1326,7 @@ printf '%s\n' '{{"mode":"reconcile","upload_empty":false,"error":null,"offline_f
 "#,
                 log = dir.join("args.log").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let project = ProjectRef {
             name: "plant".into(),
             path: Some(dir.join("project").display().to_string()),

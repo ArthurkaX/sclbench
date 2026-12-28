@@ -6,6 +6,8 @@
 //! agree.
 
 use sclbench_awl::{parse_declarations, split_source};
+use sclbench_mc7::db_match::match_trees;
+use sclbench_mc7::layout::{Field, fields, parse_declarations_text};
 use std::collections::BTreeMap;
 
 /// Decoded elementary types of a DB's `BEGIN` assignment paths, upper-cased path → type, as
@@ -18,15 +20,22 @@ pub struct BeginTypes {
 }
 
 impl BeginTypes {
-    fn same(&self, key: &str) -> bool {
+    fn same_paths(&self, cpu_key: &str, project_key: &str) -> bool {
         if self.cpu.is_empty() && self.project.is_empty() {
             return true;
         }
-        match (self.cpu.get(key), self.project.get(key)) {
+        match (self.cpu.get(cpu_key), self.project.get(project_key)) {
             (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
             _ => false,
         }
     }
+}
+
+/// The UDT texts each side refers to, by UDT number: the CPU upload's and the project's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UdtMaps {
+    pub cpu: BTreeMap<u16, String>,
+    pub project: BTreeMap<u16, String>,
 }
 
 /// What the merge did.
@@ -80,6 +89,17 @@ fn text(bytes: &[u8]) -> String {
 /// Merges a CPU DB source (`cpu_source`, from `project stl` on the scratch copy) with the
 /// project's (`project_source`, from `project stl` on the project before the write).
 pub fn merge_db_source(cpu_source: &str, project_source: &str, types: &BeginTypes) -> Merged {
+    merge_db_source_with(cpu_source, project_source, types, &UdtMaps::default())
+}
+
+/// [`merge_db_source`] with the UDT texts each side refers to, so a positional layout is matched
+/// by address and type.
+pub fn merge_db_source_with(
+    cpu_source: &str,
+    project_source: &str,
+    types: &BeginTypes,
+    udts: &UdtMaps,
+) -> Merged {
     let lines: Vec<&str> = cpu_source.lines().collect();
     let prelude_end = lines
         .iter()
@@ -89,10 +109,46 @@ pub fn merge_db_source(cpu_source: &str, project_source: &str, types: &BeginType
         })
         .unwrap_or(lines.len());
     if !has_declarations(&lines[..prelude_end]) && is_udt_db(&lines[..prelude_end]) {
-        return merge_udt_begin(cpu_source, project_source, types);
+        return merge_udt_begin(cpu_source, project_source, types, udts);
     }
     let project = project_members(project_source);
     let actuals = cpu_actuals(cpu_source);
+    let cpu_layout = parse_declarations_text(cpu_source)
+        .ok()
+        .and_then(|p| fields(&p, &udts.cpu).ok());
+    let project_layout = parse_declarations_text(project_source)
+        .ok()
+        .and_then(|p| fields(&p, &udts.project).ok());
+    let cpu_positional = cpu_layout
+        .as_ref()
+        .is_some_and(|fs| fs.iter().any(|f| is_positional_name(&f.name)))
+        || positional_members(cpu_source) > 0;
+    let matched = if cpu_positional {
+        match (&project_layout, &cpu_layout) {
+            (Some(old), Some(new)) => Some(match_trees(old, new, &BTreeMap::new())),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let sure_old: BTreeMap<String, String> = matched
+        .as_ref()
+        .map(|m| {
+            m.sure_pairs
+                .iter()
+                .map(|(new_path, old_path)| (new_path.to_ascii_uppercase(), old_path.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let offer_reason: BTreeMap<String, String> = matched
+        .as_ref()
+        .map(|m| {
+            m.offers
+                .iter()
+                .filter_map(|o| o.reason.clone().map(|r| (o.var.to_ascii_uppercase(), r)))
+                .collect()
+        })
+        .unwrap_or_default();
     let decl_start = lines[..prelude_end].iter().position(|l| is_decl_start(l));
     let (header, declarations) = match decl_start {
         Some(i) => (&lines[..i], &lines[i..prelude_end]),
@@ -141,7 +197,13 @@ pub fn merge_db_source(cpu_source: &str, project_source: &str, types: &BeginType
             continue;
         }
         let ty_key = compact(&parsed.ty);
-        let chosen = match project.get(&key) {
+        let lookup = if cpu_positional && is_positional_name(&parsed.name) {
+            sure_old.get(&key).map(|p| p.to_ascii_uppercase())
+        } else {
+            Some(key.clone())
+        };
+        let found = lookup.as_ref().and_then(|k| project.get(k));
+        let chosen = match found {
             Some(p) if p.ty == ty_key => {
                 kept += 1;
                 kept_values.push((path.clone(), p.initial.clone()));
@@ -150,6 +212,8 @@ pub fn merge_db_source(cpu_source: &str, project_source: &str, types: &BeginType
             other => {
                 if other.is_some() {
                     missing.push(format!("{path} (type does not match)"));
+                } else if let Some(reason) = offer_reason.get(&key) {
+                    missing.push(format!("{path} ({reason})"));
                 } else {
                     missing.push(path.clone());
                 }
@@ -171,6 +235,21 @@ pub fn merge_db_source(cpu_source: &str, project_source: &str, types: &BeginType
         positional,
         has_members,
     }
+}
+
+/// How many declared members of a DB text have the positional names an upload carries.
+pub fn positional_members(text: &str) -> usize {
+    let parsed = match parse_declarations_text(text) {
+        Ok(p) => p,
+        Err(_) => return 0,
+    };
+    fn walk(nodes: &[sclbench_mc7::layout::Node]) -> usize {
+        nodes
+            .iter()
+            .map(|n| usize::from(is_positional_name(&n.name)) + walk(&n.children))
+            .sum()
+    }
+    walk(&parsed.roots)
 }
 
 /// A declaration name STEP 7 gives an upload's member (`STAT0`, `IN3`,
@@ -202,6 +281,72 @@ fn is_udt_db(prelude: &[&str]) -> bool {
     })
 }
 
+fn udt_number(text: &str) -> Option<u16> {
+    text.lines().find_map(|l| {
+        let t = l.trim();
+        let rest = t.strip_prefix("UDT").or_else(|| t.strip_prefix("udt"))?;
+        let rest = rest.trim();
+        rest.split(|c: char| !c.is_ascii_digit())
+            .next()
+            .filter(|d| !d.is_empty())
+            .and_then(|d| d.parse().ok())
+    })
+}
+
+/// A BEGIN assignment path as its layout field path: array indexes dropped, upper case.
+fn layout_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut depth = 0usize;
+    for c in path.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.to_ascii_uppercase()
+}
+
+/// The segments of a BEGIN assignment path, split at dots outside array indexes.
+fn actual_segments(path: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut depth = 0usize;
+    for (i, c) in path.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            '.' if depth == 0 => {
+                out.push(&path[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&path[start..]);
+    out
+}
+
+/// The project's BEGIN path for a CPU path from its sure layout match, renaming every path
+/// segment and keeping each segment's array indexes as written.
+fn remap_actual_path(path: &str, old_layout_path: &str) -> Option<String> {
+    let old_segments: Vec<&str> = old_layout_path.split('.').collect();
+    let segments = actual_segments(path);
+    if segments.len() != old_segments.len() {
+        return None;
+    }
+    let remapped: Vec<String> = segments
+        .iter()
+        .zip(&old_segments)
+        .map(|(segment, old)| {
+            let bracket = segment.find('[').unwrap_or(segment.len());
+            format!("{old}{}", &segment[bracket..])
+        })
+        .collect();
+    Some(remapped.join("."))
+}
+
 /// The `path := value;` assignments of a DB source in order: the paths as written and their
 /// values, trimmed.
 pub(crate) fn ordered_actuals(source: &str) -> Vec<(String, String)> {
@@ -224,11 +369,32 @@ pub(crate) fn ordered_actuals(source: &str) -> Vec<(String, String)> {
 /// CPU's assignments with each path the project also assigns (and whose decoded type agrees)
 /// taking the project's value. Counts as the declaration merge: `kept` members from the
 /// project, the rest in `missing` with the CPU's values.
-fn merge_udt_begin(cpu_source: &str, project_source: &str, types: &BeginTypes) -> Merged {
+fn merge_udt_begin(
+    cpu_source: &str,
+    project_source: &str,
+    types: &BeginTypes,
+    udts: &UdtMaps,
+) -> Merged {
     let project: BTreeMap<String, String> = ordered_actuals(project_source)
         .into_iter()
         .map(|(path, value)| (path.to_ascii_uppercase(), value))
         .collect();
+    let udt_layout = |text: &str, map: &BTreeMap<u16, String>| -> Option<Vec<Field>> {
+        let n = udt_number(text)?;
+        let udt = map.get(&n)?;
+        let parsed = parse_declarations_text(udt).ok()?;
+        fields(&parsed, map).ok()
+    };
+    let old_layout = udt_layout(project_source, &udts.project);
+    let new_layout = udt_layout(cpu_source, &udts.cpu);
+    let sure_old: BTreeMap<String, String> = match (&old_layout, &new_layout) {
+        (Some(old), Some(new)) => match_trees(old, new, &BTreeMap::new())
+            .sure_pairs
+            .into_iter()
+            .map(|(new_path, old_path)| (new_path.to_ascii_uppercase(), old_path))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
     let lines: Vec<&str> = cpu_source.lines().collect();
     let begin = lines
         .iter()
@@ -243,8 +409,21 @@ fn merge_udt_begin(cpu_source: &str, project_source: &str, types: &BeginTypes) -
     let has_members = !actuals.is_empty();
     for (path, cpu_value) in actuals {
         let key = path.to_ascii_uppercase();
-        let chosen = match project.get(&key) {
-            Some(value) if types.same(&key) => {
+        let layout_key = layout_path(&path);
+        let has_positional = actual_segments(&path)
+            .iter()
+            .any(|segment| is_positional_name(segment.split('[').next().unwrap_or(segment)));
+        let mapped = match sure_old.get(&layout_key) {
+            Some(old_path) => remap_actual_path(&path, old_path),
+            None if has_positional => None,
+            None => Some(path.clone()),
+        };
+        let project_key = mapped.as_ref().map(|p| p.to_ascii_uppercase());
+        let found = project_key
+            .as_ref()
+            .and_then(|k| project.get(k).map(|v| (k.clone(), v)));
+        let chosen = match found {
+            Some((pk, value)) if types.same_paths(&key, &pk) => {
                 kept += 1;
                 kept_values.push((path.clone(), Some(value.clone())));
                 value.clone()
@@ -474,7 +653,7 @@ mod tests {
     fn a_global_db_with_no_kept_values_still_merges_its_cpu_members() {
         let cpu = "DATA_BLOCK DB 15\r\n  STRUCT \t\r\n   STAT0 : INT ;\r\n   STAT1 : BOOL ;\r\n  END_STRUCT ;\t\r\nBEGIN\r\nEND_DATA_BLOCK\r\n";
         let project =
-            "DATA_BLOCK DB 15\nSTRUCT\n older : INT := 5;\nEND_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
+            "DATA_BLOCK DB 15\nSTRUCT\n older : DINT := 5;\nEND_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
         let m = merge_db_source(cpu, project, &BeginTypes::default());
         assert_eq!(m.kept, 0);
         assert_eq!(m.missing, ["STAT0", "STAT1"]);
@@ -569,5 +748,119 @@ mod tests {
                 .unwrap_err()
                 .contains("is gone")
         );
+    }
+
+    #[test]
+    fn positional_members_counts_the_uploads_declaration_names() {
+        let text = "DATA_BLOCK DB 1\n  STRUCT\n    STAT0 : INT ;\n    STAT1 : REAL ;\n  END_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
+        assert_eq!(positional_members(text), 2);
+        let named =
+            "DATA_BLOCK DB 1\n  STRUCT\n    a : INT ;\n  END_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
+        assert_eq!(positional_members(named), 0);
+    }
+
+    #[test]
+    fn a_positional_prefix_keeps_project_values_and_an_added_middle_member_keeps_none() {
+        let project = "DATA_BLOCK DB 113\nTITLE =\nVERSION : 0.1\n\n  STRUCT\n   a : INT := 10;\n   b : REAL := 2.5;\n   c : BOOL := TRUE;\n  END_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
+        let added_end = "DATA_BLOCK DB 113\r\nTITLE =\r\nVERSION : 0.1\r\n\r\n  STRUCT\r\n   STAT0 : INT ;\r\n   STAT1 : REAL ;\r\n   STAT2 : BOOL ;\r\n   STAT3 : DINT ;\r\n  END_STRUCT ;\r\nBEGIN\r\nEND_DATA_BLOCK\r\n";
+        let m = merge_db_source(added_end, project, &BeginTypes::default());
+        assert_eq!(m.kept, 3, "{:?}", m.missing);
+        assert_eq!(m.missing, ["STAT3"]);
+        assert!(m.source.contains("STAT0 : INT := 10 ;"), "{}", m.source);
+        assert!(m.source.contains("STAT1 : REAL := 2.5 ;"), "{}", m.source);
+        assert!(m.source.contains("STAT2 : BOOL := TRUE ;"), "{}", m.source);
+
+        let added_middle = "DATA_BLOCK DB 113\r\nTITLE =\r\nVERSION : 0.1\r\n\r\n  STRUCT\r\n   STAT0 : INT ;\r\n   STAT1 : INT ;\r\n   STAT2 : INT ;\r\n   STAT3 : REAL ;\r\n   STAT4 : BOOL ;\r\n  END_STRUCT ;\r\nBEGIN\r\nEND_DATA_BLOCK\r\n";
+        let project2 = "DATA_BLOCK DB 113\nTITLE =\nVERSION : 0.1\n\n  STRUCT\n   a : INT := 10;\n   b : REAL := 2.5;\n   c : BOOL := TRUE;\n  END_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
+        let m = merge_db_source(added_middle, project2, &BeginTypes::default());
+        assert_eq!(
+            m.kept, 0,
+            "a middle insert must not shift values: {}\n{:?}",
+            m.source, m.missing
+        );
+        assert!(!m.source.contains(":= 10"), "{}", m.source);
+        assert!(!m.source.contains(":= 2.5"), "{}", m.source);
+        assert!(!m.source.contains(":= TRUE"), "{}", m.source);
+    }
+
+    fn udt_maps(cpu_udt: &str, project_udt: &str) -> UdtMaps {
+        UdtMaps {
+            cpu: BTreeMap::from([(1001, cpu_udt.to_string())]),
+            project: BTreeMap::from([(1001, project_udt.to_string())]),
+        }
+    }
+
+    #[test]
+    fn a_udt_begin_path_maps_every_segment_of_a_nested_struct() {
+        let cpu_udt = "TYPE UDT 1001\r\nVERSION : 0.1\r\nSTRUCT\r\n STAT0 : STRUCT\r\n  STAT1 : INT ;\r\n  STAT2 : REAL ;\r\n END_STRUCT ;\r\nEND_STRUCT ;\r\nEND_TYPE\r\n";
+        let project_udt = "TYPE UDT 1001\nVERSION : 0.1\nSTRUCT\n outer : STRUCT\n  a : INT ;\n  b : REAL ;\n END_STRUCT ;\nEND_STRUCT ;\nEND_TYPE\n";
+        let cpu = "DATA_BLOCK DB 100\r\nTITLE =\r\nVERSION : 0.0\r\n\r\n UDT 1001\r\nBEGIN\r\n   STAT0.STAT1 := 1;\r\n   STAT0.STAT2 := 2.0;\r\nEND_DATA_BLOCK\r\n";
+        let project = "DATA_BLOCK DB 100\nTITLE =\nVERSION : 0.0\n\n UDT 1001\nBEGIN\n   outer.a := 10;\n   outer.b := 20.0;\nEND_DATA_BLOCK\n";
+        let maps = udt_maps(cpu_udt, project_udt);
+        let m = merge_db_source_with(cpu, project, &BeginTypes::default(), &maps);
+        assert_eq!(m.kept, 2, "{} {:?}", m.source, m.missing);
+        assert!(m.missing.is_empty(), "{:?}", m.missing);
+        assert!(m.source.contains("   STAT0.STAT1 := 10;"), "{}", m.source);
+        assert!(m.source.contains("   STAT0.STAT2 := 20.0;"), "{}", m.source);
+
+        let mut types = BeginTypes::default();
+        types.cpu.insert("STAT0.STAT1".into(), "Int".into());
+        types.cpu.insert("STAT0.STAT2".into(), "Real".into());
+        types.project.insert("OUTER.A".into(), "DInt".into());
+        types.project.insert("OUTER.B".into(), "Real".into());
+        let m = merge_db_source_with(cpu, project, &types, &maps);
+        assert_eq!(m.kept, 1, "{} {:?}", m.source, m.missing);
+        assert!(
+            m.missing
+                .contains(&"STAT0.STAT1 (type does not match)".into()),
+            "{:?}",
+            m.missing
+        );
+        assert!(m.source.contains("   STAT0.STAT1 := 1;"), "{}", m.source);
+        assert!(m.source.contains("   STAT0.STAT2 := 20.0;"), "{}", m.source);
+    }
+
+    #[test]
+    fn a_udt_begin_path_maps_an_array_of_struct_keeping_each_segments_indexes() {
+        let cpu_udt = "TYPE UDT 1001\r\nVERSION : 0.1\r\nSTRUCT\r\n STAT0 : ARRAY [0 .. 1] OF STRUCT\r\n  STAT1 : INT ;\r\n END_STRUCT ;\r\nEND_STRUCT ;\r\nEND_TYPE\r\n";
+        let project_udt = "TYPE UDT 1001\nVERSION : 0.1\nSTRUCT\n rows : ARRAY [0 .. 1] OF STRUCT\n  value : INT ;\n END_STRUCT ;\nEND_STRUCT ;\nEND_TYPE\n";
+        let cpu = "DATA_BLOCK DB 100\r\nTITLE =\r\nVERSION : 0.0\r\n\r\n UDT 1001\r\nBEGIN\r\n   STAT0[0].STAT1 := 1;\r\n   STAT0[1].STAT1 := 2;\r\nEND_DATA_BLOCK\r\n";
+        let project = "DATA_BLOCK DB 100\nTITLE =\nVERSION : 0.0\n\n UDT 1001\nBEGIN\n   rows[0].value := 10;\n   rows[1].value := 20;\nEND_DATA_BLOCK\n";
+        let m = merge_db_source_with(
+            cpu,
+            project,
+            &BeginTypes::default(),
+            &udt_maps(cpu_udt, project_udt),
+        );
+        assert_eq!(m.kept, 2, "{} {:?}", m.source, m.missing);
+        assert!(m.missing.is_empty(), "{:?}", m.missing);
+        assert!(
+            m.source.contains("   STAT0[0].STAT1 := 10;"),
+            "{}",
+            m.source
+        );
+        assert!(
+            m.source.contains("   STAT0[1].STAT1 := 20;"),
+            "{}",
+            m.source
+        );
+    }
+
+    #[test]
+    fn an_unsure_udt_parent_keeps_no_begin_value() {
+        let cpu_udt = "TYPE UDT 1001\r\nVERSION : 0.1\r\nSTRUCT\r\n STAT0 : WORD ;\r\n STAT1 : STRUCT\r\n  STAT2 : INT ;\r\n END_STRUCT ;\r\nEND_STRUCT ;\r\nEND_TYPE\r\n";
+        let project_udt = "TYPE UDT 1001\nVERSION : 0.1\nSTRUCT\n a : INT ;\n outer : STRUCT\n  x : INT ;\n END_STRUCT ;\nEND_STRUCT ;\nEND_TYPE\n";
+        let cpu = "DATA_BLOCK DB 100\r\nTITLE =\r\nVERSION : 0.0\r\n\r\n UDT 1001\r\nBEGIN\r\n   STAT1.STAT2 := 5;\r\nEND_DATA_BLOCK\r\n";
+        let project = "DATA_BLOCK DB 100\nTITLE =\nVERSION : 0.0\n\n UDT 1001\nBEGIN\n   outer.x := 50;\nEND_DATA_BLOCK\n";
+        let m = merge_db_source_with(
+            cpu,
+            project,
+            &BeginTypes::default(),
+            &udt_maps(cpu_udt, project_udt),
+        );
+        assert_eq!(m.kept, 0, "{} {:?}", m.source, m.missing);
+        assert_eq!(m.missing, ["STAT1.STAT2"]);
+        assert!(m.source.contains("   STAT1.STAT2 := 5;"), "{}", m.source);
+        assert!(!m.source.contains(":= 50"), "{}", m.source);
     }
 }

@@ -82,7 +82,7 @@ pub(crate) fn task_text(store: &Path, dir: &Path, cli: &Path) -> String {
          \n\
          The project is the read-only folder \"{dir}\". Read its files; do not edit them.\n\
          - \"{index}\" says what lies where, how many variables of each block are still unnamed, and the order to work in (blocks called by others first).\n\
-         - \"{blocks}\" holds each block as SCL (or STL when it was not reconstructed). A variable still called IN0, STAT3 and the like has no name yet: those are yours.\n\
+         - \"{blocks}\" holds each block as SCL (or STL when it was not reconstructed). A variable still called IN0, STAT3 and the like has no name yet: those are yours. A member of a nested STRUCT is named by its full dotted path, for example STAT1 inside STAT0 is \"STAT0.STAT1\".\n\
          - \"{calls}\" lists who calls each block and with which actual parameters: the best evidence for a parameter's name.\n\
          - \"{db}\", \"{udt}\", \"{symbols}\" and \"{io}\" hold data blocks, types, the symbols and the IO list.\n\
          \n\
@@ -144,6 +144,7 @@ mod tests {
             "--dry-run",
             "NAMES.json in your own working folder",
             "\"var\": \"STAT3\"",
+            "STAT1 inside STAT0 is \"STAT0.STAT1\"",
         ] {
             assert!(text.contains(part), "{part}\n{text}");
         }

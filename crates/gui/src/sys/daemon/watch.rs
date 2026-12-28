@@ -103,6 +103,18 @@ pub fn call(connector: &dyn Connector, me: &Hello, op: Op) -> Result<Reply, Stri
     client.call(op).map_err(|e| e.to_string())
 }
 
+/// One request bounded in its connect and I/O (a fresh probe): the answer, or why not.
+pub fn call_within(
+    connector: &dyn Connector,
+    me: &Hello,
+    op: Op,
+    limit: std::time::Duration,
+) -> Result<Reply, String> {
+    let mut client =
+        Client::connect_within(connector, me.clone(), limit).map_err(|e| e.to_string())?;
+    client.call(op).map_err(|e| e.to_string())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

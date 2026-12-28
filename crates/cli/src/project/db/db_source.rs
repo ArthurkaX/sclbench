@@ -569,11 +569,13 @@ pub fn diff_text(
     code: &Subblock,
     instances: &InstanceNames,
     without_initial: bool,
+    had_stored_text: bool,
 ) -> (String, bool) {
     let origin = sclbench_mc7::db_origin(&code.interface);
     let declared = declaration_text(b);
-    let has_initials =
-        matches!(origin, Some(DbOrigin::Global | DbOrigin::Udt(_))) && declared.is_some();
+    let has_initials = had_stored_text
+        && matches!(origin, Some(DbOrigin::Global | DbOrigin::Udt(_)))
+        && declared.is_some();
     let roots = instances.of_db(b.number, &code.interface);
     let mut lines = vec![format!("DATA_BLOCK DB {}", b.number)];
     lines.extend(header_lines(b));
@@ -586,7 +588,7 @@ pub fn diff_text(
     }
     let structure = if let Some(text) = declared.as_deref() {
         let stored = stored_lines(text);
-        if without_initial {
+        if without_initial || !had_stored_text {
             Some(without_initial_values(stored))
         } else if matches!(origin, Some(DbOrigin::Global | DbOrigin::Udt(_))) {
             Some(stored)

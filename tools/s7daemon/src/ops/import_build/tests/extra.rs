@@ -482,6 +482,48 @@ fn a_single_compiled_empty_body_fails_and_a_declaration_only_source_stays_ok() {
     }
 }
 
+/// A kept block is copied in the build output with no source file and no
+/// source line in the order: a compiled batch holds only the other source.
+#[test]
+fn a_kept_block_copy_is_not_in_a_compiled_batch() {
+    let order = "FC7\tcopy\r\nFB5\tfb5.scl\r\nFC6\tfc6.scl\r\n";
+    let files = [
+        (
+            "fb5.scl",
+            "FUNCTION_BLOCK FB 5\r\nBEGIN\r\nEND_FUNCTION_BLOCK\r\n",
+        ),
+        (
+            "fc6.scl",
+            "FUNCTION FC 6 : VOID\r\nBEGIN\r\nEND_FUNCTION\r\n",
+        ),
+    ];
+    let mut b = Build::new("kept-batch", order, &files);
+    let mut s7 = Studio::new(&["FC7", "FB5", "FC6"]);
+    b.original(&mut s7, &["FC7"]);
+    let ran = b.run(&mut s7);
+    assert_eq!(ran.report.exit_code(), 0, "{:#?}", ran.log);
+    let batch = std::fs::read_to_string(b.req.build.join("batch/batch001.scl")).unwrap();
+    assert!(!batch.contains("FC 7") && !batch.contains("FC7"), "{batch}");
+    assert!(batch.contains("FB 5") && batch.contains("FC 6"), "{batch}");
+    assert_eq!(
+        s7.calls
+            .iter()
+            .filter(|c| c.starts_with("compile "))
+            .count(),
+        1,
+        "{:?}",
+        s7.calls
+    );
+    assert_eq!(
+        ran.blocks(),
+        triples(&[
+            ("FC7", "copy", "kept"),
+            ("FB5", "source", "compiled"),
+            ("FC6", "source", "compiled")
+        ])
+    );
+}
+
 #[test]
 fn a_generate_block_with_declarations_is_not_asked_and_does_not_fail_its_batch() {
     let order = "FC2\tgenerate\r\nFC6\tFC6.awl\r\n";

@@ -5,8 +5,10 @@ use crate::desktop::menu::Command;
 pub use crate::desktop::online_diff::RestoreUpdate;
 use crate::desktop::online_diff::{DiffState, State};
 use crate::desktop::quick::{Page, Settings};
+use crate::ops::state::Showing;
 use crate::progress::Live;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use windows_sys::Win32::Foundation::{FILETIME, HWND, SYSTEMTIME};
 use windows_sys::Win32::System::SystemInformation::{
@@ -29,6 +31,8 @@ pub(crate) const WM_ONLINE_CLOSE: u32 = WM_APP + 9;
 pub(crate) const WM_ONLINE_RESTORE: u32 = WM_APP + 10;
 /// The upload comparison's "Change…" button chose another upload project folder.
 pub(crate) const WM_ONLINE_UPLOAD: u32 = WM_APP + 11;
+/// The quick window's failure line was dismissed (Esc): forget the last run's error.
+pub(crate) const WM_DISMISS: u32 = WM_APP + 12;
 
 /// One block's "Show difference" request, posted from the window to the tray thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +52,8 @@ pub struct RestoreAsk {
     pub keep_startup: bool,
     /// Refresh the block's AWL source too (the confirmation's checkbox).
     pub update_source: bool,
+    /// Update only the block's source (R on an equal row with a stale source).
+    pub source_only: bool,
     /// Only read the merge the write would compile (nothing written): the confirmation's
     /// counts and warnings.
     pub preview: bool,
@@ -129,16 +135,36 @@ pub struct Variant {
 /// The tray's window, for `choose` from another thread.
 pub(crate) static TRAY: AtomicUsize = AtomicUsize::new(0);
 
-/// The quick window shows: a sync folder's state read in the background fills it in place.
-static SHOWING: AtomicBool = AtomicBool::new(false);
+/// The quick window shows: a sync folder's state read in the background or a run that ended
+/// fills it in place, and one that finished before the window showed refreshes it then.
+static SHOWING: Mutex<Showing> = Mutex::new(Showing::new());
 
 /// The quick window was shown (`true`) or hidden.
 pub fn showing(shown: bool) {
-    SHOWING.store(shown, Ordering::Release);
+    let ask = SHOWING
+        .lock()
+        .map(|mut s| s.set_visible(shown))
+        .unwrap_or(false);
+    if ask {
+        refresh();
+    }
 }
 
 pub(crate) fn is_showing() -> bool {
-    SHOWING.load(Ordering::Acquire)
+    SHOWING.lock().map(|s| s.visible()).unwrap_or(false)
+}
+
+/// Something changed the model: `true` when the quick window shows (refresh now), else it is
+/// refreshed once it shows.
+pub(crate) fn changed() -> bool {
+    SHOWING.lock().map(|mut s| s.changed()).unwrap_or(false)
+}
+
+/// A model went to the quick window: it holds what was stored before.
+pub(crate) fn sent() {
+    if let Ok(mut s) = SHOWING.lock() {
+        s.sent();
+    }
 }
 
 /// Runs a command chosen in the quick window (from any thread): the same code the Win32 menu runs,
@@ -177,6 +203,12 @@ pub fn choose_upload(command: Command, choice: &str) -> bool {
         unsafe { drop(Box::from_raw(text)) };
         false
     }
+}
+
+/// Forget the last run's error (Esc on the quick window's failure line, from its thread).
+pub fn dismiss_result() -> bool {
+    let hwnd = TRAY.load(Ordering::Acquire) as HWND;
+    !hwnd.is_null() && unsafe { PostMessageW(hwnd, WM_DISMISS, 0, 0) } != 0
 }
 
 /// Asks the tray for the model again, for the window showing (from any thread).
@@ -228,11 +260,17 @@ pub fn show_online_diff(block: &str, offline: bool, ignore_label_names: bool) ->
 
 /// Asks the tray to take one block from the CPU (the "Take from CPU" button / R in the
 /// online-diff window): the block and flag go to the tray thread on the posted message.
-pub fn restore_online(block: &str, keep_startup: bool, update_source: bool) -> bool {
+pub fn restore_online(
+    block: &str,
+    keep_startup: bool,
+    update_source: bool,
+    source_only: bool,
+) -> bool {
     post_restore(RestoreAsk {
         block: block.to_string(),
         keep_startup,
         update_source,
+        source_only,
         preview: false,
         name: false,
         take: None,
@@ -246,6 +284,7 @@ pub fn preview_online(block: &str) -> bool {
         block: block.to_string(),
         keep_startup: true,
         update_source: false,
+        source_only: false,
         preview: true,
         name: false,
         take: None,
@@ -260,6 +299,7 @@ pub fn name_online(block: &str) -> bool {
         block: block.to_string(),
         keep_startup: false,
         update_source: false,
+        source_only: false,
         preview: false,
         name: true,
         take: None,
@@ -272,6 +312,7 @@ pub fn take_names_online(block: &str, selected: Vec<String>, expect: String) -> 
         block: block.to_string(),
         keep_startup: false,
         update_source: false,
+        source_only: false,
         preview: false,
         name: false,
         take: Some(crate::desktop::online_diff::TakeSelection { selected, expect }),

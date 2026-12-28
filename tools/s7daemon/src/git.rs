@@ -199,23 +199,22 @@ impl Git {
         Ok(files)
     }
 
-    /// A new commit on `reference` whose tree is the ref's old tree with `set` written and `remove`
-    /// taken away (paths with `/`); its parent the old commit. Through a scratch index, so the
-    /// user's index and working tree stay as they are.
-    pub fn update_ref_tree(
+    /// Commits `set`/`remove` with the given parent through a scratch index and returns the
+    /// commit; `daemon` uses s7daemon's identity for refs it owns, otherwise git's user identity.
+    fn make_commit(
         &self,
-        reference: &str,
         scratch: &Path,
+        old: Option<&str>,
         set: &[(String, Vec<u8>)],
         remove: &[String],
         message: &str,
+        daemon: bool,
     ) -> Result<String, String> {
         std::fs::create_dir_all(scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
         let index = scratch.join("index");
         let index_s = index.display().to_string();
         let env = [("GIT_INDEX_FILE", index_s.as_str())];
-        let old = self.resolve(reference);
-        match &old {
+        match old {
             Some(c) => self.run_with(&["read-tree", c], &env, None)?,
             None => self.run_with(&["read-tree", "--empty"], &env, None)?,
         };
@@ -265,13 +264,139 @@ impl Git {
             ("GIT_COMMITTER_NAME", NAME),
             ("GIT_COMMITTER_EMAIL", EMAIL),
         ];
-        let mut args = vec!["commit-tree", tree.as_str(), "-m", message];
-        if let Some(c) = &old {
-            args.extend(["-p", c.as_str()]);
+        let mut args: Vec<String> = if daemon { Vec::new() } else { self.identity() };
+        args.extend([
+            "commit-tree".into(),
+            tree.clone(),
+            "-m".into(),
+            message.into(),
+        ]);
+        if let Some(c) = old {
+            args.extend(["-p".into(), c.into()]);
         }
-        let commit = self.run_with(&args, &ident, None)?.trim().to_string();
-        self.run(&["update-ref", reference, &commit])?;
-        let _ = std::fs::remove_file(&index);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let commit = self
+            .run_with(&refs, if daemon { &ident } else { &[] }, None)?
+            .trim()
+            .to_string();
         Ok(commit)
+    }
+
+    /// A new commit on `reference` whose tree is the ref's old tree with `set` written and `remove`
+    /// taken away (paths with `/`); its parent the old commit. Through a scratch index, so the
+    /// user's index and working tree stay as they are.
+    pub fn update_ref_tree(
+        &self,
+        reference: &str,
+        scratch: &Path,
+        set: &[(String, Vec<u8>)],
+        remove: &[String],
+        message: &str,
+    ) -> Result<String, String> {
+        let (old, commit) = self.prepare_ref_tree(reference, scratch, set, remove, message)?;
+        self.update_ref_to(reference, &commit, old.as_deref())?;
+        Ok(commit)
+    }
+
+    /// The commit [`update_ref_tree`] would make, without moving `reference` yet.
+    pub fn prepare_ref_tree(
+        &self,
+        reference: &str,
+        scratch: &Path,
+        set: &[(String, Vec<u8>)],
+        remove: &[String],
+        message: &str,
+    ) -> Result<(Option<String>, String), String> {
+        let old = self.resolve(reference);
+        let commit = self.make_commit(scratch, old.as_deref(), set, remove, message, true)?;
+        let _ = std::fs::remove_file(scratch.join("index"));
+        Ok((old, commit))
+    }
+
+    /// Moves `reference` to `commit` only when it still holds `old`.
+    pub fn update_ref_to(
+        &self,
+        reference: &str,
+        commit: &str,
+        old: Option<&str>,
+    ) -> Result<(), String> {
+        match old {
+            Some(o) => self.run(&["update-ref", reference, commit, o]).map(drop),
+            None => self.run(&["update-ref", reference, commit]).map(drop),
+        }
+    }
+
+    /// A new commit on HEAD with only `paths` staged as `git add -A` would stage them (so
+    /// line-ending filters and `.gitattributes` apply, as for the user's own commits); the
+    /// user's index and other working tree files stay untouched. `None` when `paths` is empty.
+    pub fn commit_paths(
+        &self,
+        scratch: &Path,
+        paths: &[String],
+        message: &str,
+    ) -> Result<Option<String>, String> {
+        // `git add` fails as a whole on a path neither on disk nor in HEAD: nothing to stage there
+        let old = self.resolve("HEAD");
+        let paths: Vec<&String> = paths
+            .iter()
+            .filter(|p| {
+                let held = |c: &String| self.run(&["cat-file", "-e", &format!("{c}:{p}")]).is_ok();
+                self.dir.join(p).exists() || old.as_ref().is_some_and(held)
+            })
+            .collect();
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        std::fs::create_dir_all(scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+        let index = scratch.join("index");
+        let index_s = index.display().to_string();
+        let env = [("GIT_INDEX_FILE", index_s.as_str())];
+        match &old {
+            Some(c) => self.run_with(&["read-tree", c], &env, None)?,
+            None => self.run_with(&["read-tree", "--empty"], &env, None)?,
+        };
+        let mut args: Vec<String> = vec![
+            "--literal-pathspecs".into(),
+            "add".into(),
+            "-A".into(),
+            "--".into(),
+        ];
+        args.extend(paths.into_iter().cloned());
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run_with(&refs, &env, None)?;
+        let tree = self
+            .run_with(&["write-tree"], &env, None)?
+            .trim()
+            .to_string();
+        let mut args: Vec<String> = self.identity();
+        args.extend(["commit-tree".into(), tree, "-m".into(), message.into()]);
+        if let Some(c) = old.as_deref() {
+            args.extend(["-p".into(), c.into()]);
+        }
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let commit = self.run_with(&refs, &[], None)?.trim().to_string();
+        match &old {
+            Some(o) => self.run(&["update-ref", "HEAD", &commit, o])?,
+            None => self.run(&["update-ref", "HEAD", &commit])?,
+        };
+        let _ = std::fs::remove_file(index);
+        Ok(Some(commit))
+    }
+
+    /// Sets the index entries of `paths` to `commit`, leaving their working tree files and all
+    /// other index entries alone.
+    pub fn reset_paths(&self, commit: &str, paths: &[String]) -> Result<(), String> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec![
+            "reset".to_string(),
+            "-q".to_string(),
+            commit.to_string(),
+            "--".to_string(),
+        ];
+        args.extend(paths.iter().cloned());
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run(&refs).map(drop)
     }
 }

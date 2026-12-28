@@ -343,6 +343,8 @@ impl Linked {
 pub struct Busy {
     /// A run in progress (one at a time).
     pub running: Option<String>,
+    /// Its id in the channel (a write or a keep), when it has one.
+    pub running_id: Option<String>,
     /// Seconds since it started, for the header (a long first export looks like nothing happens).
     pub running_s: u64,
     /// SIMATIC Manager shows a modal dialog.
@@ -361,12 +363,16 @@ pub struct Busy {
 }
 
 /// The last finished run, shown in the quick window after its progress line (`ok: ...` or
-/// `failed: ...` with the report's first line).
+/// `failed: ...` with the report's first line); a failed run stays until the next run or Esc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunResult {
     pub what: String,
     pub ok: bool,
     pub text: String,
+    /// The project the run was of (`ProjectRef::key`), so only its page shows the failure.
+    pub project: Option<String>,
+    /// The text report a click or Enter on the failure line opens.
+    pub open: Option<String>,
 }
 
 impl RunResult {
@@ -412,10 +418,7 @@ pub fn unavailable(action: Action, info: &ProjectInfo, busy: &Busy) -> Option<St
         if info.project.path.is_none() {
             return Some("the window title gave no project folder".into());
         }
-        return busy
-            .running
-            .as_ref()
-            .map(|what| format!("wait: {what} is running"));
+        return busy.running.as_ref().map(|_| "wait: busy".to_string());
     }
     if action == Action::OpenSclbench {
         // the GUI opens the linked `.sclb`, else the project folder: no sync folder needed
@@ -430,8 +433,8 @@ pub fn unavailable(action: Action, info: &ProjectInfo, busy: &Busy) -> Option<St
     if matches!(action, Action::OpenGit | Action::OpenSync) {
         return None;
     }
-    if let Some(what) = &busy.running {
-        return Some(format!("wait: {what} is running"));
+    if busy.running.is_some() {
+        return Some("wait: busy".into());
     }
     if action == Action::RecordEdits {
         let waiting = info.sclbench.as_ref().is_some_and(|l| l.pending > 0);
@@ -461,9 +464,28 @@ pub fn branch_unavailable(info: &ProjectInfo, busy: &Busy) -> Option<String> {
     } else if info.branch.is_empty() {
         Some("no git folder yet: 2 creates it".into())
     } else {
-        busy.running
-            .as_ref()
-            .map(|what| format!("wait: {what} is running"))
+        busy.running.as_ref().map(|_| "wait: busy".to_string())
+    }
+}
+
+/// Why `U Compare with upload…` cannot run now: it needs a project folder and a sync folder
+/// (where `upload =` is remembered), and no run going on.
+pub fn upload_unavailable(info: &ProjectInfo, busy: &Busy) -> Option<String> {
+    if info.project.path.is_none() {
+        return Some("the window title gave no project folder".into());
+    }
+    if info.sync.is_none() {
+        return Some("no sync folder".into());
+    }
+    busy.running.as_ref().map(|_| "wait: busy".to_string())
+}
+
+/// The Win32 menu's text of an entry: a greyed row carries its reason, as the quick window's
+/// row shows it in place of the hint.
+pub fn classic_text(line: &MenuLine) -> String {
+    match (&line.enabled, &line.reason) {
+        (Some(false), Some(reason)) => format!("{} — {reason}", line.text),
+        _ => line.text.clone(),
     }
 }
 
@@ -636,6 +658,14 @@ fn entries(i: usize, info: &ProjectInfo, busy: &Busy, numbered: bool) -> Vec<Ite
         n_label(numbered, '6', Action::OnlineCompare.title()),
         Action::OnlineCompare,
     ));
+    let upload_reason = upload_unavailable(info, busy);
+    out.push(Item::Entry {
+        text: n_label(numbered, 'U', "Compare with upload…"),
+        command: Command::CompareUpload(i),
+        enabled: upload_reason.is_none(),
+        reason: upload_reason,
+        project: Some(info.project.name.clone()),
+    });
     out.push(entry(
         n_label(numbered, '9', Action::OpenSclbench.title()),
         Action::OpenSclbench,
@@ -1121,10 +1151,7 @@ mod tests {
         let rows = wire(&build(&ps, Some(1), &busy, true));
         let two = row(&rows, "2");
         assert_eq!(two.enabled, Some(false));
-        assert_eq!(
-            two.reason.as_deref(),
-            Some("wait: Compare of plant is running")
-        );
+        assert_eq!(two.reason.as_deref(), Some("wait: busy"));
         assert_eq!(two.text, "&2  STEP 7 -> Disk (blocks, sources, symbols)");
 
         let tray_items = tray(Some(("window", Some("Alt+Q"))));
@@ -1229,6 +1256,7 @@ mod tests {
             None,
             &Busy {
                 running: Some("Compare of p".into()),
+                running_id: None,
                 running_s: 7,
                 manager: false,
                 silent: false,
@@ -1262,6 +1290,7 @@ mod tests {
             None,
             &Busy {
                 running: Some("Compare of p".into()),
+                running_id: None,
                 running_s: 7,
                 silent: true,
                 ..Busy::default()
@@ -1290,5 +1319,40 @@ mod tests {
             m[1],
             Item::Note("The window title gave no project folder: no sync folder".into())
         );
+    }
+    #[test]
+    fn classic_menu_has_compare_with_upload_and_greyed_rows_say_why() {
+        let ps = [info("p", Some(r"C:\p"), 0)];
+        let items = build(&ps, None, &Busy::default(), true);
+        let line = wire(&items)
+            .into_iter()
+            .find(|l| l.key.as_deref() == Some("U"))
+            .expect("U in the classic menu");
+        assert_eq!(
+            line.id.and_then(Command::from_id),
+            Some(Command::CompareUpload(0))
+        );
+        assert_eq!(line.enabled, Some(true));
+        assert_eq!(line.text, "&U  Compare with upload…");
+        // greyed rows carry the reason in the Win32 menu, as the quick window shows it
+        let busy = Busy {
+            running: Some("Import of p".into()),
+            running_s: 1,
+            ..Busy::default()
+        };
+        let items = build(&ps, None, &busy, true);
+        let lines = wire(&items);
+        let u = lines
+            .iter()
+            .find(|l| l.key.as_deref() == Some("U"))
+            .unwrap();
+        assert_eq!(u.enabled, Some(false));
+        assert_eq!(classic_text(u), "&U  Compare with upload… — wait: busy");
+        // the project submenu keeps its own mnemonic, no double escape
+        let other = lines
+            .iter()
+            .find(|l| l.kind == MenuKind::Submenu && l.text.contains("More"))
+            .unwrap();
+        assert_eq!(other.text, "&0  More");
     }
 }

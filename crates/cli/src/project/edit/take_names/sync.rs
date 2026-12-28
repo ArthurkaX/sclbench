@@ -21,6 +21,53 @@ fn sync_bytes(text: &str) -> Result<Vec<u8>, String> {
     Ok(crate::text::ansi(&crlf).0)
 }
 
+/// The byte span (start of the gap before it to its end) of the unit `block` names in a
+/// multi-block source.
+fn unit_span(text: &str, block: &str) -> Option<(usize, usize)> {
+    let split = sclbench_awl::split_source(text.as_bytes());
+    if split.units.len() <= 1 {
+        return None;
+    }
+    let empty = std::collections::BTreeMap::new();
+    split
+        .units
+        .iter()
+        .zip(&split.gaps)
+        .find_map(|(unit, (from, _))| {
+            let ident = crate::text::text(&unit.identifier, "windows-1251");
+            sclbench_awl::unit_block_name(&ident, &empty)
+                .is_some_and(|n| n.eq_ignore_ascii_case(block))
+                .then_some((*from, unit.byte_end))
+        })
+}
+
+/// The block's piece of a sync file: the whole file when it holds one block, else the unit's
+/// own span as the sync's parts rule gives it.
+fn block_piece(text: &str, block: &str) -> Option<String> {
+    let split = sclbench_awl::split_source(text.as_bytes());
+    if split.units.len() <= 1 {
+        return Some(text.to_string());
+    }
+    let (start, end) = unit_span(text, block)?;
+    Some(text[start..end].to_string())
+}
+
+/// A sync file holding several blocks keeps the others: `new_text` replaces only `block`'s
+/// piece.
+fn with_block(old_text: &str, block: &str, new_text: &str) -> Result<String, String> {
+    let split = sclbench_awl::split_source(old_text.as_bytes());
+    if split.units.len() <= 1 {
+        return Ok(new_text.to_string());
+    }
+    let (start, end) = unit_span(old_text, block)
+        .ok_or_else(|| format!("the sync file holds several blocks and none is {block}"))?;
+    let mut out = String::with_capacity(old_text.len() + new_text.len());
+    out.push_str(&old_text[..start]);
+    out.push_str(new_text);
+    out.push_str(&old_text[end..]);
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SyncState {
     None,
@@ -61,22 +108,24 @@ pub(super) fn sync_state(req: &Request<'_>, ctx: &Context) -> SyncState {
         Ok(text) => text,
         Err(why) => return SyncState::Missing(why),
     };
-    if current == ctx.text {
+    let piece = match block_piece(&current, req.block) {
+        Some(piece) => piece,
+        None => {
+            return SyncState::Mismatch(format!(
+                "the sync file {} holds several blocks and none is {}",
+                path.display(),
+                req.block
+            ));
+        }
+    };
+    if piece == ctx.text {
         return SyncState::Match;
-    }
-    if sclbench_awl::split_source(current.as_bytes()).units.len() > 1 {
-        return SyncState::Mismatch(format!(
-            "the sync file {} holds several blocks, not only {}'s source: take-names updates \
-             only a file holding this block alone",
-            path.display(),
-            req.block
-        ));
     }
     let mismatch = || {
         SyncState::Mismatch(format!(
             "the sync file {} does not hold the block text in force: {}",
             path.display(),
-            describe_file_holds(&current, ctx)
+            describe_file_holds(&piece, ctx)
         ))
     };
     let Some(force_id) = ctx.force_id else {
@@ -93,7 +142,7 @@ pub(super) fn sync_state(req: &Request<'_>, ctx: &Context) -> SyncState {
         .text
         .clone()
         .unwrap_or_else(|| previous.base.clone());
-    if current != previous_text {
+    if piece != previous_text {
         return mismatch();
     }
     SyncState::Candidate {
@@ -154,10 +203,12 @@ pub(super) struct PendingSync {
 
 pub(super) fn prepare_sync(
     path: &Path,
+    block: &str,
     old_text: &str,
     new_text: &str,
 ) -> Result<PendingSync, String> {
-    let bytes = sync_bytes(new_text)?;
+    let full = with_block(old_text, block, new_text)?;
+    let bytes = sync_bytes(&full)?;
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("sync");
     let temp = dir.join(format!(".{name}.takenames-{}.tmp", std::process::id()));
@@ -208,7 +259,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("db1.scl");
         std::fs::write(&target, "old text\n").unwrap();
-        let pending = prepare_sync(&target, "old text\n", "new text\n").unwrap();
+        let pending = prepare_sync(&target, "DB1", "old text\n", "new text\n").unwrap();
         let temp = pending.temp.clone();
         assert!(temp.is_file());
         std::fs::write(&target, "changed meanwhile\n").unwrap();
@@ -219,6 +270,31 @@ mod tests {
             std::fs::read_to_string(&target).unwrap(),
             "changed meanwhile\n"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_multi_block_sync_file_keeps_the_other_blocks_and_its_own_block_piece_matches() {
+        let old = "DATA_BLOCK DB 1\n  STRUCT\n    STAT0 : INT ;\n  END_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n\nDATA_BLOCK DB 2\n  STRUCT\n    b : REAL ;\n  END_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
+        let new =
+            "DATA_BLOCK DB 1\n  STRUCT\n    a : INT ;\n  END_STRUCT ;\nBEGIN\nEND_DATA_BLOCK\n";
+        let piece = block_piece(old, "DB1").unwrap();
+        assert!(piece.contains("STAT0"));
+        assert!(!piece.contains("DB 2"));
+        assert!(block_piece(old, "DB9").is_none());
+        let dir =
+            std::env::temp_dir().join(format!("take-names-sync-multi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("batch.scl");
+        std::fs::write(&target, old).unwrap();
+        let pending = prepare_sync(&target, "DB1", old, new).unwrap();
+        finish_sync(pending).unwrap();
+        let got = std::fs::read_to_string(&target).unwrap();
+        assert!(got.contains("a : INT"), "{got}");
+        assert!(got.contains("b : REAL"), "{got}");
+        assert!(got.contains("DATA_BLOCK DB 2"), "{got}");
+        assert!(!got.contains("STAT0"), "{got}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

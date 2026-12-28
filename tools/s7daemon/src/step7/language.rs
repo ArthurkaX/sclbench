@@ -167,7 +167,7 @@ fn record_spans(bytes: &[u8]) -> Vec<(usize, usize)> {
 
 /// Whether [`fix_copy`] would change `folder`'s `Global\Language`: the file exists, parses,
 /// and starts with a language STEP 7 has not installed. The folder is only read.
-pub(super) fn needs_fix(folder: &Path) -> Result<bool, String> {
+pub(crate) fn needs_fix(folder: &Path) -> Result<bool, String> {
     let path = folder.join("Global").join("Language");
     if !path.is_file() {
         return Ok(false);
@@ -185,7 +185,7 @@ pub(super) fn needs_fix(folder: &Path) -> Result<bool, String> {
 /// parses, and starts with one STEP 7 has not installed: a later installed record is moved
 /// first, or an installed record is put before the existing ones. Returns the line to log,
 /// if changed.
-pub(super) fn fix_copy(folder: &Path) -> Result<Option<String>, String> {
+pub(crate) fn fix_copy(folder: &Path) -> Result<Option<String>, String> {
     fix_copy_with(folder, &installed())
 }
 

@@ -3,6 +3,7 @@
 //! none of them back.
 
 use super::Workbench;
+use super::guide_state::{CopyStamp, copy_changed, copy_stamp};
 use crate::names::{Changed, affected};
 use crate::pipeline::Ledger;
 use crate::proposals::matches;
@@ -15,6 +16,27 @@ use sclbench_cli::report::pipeline::{block_outcomes, load_runs, program_keys};
 use sclbench_db::OriginalKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+
+/// Stamps the written copy before reading the summary, so a change while the summary is read
+/// is still seen by the next focus walk.
+fn read_summary_with_stamp<T>(
+    copy: Option<&Path>,
+    read: impl FnOnce() -> T,
+) -> (T, Option<CopyStamp>) {
+    let stamp = copy.map(copy_stamp);
+    (read(), stamp)
+}
+
+/// Whether a focus walk still belongs to the project and copy the window shows.
+fn focus_stamp_applies(
+    project: &Path,
+    copy: &str,
+    current_project: &Path,
+    current_copy: Option<&str>,
+) -> bool {
+    project == current_project && current_copy == Some(copy)
+}
 
 pub(crate) fn open_project(path: &Path, preview: bool) -> Result<ProjectView, String> {
     match preview {
@@ -93,11 +115,35 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Redraws the views once a second while the ledger or the summary is read: their bars are
+    /// still, and the elapsed time they show moves on with each redraw. Stops when both are in.
+    fn tick_reads(&mut self, cx: &mut Context<Self>) {
+        self.read_clock = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let busy = this
+                    .update(cx, |this, cx| {
+                        let busy = matches!(&this.summary.reading, Reading::Loading)
+                            || matches!(&this.pipeline.ledger, Ledger::Loading);
+                        if busy {
+                            cx.notify();
+                        }
+                        busy
+                    })
+                    .unwrap_or(false);
+                if !busy {
+                    return;
+                }
+            }
+        }));
+    }
+
     /// Reads the ledger on a background thread.
     pub fn read_pipeline(&mut self, cx: &mut Context<Self>) {
         let path = self.project.path.clone();
         self.pipeline.ledger = Ledger::Loading;
         self.pipeline.since = Some(std::time::Instant::now());
+        self.tick_reads(cx);
         self.pipeline_task = Some(cx.spawn(async move |this, cx| {
             let runs = cx
                 .background_executor()
@@ -123,12 +169,29 @@ impl Workbench {
     /// until they are in.
     pub fn read_summary(&mut self, cx: &mut Context<Self>) {
         let path = self.project.path.clone();
+        let is_store = self.project.keeps_names();
         self.summary.start();
+        self.tick_reads(cx);
         self.summary_task = Some(cx.spawn(async move |this, cx| {
-            let report = cx
+            let (report, keeps, stamp) = cx
                 .background_executor()
                 .spawn(async move {
-                    sclbench_cli::status::collect(&path).map_err(|failure| failure.message())
+                    let copy = match is_store {
+                        true => sclbench_cli::project::verify::accept::latest_written_copy(&path)
+                            .ok()
+                            .flatten(),
+                        false => None,
+                    };
+                    let (report, stamp) = read_summary_with_stamp(copy.as_deref(), || {
+                        sclbench_cli::status::collect(&path).map_err(|failure| failure.message())
+                    });
+                    let keeps = match is_store {
+                        true => sclbench_db::Store::open(&path)
+                            .and_then(|store| store.keep_decisions())
+                            .map_err(|error| error.to_string()),
+                        false => Ok(Vec::new()),
+                    };
+                    (report, keeps, stamp)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -136,6 +199,14 @@ impl Workbench {
                     Ok(report) => Reading::Ready(Box::new(report)),
                     Err(error) => Reading::Failed(error),
                 });
+                this.guide.kept_originals = Some(keeps);
+                this.guide.copy_stamp = stamp;
+                let missing = this
+                    .summary
+                    .report()
+                    .map(|report| report.accept.missing.clone())
+                    .unwrap_or_default();
+                this.close_missing_views(&missing, cx);
                 cx.notify();
                 // the last decision may have changed with the project
                 this.read_undo(cx);
@@ -144,6 +215,67 @@ impl Workbench {
             })
             .ok();
         }));
+    }
+
+    /// Closes an open comparison or keep confirmation for a block missing from the copy now.
+    pub(super) fn close_missing_views(&mut self, missing: &[String], cx: &mut Context<Self>) {
+        if missing.is_empty() {
+            return;
+        }
+        super::guide_state::close_missing_comparison(&mut self.guide.accept_open, missing);
+        let sclb = self.project.path.display().to_string();
+        if daemon::close_missing_keep(&sclb, missing, cx) {
+            self.guide.keep_copied = false;
+        }
+    }
+
+    /// When the window regains focus and the copy's metadata stamp changed since the last
+    /// overview, walks the copy in the background and reads the summary again. One walk runs
+    /// at a time; its answer is dropped if the project or the copy is another when it returns.
+    pub(super) fn copy_changed_on_focus(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.summary.reading, Reading::Loading) || self.guide.copy_probe.is_some() {
+            return;
+        }
+        let Some(copy) = self
+            .summary
+            .report()
+            .and_then(|report| report.accept.copy.clone())
+        else {
+            return;
+        };
+        let project = self.project.path.clone();
+        let current_project = project.clone();
+        let current_copy = copy.clone();
+        self.guide.copy_probe = Some(cx.spawn(async move |this, cx| {
+            let path = PathBuf::from(&copy);
+            let now = cx
+                .background_executor()
+                .spawn(async move { copy_stamp(&path) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.guide.copy_probe = None;
+                let current = this
+                    .summary
+                    .report()
+                    .and_then(|report| report.accept.copy.as_deref());
+                if !focus_stamp_applies(
+                    &current_project,
+                    &current_copy,
+                    &this.project.path,
+                    current,
+                ) {
+                    return;
+                }
+                if !copy_changed(this.guide.copy_stamp.as_ref(), &now) {
+                    return;
+                }
+                this.guide.copy_stamp = Some(now);
+                this.read_summary(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// Reads the last batch of decisions again, after the summary was read.
@@ -188,6 +320,7 @@ impl Workbench {
     /// The daemon answered (or the summary was read): the comparisons start when their folders
     /// are open in the Manager and quiet.
     pub(crate) fn daemon_changed(&mut self, cx: &mut Context<Self>) {
+        self.note_keep_done(cx);
         self.read_if_written(cx);
         self.copy_changed(cx);
         let Some(folder) = self.original_folder() else {
@@ -202,6 +335,47 @@ impl Workbench {
             drift::Next::Redraw => cx.notify(),
             drift::Next::Nothing => {}
         }
+    }
+
+    /// A successful keep of this project: the list, the differences and step 6 are read again.
+    fn note_keep_done(&mut self, cx: &mut Context<Self>) {
+        let here = self.project.path.display().to_string();
+        let done = match crate::sys::daemon::keep_state(cx) {
+            Some((
+                _,
+                crate::sys::daemon::keep::Card::Done {
+                    sclb,
+                    block,
+                    run,
+                    finished,
+                    ..
+                },
+            )) if sclb == &here => Some((
+                run.clone(),
+                finished.summary.clone(),
+                block.clone(),
+                finished.copy.clone(),
+            )),
+            _ => None,
+        };
+        let Some((run, _summary, _block, _copy)) = done else {
+            return;
+        };
+        if self.guide.keep_done_seen.as_deref() == Some(run.as_str()) {
+            return;
+        }
+        self.guide.keep_done_seen = Some(run);
+        self.guide.keep_copied = false;
+        self.guide.accept_open = None;
+        let message = match crate::sys::daemon::keep_state(cx) {
+            Some((_, crate::sys::daemon::keep::Card::Done { finished, .. })) => {
+                finished.summary.clone()
+            }
+            _ => String::new(),
+        };
+        self.guide.show_accept_message(message, false);
+        self.read_summary(cx);
+        cx.notify();
     }
 
     /// The project file written since the last answer (an edit the daemon recorded from a sync
@@ -314,9 +488,41 @@ fn copy_differs(store: &Path, folder: &Path) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{copy_changed, copy_stamp, focus_stamp_applies, read_summary_with_stamp};
+    use std::path::Path;
+
     #[test]
     fn a_folder_that_cannot_be_read_is_a_failure() {
         let missing = std::env::temp_dir().join(format!("sclbench-drift-{}", std::process::id()));
         assert!(super::changed_blocks(&missing.join("none.sclb"), &missing).is_err());
+    }
+
+    #[test]
+    fn the_summary_stamp_is_taken_before_reading() {
+        let root =
+            std::env::temp_dir().join(format!("sclbench-summary-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("BAUSTEIN.DBF");
+        std::fs::write(&file, b"before").unwrap();
+        let (read, stamped) = read_summary_with_stamp(Some(&root), || {
+            // a write into the copy while the summary is read
+            std::fs::write(&file, b"after the summary began").unwrap();
+            "report"
+        });
+        assert_eq!(read, "report");
+        let now = copy_stamp(&root);
+        assert!(copy_changed(stamped.as_ref(), &now));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_focus_stamp_is_dropped_when_the_project_or_copy_is_another() {
+        let project = Path::new("/p/one.sclb");
+        let other = Path::new("/p/two.sclb");
+        assert!(focus_stamp_applies(project, "/c/a", project, Some("/c/a")));
+        assert!(!focus_stamp_applies(project, "/c/a", other, Some("/c/a")));
+        assert!(!focus_stamp_applies(project, "/c/a", project, Some("/c/b")));
+        assert!(!focus_stamp_applies(project, "/c/a", project, None));
     }
 }

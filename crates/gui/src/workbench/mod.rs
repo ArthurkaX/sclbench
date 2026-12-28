@@ -88,6 +88,8 @@ pub struct Workbench {
     pub summary_task: Option<Task<()>>,
     pub pipeline: crate::pipeline::PipelineState,
     pub pipeline_task: Option<Task<()>>,
+    /// Redraws a reading once a second while it goes on (its bar is still).
+    pub read_clock: Option<Task<()>>,
     pub chain: crate::chain::ChainPanel,
     pub naming: crate::naming_run::NamingPanel,
     pub merge: merge::MergeState,
@@ -115,6 +117,8 @@ pub struct Workbench {
     stl: HashMap<BlockKey, BlockText>,
     _workers: Vec<Task<()>>,
     _tree: Subscription,
+    /// Rereads the summary when the window regains focus and the copy changed.
+    _activation: Option<Subscription>,
 }
 
 impl Workbench {
@@ -164,6 +168,7 @@ impl Workbench {
             summary_task: None,
             pipeline: Default::default(),
             pipeline_task: None,
+            read_clock: None,
             chain: Self::chain_panel(window, cx),
             naming: Self::naming_panel(window, cx),
             merge: Self::merge_state(window, cx),
@@ -182,7 +187,13 @@ impl Workbench {
             stl: HashMap::new(),
             _workers: Vec::new(),
             _tree: tree_events,
+            _activation: None,
         };
+        workbench._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.copy_changed_on_focus(cx);
+            }
+        }));
         workbench.start_open(first, window, cx);
         workbench
     }

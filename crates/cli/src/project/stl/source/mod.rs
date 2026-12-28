@@ -7,12 +7,12 @@ mod scratch;
 
 use super::Selection;
 use crate::project::core::declarations::{RowKind, declaration_rows};
-use crate::project::core::layout::{Field, Node, Shape, layout_text, parse_declarations_text};
 use crate::project::core::subblocks::{
     block_info, code_subblock, declaration_text_subblock, editor_record, holds_code, network_table,
 };
 use crate::project::db::db_source;
 use crate::text::stored_text;
+use sclbench_mc7::layout::{Field, Node, Shape, layout_text, parse_declarations_text};
 use sclbench_mc7::{
     AddressRegister, Area, BlockKind, Constant, DataType, DeclaredType, IndirectTarget, Instr,
     InstrKind, Interface, ListingPart, LocalSlot, Mnemonic, NetworkTable, Operand, ReturnType,

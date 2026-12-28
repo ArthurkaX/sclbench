@@ -550,7 +550,7 @@ impl Run<'_> {
         let done = import.roll_back(s, s7.as_mut(), &held, done, &summary);
         drop((s7, guard, resolver));
         self.ledger(s, r, &done);
-        if self.go_on(s, "verify") {
+        if self.go_on_after_import(s, r, "verify") {
             let written: Vec<String> = (done.iter())
                 .filter(|d| d.verb != "symbols" && matches!(d.outcome, "compiled" | "kept"))
                 .filter(|d| !matches!(d.verb, "copy" | "generate"))

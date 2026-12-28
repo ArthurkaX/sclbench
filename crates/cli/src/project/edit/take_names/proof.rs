@@ -1269,8 +1269,8 @@ pub fn prove(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::core::layout::parse_declarations_text;
     use crate::project::edit::take_names::text::rename_text;
+    use sclbench_mc7::layout::parse_declarations_text;
 
     const SRC: &str = "DATA_BLOCK DB 1\nVERSION : 0.1\nSTRUCT\n\
         s : STRUCT\n a : INT ;\n b : BOOL ;\nEND_STRUCT ;\n\

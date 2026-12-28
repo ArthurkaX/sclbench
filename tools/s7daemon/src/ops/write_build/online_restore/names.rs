@@ -403,6 +403,9 @@ pub fn take_write(
     let held = WriteLock::system()
         .take(&Writer::new("s7daemon", &req.project.name))
         .map_err(|refused| refused.to_string())?;
+    crate::sync::refuse_keep_failed_beside(Path::new(
+        req.project.path.as_deref().unwrap_or_default(),
+    ))?;
     let mut extra = Vec::new();
     if all_sure {
         extra.push("--all-sure".to_string());
@@ -474,6 +477,7 @@ pub fn take_write(
                 members: left,
                 backup: Some(backup.clone()),
                 comments: 0,
+                titles: 0,
                 code: false,
             };
             marks::set(&ctx.root, req.block, Some(&mark))
@@ -492,6 +496,14 @@ pub fn take_write(
     };
     if left.is_some_and(|l| l > 0) && names_taken > 0 {
         summary.push_str("; name the rest with `sclbench edit`");
+    }
+    if names_taken > 0
+        && let Some(file) = ctx.sync_file.as_ref().and_then(|p| p.file_name())
+    {
+        summary.push_str(&format!(
+            "; the project source {} still holds positional names until the named edit is written",
+            file.to_string_lossy()
+        ));
     }
     if !note.is_empty() && names_taken > 0 {
         summary.push_str("; ");
@@ -977,6 +989,7 @@ mod tests {
                 members: 2,
                 backup: None,
                 comments: 0,
+                titles: 0,
                 code: false,
             }),
         )
@@ -1023,6 +1036,7 @@ mod tests {
                 members: 2,
                 backup: Some(gone.display().to_string()),
                 comments: 0,
+                titles: 0,
                 code: false,
             }),
         )

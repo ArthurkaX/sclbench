@@ -2,7 +2,6 @@
 # Fixing an entry here never fails CI; new issues not listed here fail.
 field-leak sclbench_cli::compare::Export::split
 shallow-module sclbench_cli::project::core
-shallow-module sclbench_cli::project::names
 shallow-module sclbench_cli::project::view
 time-in-test s7com::client::tests::silence_stops_the_helper
 time-in-test s7daemon::desktop::menu_cli::socket_tests::<Fake as Handler>::call

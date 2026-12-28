@@ -22,8 +22,8 @@ fn open_in_gui(info: &ProjectInfo) -> Result<(), String> {
 }
 
 /// A run's start shown: the tray's state, the icon, its tip, a balloon; the channel's
-/// subscribers told.
-pub(super) fn begin_run(hwnd: HWND, live: &Live, what: &str, dir: &str) {
+/// subscribers told. A quiet run (the window's keep check) shows no balloon.
+pub(super) fn begin_run(hwnd: HWND, live: &Live, what: &str, dir: &str, quiet: bool) {
     with(|s| {
         s.run = Some(live.clone());
         s.run_dir = Some(PathBuf::from(dir));
@@ -37,17 +37,19 @@ pub(super) fn begin_run(hwnd: HWND, live: &Live, what: &str, dir: &str) {
     set_tip(hwnd, &live.tip());
     unsafe { SetTimer(hwnd, TIP_TIMER, 1000, None) };
     set_icon(hwnd, true);
-    balloon(
-        hwnd,
-        what,
-        "started; the result follows in a message like this",
-        false,
-    );
+    if !quiet {
+        balloon(
+            hwnd,
+            what,
+            "started; the result follows in a message like this",
+            false,
+        );
+    }
     serve::publish();
     // A run launched from the showing quick window stays in it: refresh its rows/note to the
     // running line. A run launched elsewhere (tray menu, F5 of a comparison window) leaves the
     // quick window as it was; the tray tip and balloon carry its progress.
-    if is_showing() {
+    if changed() {
         refresh(false);
     }
 }
@@ -261,7 +263,7 @@ fn spawn_run(job: RunJob) {
         drop(held);
         let compare =
             (action == Action::Compare).then(|| compare_done(&sync, &project, manager, &result));
-        post_result(&sync, target, what, result, compare);
+        post_result(&sync, target, Some(project.key()), what, result, compare);
         // the run's end after its WM_DONE is queued: a window that sees it ended and asks for its
         // model again (WM_REFRESH) gets one without the run
         drop(attached);
@@ -271,6 +273,7 @@ fn spawn_run(job: RunJob) {
 fn post_result(
     sync: &SyncDir,
     target: usize,
+    project: Option<String>,
     what: String,
     result: Result<Report, String>,
     compare: Option<CompareDone>,
@@ -284,15 +287,19 @@ fn post_result(
                 let _ = std::fs::create_dir_all(dir);
             }
             let _ = std::fs::write(&file, r.text());
-            let text = format!(
-                "{}{}",
-                r.summary,
-                if r.items.is_empty() {
-                    ""
-                } else {
-                    "\nClick for the report."
-                }
-            );
+            let text = if r.ok {
+                format!(
+                    "{}{}",
+                    r.summary,
+                    if r.items.is_empty() {
+                        ""
+                    } else {
+                        "\nClick for the report."
+                    }
+                )
+            } else {
+                format!("{}\nClick for the report.", r.failure_brief())
+            };
             (
                 Some(file.display().to_string()),
                 if r.ok { Ok(text) } else { Err(text) },
@@ -311,6 +318,7 @@ fn post_result(
     });
     let done = Box::new(Done {
         what,
+        project,
         open,
         result,
         quiet: false,
@@ -379,7 +387,7 @@ pub(super) fn start(
         Ok(Err(why)) => return Err(why),
         Err(_) => return Ok(None),
     }
-    begin_run(hwnd, &shown_live, &shown_what, &dir);
+    begin_run(hwnd, &shown_live, &shown_what, &dir, false);
     serve::send(&Event::Progress(Progress {
         run: shown_what.clone(),
         phase: "start".into(),

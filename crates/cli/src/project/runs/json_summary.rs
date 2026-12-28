@@ -34,6 +34,9 @@ struct ImportJson {
     /// The build folder, `OUT/<plc>`: its last part names the program.
     #[serde(default)]
     build: String,
+    /// The project copy the import wrote.
+    #[serde(default)]
+    project: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -112,6 +115,7 @@ fn parse_import(text: &str) -> Result<Parsed, String> {
         )
     };
     let plc = (doc.build.rsplit(['\\', '/']).find(|part| !part.is_empty())).map(str::to_owned);
+    let copy = (!doc.project.trim().is_empty()).then(|| doc.project.clone());
     let items = doc
         .blocks
         .into_iter()
@@ -126,6 +130,7 @@ fn parse_import(text: &str) -> Result<Parsed, String> {
         summary,
         items,
         plc,
+        copy,
     })
 }
 
@@ -170,6 +175,7 @@ fn parse_smoke(text: &str) -> Result<Parsed, String> {
         summary: parts.join(", "),
         items,
         plc: None,
+        copy: None,
     })
 }
 
@@ -179,11 +185,13 @@ mod tests {
 
     #[test]
     fn an_import_names_the_build_folder_it_ran_from() {
-        let text = r#"{"kind":"import","build":"C:\\vm\\bld\\plantB","blocks":[]}"#;
+        let text = r#"{"kind":"import","build":"C:\\vm\\bld\\plantB","project":"C:\\proj\\Plant_R","blocks":[]}"#;
         let parsed = parse(text, None).unwrap().1;
         assert_eq!(parsed.plc.as_deref(), Some("plantB"));
+        assert_eq!(parsed.copy.as_deref(), Some("C:\\proj\\Plant_R"));
         let none = parse(r#"{"kind":"import"}"#, None).unwrap().1;
         assert_eq!(none.plc, None);
+        assert_eq!(none.copy, None);
     }
 
     #[test]

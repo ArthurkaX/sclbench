@@ -272,6 +272,41 @@ fn a_check_says_what_edit_and_build_would_and_writes_nothing() {
     );
 }
 
+/// `edit --from` of the text already in force keeps no second edit.
+#[test]
+fn an_edit_from_the_same_text_again_keeps_nothing() {
+    let dir = scratch("edit_same_text_again");
+    let project = dir.join("plant");
+    fb_with_a_copied_instance_db(&project);
+    let store = dir.join("plant.sclb");
+    import(&project, &store);
+    let store_s = store.display().to_string();
+    let shown = sclbench(&["edit", &store_s, "FB10", "--show"]);
+    assert_eq!(shown.code, 0, "{}", shown.err);
+    let changed = shown.out.replace(":= 32767;", ":= 100;");
+    let file = dir.join("changed.scl");
+    fs::write(&file, &changed).unwrap();
+    let file_s = file.display().to_string();
+    let first = sclbench(&[
+        "edit", &store_s, "FB10", "--from", &file_s, "--note", "once",
+    ]);
+    assert_eq!(first.code, 0, "{}", first.err);
+    assert!(first.out.contains("edit #"), "{}", first.out);
+    let again = sclbench(&[
+        "edit", &store_s, "FB10", "--from", &file_s, "--note", "twice",
+    ]);
+    assert_eq!(again.code, 0, "{}", again.err);
+    assert!(again.out.contains("nothing kept"), "{}", again.out);
+    assert!(
+        again.out.contains("the edit in force is this text already"),
+        "{}",
+        again.out
+    );
+    let history = sclbench(&["edit", &store_s, "FB10"]);
+    assert_eq!(history.code, 0, "{}", history.err);
+    assert_eq!(history.out.lines().count(), 1, "{}", history.out);
+}
+
 /// `project restore` writes the kept project folder byte for byte into a
 /// new folder, which then reads as the original does; a folder holding
 /// files is refused.

@@ -456,7 +456,9 @@ On a PC with STEP 7 installed, the same commands run on this PC, in 32-bit Power
 current user, on local paths (`mode = "local"` is the default there; see DESIGN, "Platforms").
 The import runs `s7daemon-cli import-build` over `s7com32.exe`; a copy whose `Global\Language`
 starts with a language STEP 7 has not installed gets an installed language first in the copy
-only (the original keeps its file). The CPU's blocks beside the offline
+only (the original keeps its file); a write of a new copy does this before `Projects.Add`, and
+a project that was there before the write (the user's own copy, `--into`) is left untouched.
+The CPU's blocks beside the offline
 project are listed by `s7daemon-cli online-list` and uploaded into a scratch copy by
 `s7daemon-cli online-upload`, both over `s7com32.exe`; the smoke test runs `s7daemon-cli
 plcsim-smoke` over `s7com32.exe`, and status runs in 32-bit PowerShell. No `vm.toml` is needed,
@@ -510,10 +512,62 @@ Manager has open: a new copy `<original>_R` beside the original (laid out from t
 the `.sclb` keeps; the original is never written), the user's own copy of the original when
 `verify` finds it equal to what the `.sclb` keeps (`order.txt`, the project copied aside
 first), or, after a first write, the copy this `.sclb` wrote (`Write changes since this
-write`: step 15's patch). Its bars show the steps and the phase (compile N of M); Cancel is
-taken between steps. The result lists written and failed blocks (a failed one gets its
+write`: step 15's patch). The target line names the open project's full path, and `Make a
+new copy instead` switches to a fresh copy. Its bars show the steps and the phase (compile N
+of M); Cancel is taken between steps. The result lists written and failed blocks (a failed one gets its
 original back), verify's counts and the log; the manual steps of step 6 fold under a
-toggle. The same run without the window: `s7daemon-cli write-build` (tools/s7daemon/README.md).
+toggle. Blocks that still differ from the original are a table in the card: name, number of
+differing code lines, state `to decide` / `accepted`, and Compare. Compare shows original
+and written code side by side under `Original` and `Written copy` with only real code
+differences highlighted, jumps from one group of adjacent differing lines to the next, takes
+an optional reason and Accept (or Withdraw; Accept is hidden once accepted, and a decision's
+time is local). Missing blocks and blocks whose source failed in the ledger import that wrote
+the copy are named in the panel without Accept; while any exist step 6 stays yellow with
+`N blocks missing, N sources failed` (only `failed` counts, a planned put-back is not a
+failure; newest outcome per block across a patch clears a restored or compiled block, and
+the `import.json` file is only a fallback).
+A block the user edited in the `.sclb` is shown as `edited by you`, not counted as to
+decide and not acceptable. Decisions are stored in the `.sclb` by content hash over the
+compared content (with hash version and verify's fields), so unchanged content stays
+accepted after another write and a changed side, another version or other fields asks
+again; only a copy this `.sclb` wrote in its ledger is used. Step 6 is yellow until every
+differing block is decided and none is missing or source-failed, then green with the
+accepted count; a gone or unreadable copy is reported and not green. The HTML report lists
+accepted blocks that still hold, others apart as `no longer valid`, and says when decisions
+were not checked. The same list and decisions from the command line:
+`sclbench accept-diff list PLANT.sclb`, `sclbench accept-diff accept PLANT.sclb FC100
+--expect HASH --reason "..."`, `sclbench accept-diff withdraw PLANT.sclb FC100`
+(`--json` for tools; the list prints missing and source-failed blocks and its last count is
+`to decide`). To keep a lifted FC/FB as the original instead:
+`sclbench keep-original PLANT.sclb BLOCK [--reason TEXT] [--folder ID] [--dry-run]`, take it back with
+`--withdraw`, list with `sclbench keep-original list PLANT.sclb [--json]`; in the GUI's step 6
+a differing FC/FB (to decide or accepted) has `Keep the original` beside Compare/Accept, and
+the confirmation in the panel shows what happens, the sources cut, the callers (with
+`these can no longer be compiled by hand in STEP 7; sclbench's own writes still work`), the
+backup folder and a reason field; a refused dry run is shown whole and cannot be confirmed.
+While it runs the steps and progress show and no second start or other write from the window
+is accepted; after it the list is read again, the block leaves the differences, step 6
+counts it, and a failure shows its whole text in red with the backup folder and can be
+copied. A kept row has `Put the original back now`; under the differences `Kept originals`
+lists block, reason, who, local time and `Use the restored source again` (withdraws the keep
+and says the restored source returns with the next write; nothing is written now); beside
+that message `Undo` stores the same keep again (same reason, who and time) while the block in
+the written copy is unchanged, and refuses with the reason when it changed. Without a
+running s7daemon or with one too old for the operation the button is greyed with the reason
+beside it and nothing is recorded silently. Keeping an
+accepted block removes nothing and `accept-diff`/step 6 show it as `original kept, not in
+the copy yet` (not to decide; a keep is for later writes, so the written copy still has the
+recompiled block until another write, step 6 is yellow `needs you` with `N kept originals
+not written yet: write into STEP 7 again`, undecided first when both, and a kept equal block
+without a row is done with `N originals kept`). `keep-original` refuses non-FC/FB,
+non-lifted, Siemens system blocks, blocks with an edit in force, and interfaces not provably
+the original's (verify's comparison: only `SSBPART` refuses; `LOCDATALEN` is local stack,
+not interface); `edit --from`, `edit --check` and the s7daemon paths refuse a kept block
+and name the withdraw command. A kept block is treated as copied in every build and patch:
+no lifted source is written, a block SCL names is generated from its declarations with the
+original put back, and the build report says `original kept by you`; a changed original in
+the `.sclb` stops the build. The HTML report and `status` count kept blocks. The same run
+without the window: `s7daemon-cli write-build` (tools/s7daemon/README.md).
 The daemon's log is `%LOCALAPPDATA%\s7daemon\daemon.log`, each write's report
 `%LOCALAPPDATA%\s7daemon\write\write-<time>\report.txt`.
 
@@ -559,6 +613,37 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
 - Verify against the previous import (`chain/import/project`), not the original: it holds the
   same restored and synthesized blocks. List only blocks whose code or values change: an SCL
   comment compiles to the same code and verifies equal. Exit 0: exactly those differ.
+- Keeping the original: `sclbench keep-original PLANT.sclb FC100 --reason "..."` keeps a
+  lifted FC or FB as the original in every later build and patch (schema 11, separate from
+  accept decisions). A kept block that still differs in the written copy shows as `original
+  kept, not in the copy yet` and step 6 stays `needs you` until another write; the interface
+  proof refuses only `SSBPART`, not `LOCDATALEN`. `build` treats it as copied: no lifted
+  source file or batch unit, and
+  when SCL names it the existing `generate` path compiles a stub from its declarations and
+  puts the original back last; the report says `original kept by you`. `build --patch BASE`
+  restores a newly kept block BASE compiled, leaves a kept unchanged block without a line,
+  and compiles a withdrawn keep again even when its text matches BASE; a later patch
+  compiling a caller generates the kept block first and puts the original back. A changed
+  original stops the build, and `merge build` refuses while a keep is in force. Withdraw
+  with `keep-original PLANT.sclb FC100 --withdraw`; `keep-original list` lists them.
+- One-step keep in the written copy: on the PC with STEP 7,
+  `s7daemon-cli keep-original --sclb PLANT.sclb --block FC100 [--reason TEXT] [--plc ID]`
+  (dry-run with `--dry-run`) puts the `.sclb`'s original into the copy this `.sclb` wrote last:
+  it refuses a busy editor/PLCSIM or dialog, a copy with unsynced or uncommitted sync changes
+  (commit the sync folder first), a block `sclbench keep-original` refuses, and any unit that
+  cannot be cut safely; it backs up the whole copy beside the sync folder, writes a blocking
+  marker before the first change, cuts every unit defining the block out of every source in
+  STEP 7 and the sync folder without compiling and lists its callers, copies the original from
+  a fresh scratch copy of the `.sclb` layout (removed at the end), checks the reread (including
+  time stamp conflicts, where unreadable stamps fail), writes generated text into the sync
+  view, records a verify run and commits the sync folder, and records the keep last. A
+  failure returns the block, every source and the sync files from the backup and says so; the
+  marker is removed after success or a verified return, and stays after a killed run or failed
+  return so later writes into that copy refuse and name the backup folder and the marker file
+  to delete once the copy is dealt with. The same operation is the link op `keep_original` with
+  progress/step/done events; GUI step 6 uses it for `Keep the original` / `Put the original
+  back now` (dry run to confirm, then the run showing its steps), and an older daemon pack is
+  greyed with the reason (tools/s7daemon/README.md, "Keeping the original in the written copy").
 - An edit changing an FB's declarations (a static added, a type changed) reaches what the build
   derives from them: an FB of a cycle compiles first from a stub cut from the edit, its instance
   DBs are written without the values of variables the edit removed or retyped (they take the

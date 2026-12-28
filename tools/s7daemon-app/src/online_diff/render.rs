@@ -166,6 +166,13 @@ impl OnlineDiffView {
                         summary.only_offline,
                         MUTED,
                     ))
+                    .when(summary.no_text > 0, |bar| {
+                        bar.child(controls::counter(
+                            "no source in STEP 7",
+                            summary.no_text,
+                            MUTED,
+                        ))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -261,7 +268,7 @@ impl OnlineDiffView {
                             .text_size(px(SMALL_PX))
                             .text_color(c(FAINT))
                             .truncate()
-                            .child(controls::block_status_label(
+                            .child(controls::block_status_detail(
                                 self.origin,
                                 block,
                                 self.ignore_time(),
@@ -377,6 +384,7 @@ impl OnlineDiffView {
                 )
                 .child(
                     div()
+                        .id("search-field")
                         .flex_1()
                         .min_w_0()
                         .px(px(8.))
@@ -384,7 +392,19 @@ impl OnlineDiffView {
                         .rounded(px(4.))
                         .border_1()
                         .border_color(c(if self.search_open { ACCENT } else { EDGE }))
-                        .bg(c(BACK))
+                        .bg(c(
+                            if self.search_open && self.search_select_all && !self.search.is_empty()
+                            {
+                                CHOSEN
+                            } else {
+                                BACK
+                            },
+                        ))
+                        .cursor_text()
+                        .on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
+                            v.open_search();
+                            cx.notify();
+                        }))
                         .font_family(MONO)
                         .text_size(px(SMALL_PX))
                         .text_color(c(if self.search.is_empty() && !self.search_open {
@@ -484,7 +504,7 @@ impl OnlineDiffView {
                         .text_size(px(SMALL_PX))
                         .text_color(c(MUTED))
                         .child(match self.origin {
-                            Origin::Cpu => "Check the PG/PC interface and that the CPU is reachable. F5 tries again.",
+                            Origin::Cpu => "Check that the CPU or PLCSIM is running and the PG/PC interface is set. F5 tries again.",
                             Origin::Step7 => "Run Compare again once SIMATIC Manager is open. F5 tries again.",
                             Origin::Upload => "Check the upload project folder. F5 tries again.",
                         }),
@@ -656,6 +676,15 @@ impl OnlineDiffView {
                             String::new(),
                             differs,
                         ))
+                    })
+                    .when_some(only_offline_action(block, self.origin), |d, line| {
+                        d.child(
+                            div()
+                                .mt(px(8.))
+                                .text_size(px(SMALL_PX))
+                                .text_color(c(MUTED))
+                                .child(line),
+                        )
                     }),
             )
     }
@@ -663,6 +692,7 @@ impl OnlineDiffView {
     fn block_details(&self, block: &Block, cx: &mut Context<Self>) -> Div {
         let tone = controls::status_tone(block.status_when(self.ignore_time()));
         let sides = self.sides(block);
+        let update_only = sides.is_none() && block.can_update_source_only(self.origin);
         let cached = self.diffs.get(&block.block);
         let mut head = div()
             .flex()
@@ -729,23 +759,36 @@ impl OnlineDiffView {
                 }
             }
             if matches!(self.origin, Origin::Cpu | Origin::Upload) {
-                let can_restore = self.restore == RestoreUi::Idle;
                 head = head.child(
                     controls::bar_button(
                         "restore-cpu",
                         &format!("Take from {}", self.origin.take_source()),
                         "R",
-                        can_restore,
+                        self.restore == RestoreUi::Idle,
                     )
                     .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.ask_restore(cx))),
                 );
-                if block.positional.is_some() {
-                    head = head.child(
-                        controls::bar_button("name-block", "Name", "M", can_restore)
-                            .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.name_selected(cx))),
-                    );
-                }
             }
+        }
+        if update_only {
+            head = head.child(div().flex_1()).child(
+                controls::bar_button(
+                    "update-source-only",
+                    "Update source",
+                    "R",
+                    self.restore == RestoreUi::Idle,
+                )
+                .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.ask_restore(cx))),
+            );
+        }
+        if shows_name_button(block, self.origin) {
+            if sides.is_none() && !update_only {
+                head = head.child(div().flex_1());
+            }
+            head = head.child(
+                controls::bar_button("name-block", "Name", "M", self.restore == RestoreUi::Idle)
+                    .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.name_selected(cx))),
+            );
         }
         let mut pane = div()
             .flex()
@@ -791,7 +834,7 @@ impl OnlineDiffView {
         if let Some(code) = &self.code
             && (code.block.is_empty() || code.block.eq_ignore_ascii_case(&block.block))
         {
-            return pane.child(self.code_panel(code));
+            return pane.child(self.code_panel(code, cx));
         }
         if let Some(take) = &self.take
             && (take.list.block.is_empty() || take.list.block.eq_ignore_ascii_case(&block.block))
@@ -918,14 +961,15 @@ impl OnlineDiffView {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .flex_1()
-            .min_h_0()
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(BODY_PX))
                     .text_color(c(INK))
-                    .child(format!("Old names from the backup for {}", list.block)),
+                    .child(format!(
+                        "Old names from the project backup for {}",
+                        list.block
+                    )),
             )
             .child(
                 div()
@@ -982,7 +1026,7 @@ impl OnlineDiffView {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .flex_1()
+            .max_h(px(240.))
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.take_scroll)
@@ -1108,8 +1152,6 @@ impl OnlineDiffView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .flex_1()
-                    .min_h_0()
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1126,7 +1168,7 @@ impl OnlineDiffView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .flex_1()
+                    .max_h(px(220.))
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.restore_scroll);
@@ -1231,14 +1273,19 @@ impl OnlineDiffView {
                                 ),
                         );
                     } else {
-                        let note = if block.restore.in_project {
-                            format!(
-                                "no startup values to keep: the block is copied from the {}",
-                                self.origin.take_source()
-                            )
-                        } else {
+                        let no_match = warnings
+                            .iter()
+                            .any(|w| w.contains("no member matches the project"));
+                        let note = if !block.restore.in_project {
                             format!(
                                 "DB only in {}: no project startup values to keep",
+                                self.origin.take_source()
+                            )
+                        } else if no_match {
+                            "no startup values to keep: no member matches the project".to_string()
+                        } else {
+                            format!(
+                                "no startup values to keep: the block is copied from the {}",
                                 self.origin.take_source()
                             )
                         };
@@ -1264,6 +1311,69 @@ impl OnlineDiffView {
                             .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.cancel_restore(cx))),
                     );
                 panel.child(body).child(buttons).into_any_element()
+            }
+            RestoreUi::ConfirmSource {
+                block: name,
+                source_file,
+            } if name.eq_ignore_ascii_case(&block.block) => {
+                let line = match source_file {
+                    Some(file) => format!(
+                        "Only the source {file} is updated from {}.",
+                        self.origin.take_source()
+                    ),
+                    None => format!(
+                        "Only the source is updated from {}.",
+                        self.origin.take_source()
+                    ),
+                };
+                let panel = div()
+                    .mt(px(8.))
+                    .p(px(10.))
+                    .rounded(px(6.))
+                    .bg(c(WELL))
+                    .border_1()
+                    .border_color(c(ACCENT))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(BODY_PX))
+                            .text_color(c(INK))
+                            .child(format!(
+                                "Update the source of {} from {}?",
+                                block.block,
+                                self.origin.take_source()
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(SMALL_PX))
+                            .text_color(c(MUTED))
+                            .child(line),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                controls::bar_button("restore-confirm", "Confirm", "Enter", true)
+                                    .on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
+                                        v.confirm_restore(cx)
+                                    })),
+                            )
+                            .child(
+                                controls::bar_button("restore-cancel", "Cancel", "Esc", false)
+                                    .on_click(
+                                        cx.listener(|v, _: &ClickEvent, _, cx| {
+                                            v.cancel_restore(cx)
+                                        }),
+                                    ),
+                            ),
+                    );
+                panel.into_any_element()
             }
             RestoreUi::Preparing { block: name } if name.eq_ignore_ascii_case(&block.block) => {
                 div()
@@ -1458,10 +1568,14 @@ impl OnlineDiffView {
                     .flex_1()
                     .min_w_0()
                     .whitespace_normal()
-                    .child(match self.origin {
-                        Origin::Cpu => "↑↓ select · Enter show difference · R take from CPU · M propose names · N/P next/prev hunk · Ctrl+F or / search · D filter · S source filter · F5 refresh · Esc close",
-                        Origin::Step7 => "↑↓ select · Enter show difference · N/P next/prev hunk · Ctrl+F or / search · D filter · F5 refresh · Esc close",
-                        Origin::Upload => "↑↓ select · Enter show difference · R take from upload · M propose names · N/P next/prev hunk · Ctrl+F or / search · D filter · S source filter · F5 refresh · Esc close",
+                    .child(if !matches!(self.state, State::Connected(_)) {
+                        "F5 refresh · Esc close"
+                    } else {
+                        match self.origin {
+                            Origin::Cpu => "↑↓ select · Enter show difference · R take from CPU · M propose names · N/P next/prev hunk · Ctrl+F or / search · D filter · S source filter · F5 refresh · Esc close",
+                            Origin::Step7 => "↑↓ select · Enter show difference · N/P next/prev hunk · Ctrl+F or / search · D filter · F5 refresh · Esc close",
+                            Origin::Upload => "↑↓ select · Enter show difference · R take from upload · M propose names · N/P next/prev hunk · Ctrl+F or / search · D filter · S source filter · F5 refresh · Esc close",
+                        }
                     }),
             )
     }
@@ -1479,13 +1593,18 @@ impl OnlineDiffView {
         } else {
             GOOD
         };
-        let mut line = format!("{}: {}", status.block, status.summary);
+        // a summary that starts with the block names it already
+        let mut line = if status.summary.starts_with(&format!("{} ", status.block)) {
+            status.summary.clone()
+        } else {
+            format!("{}: {}", status.block, status.summary)
+        };
         for w in &status.warnings {
             line.push_str(&format!(" · {w}"));
         }
         div()
             .flex()
-            .items_center()
+            .items_start()
             .min_h(px(28.))
             .px(px(SIDE))
             .py(px(4.))
@@ -1495,7 +1614,7 @@ impl OnlineDiffView {
             .font_family(MONO)
             .text_size(px(SMALL_PX))
             .text_color(c(tone))
-            .child(line)
+            .child(div().flex_1().min_w_0().whitespace_normal().child(line))
     }
 }
 
@@ -1533,4 +1652,16 @@ impl Render for OnlineDiffView {
             .child(self.status_bar())
             .child(self.footer())
     }
+}
+
+/// The one line for a block only offline: what can be done about it.
+pub(super) fn only_offline_action(block: &Block, origin: Origin) -> Option<&'static str> {
+    (origin == Origin::Cpu && block.verdict == s7daemon::desktop::online_diff::Verdict::OnlyOffline)
+        .then_some("Only offline: download it to the CPU, or delete it in the Manager.")
+}
+
+/// A marked block keeps the Name M button even when its take left it equal and the detail
+/// pane has no sides to show.
+pub(super) fn shows_name_button(block: &Block, origin: Origin) -> bool {
+    matches!(origin, Origin::Cpu | Origin::Upload) && block.positional.is_some()
 }

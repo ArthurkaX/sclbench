@@ -38,8 +38,12 @@ impl BlockSymbols {
         )
     }
 
-    fn get(&self, symbol: &str) -> Option<&String> {
+    pub(in crate::project) fn block_of(&self, symbol: &str) -> Option<&String> {
         self.0.get(&symbol.to_uppercase())
+    }
+
+    fn get(&self, symbol: &str) -> Option<&String> {
+        self.block_of(symbol)
     }
 }
 
@@ -48,7 +52,7 @@ fn numbered(text: &str) -> Option<String> {
     let compact: String = text.split_whitespace().collect::<String>().to_uppercase();
     let digits = compact.find(|c: char| c.is_ascii_digit())?;
     let (kind, number) = compact.split_at(digits);
-    let known = matches!(kind, "OB" | "FC" | "FB" | "DB" | "UDT");
+    let known = matches!(kind, "OB" | "FC" | "FB" | "DB" | "UDT" | "SFB" | "SFC");
     let number: u32 = number.parse().ok()?;
     known.then(|| format!("{kind}{number}"))
 }

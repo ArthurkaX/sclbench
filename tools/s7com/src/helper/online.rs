@@ -12,7 +12,9 @@ use super::project::{Session, blocks_folder, parent_name};
 use s7com::protocol::{
     Done, OnlineCompare, OnlineList, OnlineProps, OnlineRow, OnlineUpload, Outcome, Program,
 };
-use s7com::rules::{SCRATCH_MARKER, ole_date_text, one_line, online_name, program_matches};
+use s7com::rules::{
+    NO_CPU_BLOCKS, SCRATCH_MARKER, ole_date_text, one_line, online_name, program_matches,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
@@ -119,8 +121,14 @@ pub fn online_list(
     let online = named(
         pr.object("OnlineBlocks")
             .map_err(|e| format!("OnlineBlocks: {e}"))?
-            .items(),
+            .items_result()
+            .map_err(|e| format!("OnlineBlocks: {e}"))?,
     );
+    // a CPU always lists its system blocks: an empty answer means no connection, not a CPU
+    // without blocks (a wanted subset of blocks is a different case, handled by `only` below)
+    if online.is_empty() {
+        return Err(NO_CPU_BLOCKS.into());
+    }
     s.log.say(&format!(
         "cpu blocks {} in {} ms",
         online.len(),

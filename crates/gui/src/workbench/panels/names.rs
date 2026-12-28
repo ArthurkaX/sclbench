@@ -65,7 +65,7 @@ impl Workbench {
             return;
         }
         if !self.project.keeps_names() {
-            self.names.error = Some("names live in a .sclb: `sclbench import` makes one".into());
+            self.names.error = Some("names live in a .sclb: sclbench import makes one".into());
             cx.notify();
             return;
         }

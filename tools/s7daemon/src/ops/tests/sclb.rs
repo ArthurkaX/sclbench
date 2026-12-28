@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::ops::sclb;
-use std::os::unix::fs::PermissionsExt as _;
 
 /// A `sclbench` answering `edit --check --json` and `edit --from --note` as the real one does:
 /// a text with `STALE` is refused as stale, one with `REFUSE` refused at `--from`, a block named
@@ -26,6 +25,12 @@ if [ "$2" = stamps ]; then
   if [ -e "{dir}/stamps.json" ]; then cat "{dir}/stamps.json"; fi
   exit 0
 fi
+if [ "$1" = keep-original ]; then
+  test -e "{dir}/locked" && {{ echo "error: $2: database is locked" >&2; exit 1; }}
+  test -e "{dir}/keep-fail" && {{ echo "error: cannot ask $2" >&2; exit 1; }}
+  if [ -e "{dir}/kept.json" ]; then cat "{dir}/kept.json"; else printf '{{"blocks":[],"count":0}}\n'; fi
+  exit 0
+fi
 echo "$@" >> "{dir}/cli.log"
 if [ "$1" = project ]; then
   if [ -e "{dir}/norestore" ]; then echo "error: restore refused" >&2; exit 1; fi
@@ -41,6 +46,9 @@ done
 if [ $check = yes ]; then
   if grep -qx "$block" "{dir}/copied" 2>/dev/null; then
     printf '{{"block":"%s","ok":false,"refused":"block","reason":"%s is copied by the build: no source of it to edit","stale":[]}}\n' "$block" "$block"; exit 1
+  fi
+  if grep -q KEPT "$file"; then
+    printf '{{"block":"%s","ok":false,"refused":"kept","reason":"%s has its original kept and cannot be edited; take the keep back with `sclbench keep-original plant.sclb %s --withdraw`","stale":[]}}\n' "$block" "$block" "$block"; exit 1
   fi
   if grep -q MOVED "$file"; then
     printf '{{"block":"%s","ok":false,"refused":"stale","reason":"an edit changing what copied blocks were compiled against","stale":[{{"block":"%s","copied":["OB1"],"against":"IN1 (byte 2.0)"}}]}}\n' "$block" "$block"; exit 1
@@ -58,24 +66,27 @@ if [ $check = yes ]; then
   printf '{{"block":"%s","ok":true,"refused":null,"stale":[],"generate_first":[],"with_them":[]}}\n' "$block"; exit 0
 fi
 if grep -q REFUSE "$file"; then echo "error: $file: the source is of FB9, not of $block; nothing kept" >&2; exit 1; fi
+if grep -q KEPT "$file"; then echo "error: $block has its original kept and cannot be edited; take the keep back with \`sclbench keep-original plant.sclb $block --withdraw\`" >&2; exit 1; fi
+if [ -e "{dir}/last.$block" ] && cmp -s "$file" "{dir}/last.$block"; then
+  printf '00000001\t%s\tthe edit in force is this text already: nothing kept\n' "$block"
+  exit 0
+fi
 n=$(cat "{dir}/n" 2>/dev/null || echo 6); n=$((n+1)); echo $n > "{dir}/n"
+cp "$file" "{dir}/last.$block"
 printf '00000001\t%s\tedit #%s kept (2 lines changed against the generated x.scl); the next build writes it\n' "$block" "$n"
 "#,
         dir = dir.display()
     );
-    std::fs::write(&exe, script).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // a test thread forking meanwhile holds the script's write handle until its exec (ETXTBSY)
-    for _ in 0..200 {
-        match std::process::Command::new(&exe).arg("probe").output() {
-            Err(e) if e.raw_os_error() == Some(26) => {
-                std::thread::sleep(std::time::Duration::from_millis(10))
-            }
-            _ => break,
-        }
-    }
+    crate::util::test_script::write_script(&exe, &script);
     let _ = std::fs::remove_file(dir.join("cli.log"));
     let _ = std::fs::remove_file(dir.join("n"));
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with("last.") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
     exe
 }
 
@@ -691,6 +702,161 @@ fn row_1_names_the_blocks_kept_as_edits() {
     assert!(!page.more.iter().any(|r| r.key == 'R'));
 }
 
+fn killed_import(sync: &SyncDir, project: &ProjectRef, s7: &mut Fake, point: &'static str) {
+    sclb::set_kill_at(Some(point));
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        import_now(sync, project, s7)
+    }));
+    sclb::set_kill_at(None);
+    assert!(res.is_err(), "expected a kill at {point}");
+}
+
+fn two_edited_blocks(sync: &SyncDir) {
+    edit(
+        sync,
+        FB10,
+        "FUNCTION_BLOCK FB 10\nBEGIN\n// first\nEND_FUNCTION_BLOCK\n",
+    );
+    edit(
+        sync,
+        FB20,
+        "FUNCTION_BLOCK FB 20\nBEGIN\n// second\nEND_FUNCTION_BLOCK\n",
+    );
+}
+
+#[test]
+fn a_kill_after_the_queue_leaves_the_parts_for_r_and_the_base_unmoved() {
+    let (t, sync, project, mut s7, tools) = linked("kill-after-queue", true);
+    two_edited_blocks(&sync);
+    let base_before = sync.git.resolve(crate::sync::BASE_REF);
+    killed_import(&sync, &project, &mut s7, "after queue");
+    assert_eq!(
+        sync.git.resolve(crate::sync::BASE_REF),
+        base_before,
+        "the base did not move"
+    );
+    assert_eq!(sclb::pending(&sync.root), 2);
+    let r = record_pending(&sync, &project);
+    assert_eq!(
+        outcomes(&r),
+        vec![o("FB10", "recorded"), o("FB20", "recorded")]
+    );
+    assert_eq!(sclb::pending(&sync.root), 0);
+    assert_eq!(log(&tools).matches("--note").count(), 2);
+    let _ = t;
+}
+
+#[test]
+fn a_kill_after_the_base_leaves_the_parts_for_r() {
+    let (t, sync, project, mut s7, tools) = linked("kill-after-base", true);
+    two_edited_blocks(&sync);
+    let base_before = sync.git.resolve(crate::sync::BASE_REF);
+    killed_import(&sync, &project, &mut s7, "after base");
+    assert_ne!(
+        sync.git.resolve(crate::sync::BASE_REF),
+        base_before,
+        "the base moved"
+    );
+    assert_eq!(sclb::pending(&sync.root), 2);
+    assert_eq!(log(&tools).matches("--note").count(), 0, "not recorded yet");
+    let r = record_pending(&sync, &project);
+    assert_eq!(
+        outcomes(&r),
+        vec![o("FB10", "recorded"), o("FB20", "recorded")]
+    );
+    assert_eq!(sclb::pending(&sync.root), 0);
+    let _ = t;
+}
+
+#[test]
+fn a_kill_between_two_records_leaves_only_the_second_in_the_queue() {
+    let (t, sync, project, mut s7, tools) = linked("kill-between-records", true);
+    two_edited_blocks(&sync);
+    killed_import(&sync, &project, &mut s7, "between records");
+    assert_eq!(sclb::pending(&sync.root), 1);
+    assert_eq!(log(&tools).matches("--note").count(), 1, "one recorded");
+    assert_eq!(
+        std::fs::read_to_string(tools.join("n")).unwrap().trim(),
+        "7",
+        "one edit kept"
+    );
+    let r = record_pending(&sync, &project);
+    assert_eq!(r.items.len(), 1);
+    assert_eq!(sclb::pending(&sync.root), 0);
+    assert_eq!(log(&tools).matches("--note").count(), 2);
+    let _ = t;
+}
+
+#[test]
+fn a_part_recorded_but_still_queued_keeps_nothing_the_second_time() {
+    let (t, sync, project, mut s7, tools) = linked("kill-after-recorded", true);
+    edit(
+        &sync,
+        FB10,
+        "FUNCTION_BLOCK FB 10\nBEGIN\n// once\nEND_FUNCTION_BLOCK\n",
+    );
+    killed_import(&sync, &project, &mut s7, "after recorded");
+    assert_eq!(sclb::pending(&sync.root), 1, "still in the queue");
+    assert_eq!(
+        std::fs::read_to_string(tools.join("n")).unwrap().trim(),
+        "7",
+        "the first record kept edit #7"
+    );
+    let r = record_pending(&sync, &project);
+    assert_eq!(outcomes(&r), vec![o("FB10", "recorded")]);
+    assert!(
+        r.items[0].note.contains("nothing kept"),
+        "{}",
+        r.items[0].note
+    );
+    assert_eq!(sclb::pending(&sync.root), 0);
+    assert_eq!(
+        std::fs::read_to_string(tools.join("n")).unwrap().trim(),
+        "7",
+        "no second edit"
+    );
+    let _ = t;
+}
+
+#[test]
+fn an_unwritable_queue_stops_before_the_base_moves() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, sync, project, mut s7, tools) = linked("queue-unwritable", true);
+    edit(
+        &sync,
+        FB10,
+        "FUNCTION_BLOCK FB 10\nBEGIN\n// no queue\nEND_FUNCTION_BLOCK\n",
+    );
+    let base_before = sync.git.resolve(crate::sync::BASE_REF);
+    let queue = sync.root.join(".git/s7sync").join(sclb::PENDING);
+    std::fs::write(&queue, "").unwrap();
+    std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let err = import(
+        &sync,
+        &project,
+        &mut s7,
+        &NoGuard,
+        &mut Always(Resolution::Skip),
+        false,
+    )
+    .unwrap_err();
+    std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        err.contains("could not queue edits for plant.sclb"),
+        "{err}"
+    );
+    assert!(err.contains("the base was not moved"), "{err}");
+    assert_eq!(
+        sync.git.resolve(crate::sync::BASE_REF),
+        base_before,
+        "the base did not move"
+    );
+    assert!(
+        !log(&tools).contains("--note"),
+        "no edit asked before queue"
+    );
+}
+
 /// `batch002` of FC1, FC2 and FB3 (as `partial`'s) in a folder linked to `plant.sclb`; STEP 7
 /// holds FC12 too, a copied block of an upload without declaration that FC2's new text names.
 pub(super) fn linked_batch(tag: &str) -> (Tmp, SyncDir, ProjectRef, Fake, PathBuf) {
@@ -1295,4 +1461,81 @@ fn panic_during_second_source_compile_still_puts_back() {
             .any(|l| l.starts_with("copy SFB4 from ") && !l.contains("Standard Library")),
         "expected put_back on panic: {seen:?}"
     );
+}
+
+/// A kept block refuses the edit check as `kept` (not `block`, which the daemon
+/// would take as nothing to keep and write anyway), naming withdraw.
+#[test]
+fn a_kept_block_is_refused_by_the_check_and_not_written() {
+    let (_t, sync, project, mut s7, tools) = linked("sclb-kept-check", true);
+    edit(
+        &sync,
+        FB10,
+        "FUNCTION_BLOCK FB 10\nBEGIN\n// KEPT\nEND_FUNCTION_BLOCK\n",
+    );
+    let r = import_now(&sync, &project, &mut s7);
+    assert_eq!(outcomes(&r), vec![o("FB10", "refused")]);
+    assert!(!r.ok);
+    let note = &r.items[0].note;
+    assert!(note.contains("refuses it as FB10's source"), "{note}");
+    assert!(
+        note.contains("keep-original") && note.contains("--withdraw"),
+        "{note}"
+    );
+    assert!(s7.writes.is_empty(), "nothing written: {:?}", s7.writes);
+    let log = log(&tools);
+    assert!(log.contains("--check --json"), "{log}");
+    assert!(!log.contains("--note"), "no edit kept: {log}");
+}
+
+/// The queued `edit --from` path refuses a kept block and names withdraw too.
+#[test]
+fn a_kept_block_is_refused_by_the_edit_from_path() {
+    let (_t, sync, project, mut s7, tools) = linked("sclb-kept-from", false);
+    edit(
+        &sync,
+        FB10,
+        "FUNCTION_BLOCK FB 10\nBEGIN\n// KEPT\nEND_FUNCTION_BLOCK\n",
+    );
+    let r = import_now(&sync, &project, &mut s7);
+    assert_eq!(outcomes(&r), vec![o("FB10", "verified")]);
+    assert_eq!(sclb::pending(&sync.root), 1);
+    let sync = SyncDir::new(&sync.root, "git").with_sclbench(Ok(tools.join("sclbench")));
+    let r = record_pending(&sync, &project);
+    assert_eq!(outcomes(&r), vec![o("FB10", "refused")]);
+    assert!(!r.ok);
+    let note = &r.items[0].note;
+    assert!(
+        note.contains("keep-original") && note.contains("--withdraw"),
+        "{note}"
+    );
+    assert_eq!(sclb::pending(&sync.root), 0);
+}
+
+#[test]
+fn the_linked_store_says_which_blocks_it_keeps_or_why_it_cannot_be_asked() {
+    let (_t, sync, _project, _s7, tools) = linked("keeps-query", true);
+    let empty = sclb::linked_keeps(&sync).unwrap();
+    assert!(empty.blocks.is_empty());
+    assert!(empty.why_not.is_none());
+    std::fs::write(
+        tools.join("kept.json"),
+        r#"{"blocks":[{"folder":"0000000d","block":"FC1"}],"count":1}"#,
+    )
+    .unwrap();
+    let keeps = sclb::linked_keeps(&sync).unwrap();
+    assert_eq!(
+        keeps.refusal(Some("0000000d"), "fc1").as_deref(),
+        Some(
+            "FC1 is kept as the original in plant.sclb: use the restored source again (withdraw) first"
+        )
+    );
+    assert!(keeps.refusal(Some("00000001"), "FC1").is_none());
+    assert!(keeps.unknown_warning("FC1").is_none());
+    std::fs::write(tools.join("keep-fail"), "1").unwrap();
+    let unknown = sclb::linked_keeps(&sync).unwrap();
+    assert!(unknown.refusal(None, "FC1").is_none());
+    let warning = unknown.unknown_warning("FC1").unwrap();
+    assert!(warning.contains("could not ask plant.sclb"), "{warning}");
+    assert!(warning.contains("not checked"), "{warning}");
 }

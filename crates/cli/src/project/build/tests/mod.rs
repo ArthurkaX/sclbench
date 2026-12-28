@@ -6,6 +6,8 @@ use super::regenerate::{
     regenerated_with_declaration_needs,
 };
 use super::*;
+
+mod keep;
 use crate::project::globals::SYMBOLS;
 use crate::project::names::Names;
 use crate::project::view::{FcReturn, Language, PreparedLifted, Status};
@@ -660,7 +662,17 @@ fn a_folder_with_other_files_is_no_build() {
     fs::write(dir.join("notes.txt"), "mine").expect("file");
     assert!(previous_build(&dir).is_err());
     let files = BTreeMap::from([("plc/order.txt".to_owned(), b"FC7\tcopy\r\n".to_vec())]);
-    assert!(write_record(&dir, Path::new("plant.sclb"), false, false, &files).is_ok());
+    assert!(
+        write_record(
+            &dir,
+            Path::new("plant.sclb"),
+            false,
+            false,
+            &files,
+            &BTreeSet::new()
+        )
+        .is_ok()
+    );
     let previous = previous_build(&dir)
         .ok()
         .map(|files| files.into_keys().collect::<Vec<_>>());
@@ -680,7 +692,17 @@ fn a_rebuild_changing_a_folder_drops_its_import_result() {
     };
     let first = files("FC1\tsource\r\n");
     assert!(write_files(&dir, &BTreeMap::new(), &first).is_ok());
-    assert!(write_record(&dir, Path::new("plant.sclb"), false, false, &first).is_ok());
+    assert!(
+        write_record(
+            &dir,
+            Path::new("plant.sclb"),
+            false,
+            false,
+            &first,
+            &BTreeSet::new()
+        )
+        .is_ok()
+    );
     for plc in ["a", "b"] {
         fs::write(dir.join(plc).join(IMPORT_RESULT), "{}").expect("import result");
     }
@@ -1965,3 +1987,5 @@ mod protected;
 mod put_back_cycles;
 mod stale_udt;
 mod stl_guard;
+
+mod edit_keep;

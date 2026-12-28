@@ -8,12 +8,16 @@
 //! more out of the same bytes. An IO list and a document are one file each,
 //! kept as they came, in the encoding they came in.
 
+mod accept;
 mod edits;
+mod keep;
 mod merge;
 mod names;
 mod runs;
 
+pub use accept::AcceptDecision;
 pub use edits::{Edit, NewEdit, Rows};
+pub use keep::KeepDecision;
 pub use merge::{MergeChoice, MergeDecision, NewMergeDecision};
 pub use names::{Batch, NameRow, NameSource, NameStatus, NewName, VarRef};
 pub use runs::{HistoryRow, NewRun, Run, RunItem, RunKind, Verdict};
@@ -29,14 +33,14 @@ use std::{
 const FORMAT: &str = "sclbench project";
 /// The schema this version writes; an older file is upgraded on open
 /// ([`UPGRADES`]), a newer one is refused.
-const SCHEMA: i64 = 9;
+const SCHEMA: i64 = 11;
 
 /// How long an open waits for another command's write lock.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What takes schema `n` to `n + 1`, at index `n - 1`; a new project runs
 /// [`CREATE`] and then all of them.
-const UPGRADES: [&str; 8] = [
+const UPGRADES: [&str; 10] = [
     names::CREATE,
     names::SUPERSEDED_BY,
     names::DATA_TYPE,
@@ -45,6 +49,8 @@ const UPGRADES: [&str; 8] = [
     names::DECIDED_AT,
     merge::CREATE,
     edits::CREATE,
+    accept::CREATE,
+    keep::CREATE,
 ];
 
 const CREATE: &str = "
@@ -191,6 +197,16 @@ pub enum Error {
         block: String,
         choice: String,
     },
+    /// An edit with text was asked for a block whose original is kept.
+    EditWhileKept {
+        folder: String,
+        block: String,
+    },
+    /// A keep (or its undo) was asked for a block with an edit in force.
+    KeepWhileEdited {
+        folder: String,
+        block: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -218,6 +234,14 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "merge decision {folder} {block}: unknown choice `{choice}`"
+            ),
+            Error::EditWhileKept { folder, block } => write!(
+                f,
+                "{folder} {block}: its original is kept; an edit cannot be in force"
+            ),
+            Error::KeepWhileEdited { folder, block } => write!(
+                f,
+                "{folder} {block}: an edit is in force; its original cannot be kept"
             ),
         }
     }
@@ -1050,6 +1074,122 @@ mod tests {
         let hist = store.history(10).unwrap();
         assert!(hist.iter().any(|h| h.action == "merge-set"));
         assert!(hist.iter().any(|h| h.action == "merge-unset"));
+    }
+
+    #[test]
+    fn a_schema_9_project_gets_the_accept_decisions_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(CREATE).unwrap();
+        for step in &UPGRADES[..8] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO meta (key, value) VALUES ('format', 'sclbench project'), ('schema', '9');",
+        )
+        .unwrap();
+        let mut store = Store::checked(conn, Path::new("old9.sclb")).unwrap();
+        let decision = AcceptDecision {
+            folder: "00000001".into(),
+            block: "FC5".into(),
+            original_hash: "aa".into(),
+            new_hash: "bb".into(),
+            hash_version: 1,
+            fields: "MC5CODE".into(),
+            original_code: "L 1".into(),
+            new_code: "L 2".into(),
+            detail: "differs MC5CODE".into(),
+            reason: "tested".into(),
+            decided_by: "user".into(),
+            decided_at: String::new(),
+        };
+        store.set_accept_decision(&decision).unwrap();
+        let saved = store.accept_decision("00000001", "FC5").unwrap().unwrap();
+        assert_eq!(saved.new_code, "L 2");
+        assert_eq!(saved.reason, "tested");
+        assert_eq!(saved.hash_version, 1);
+        assert_eq!(saved.fields, "MC5CODE");
+        assert!(!saved.decided_at.is_empty());
+        assert!(store.unset_accept_decision("00000001", "FC5").unwrap());
+        assert!(!store.unset_accept_decision("00000001", "FC5").unwrap());
+    }
+
+    #[test]
+    fn a_schema_10_project_gets_the_keep_original_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(CREATE).unwrap();
+        for step in &UPGRADES[..9] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO meta (key, value) VALUES ('format', 'sclbench project'), ('schema', '10');",
+        )
+        .unwrap();
+        let mut store = Store::checked(conn, Path::new("old10.sclb")).unwrap();
+        // existing schema-10 data stays: a set acceptance is still there
+        store
+            .set_accept_decision(&AcceptDecision {
+                folder: "00000001".into(),
+                block: "FC5".into(),
+                original_hash: "aa".into(),
+                new_hash: "bb".into(),
+                hash_version: 1,
+                fields: "MC5CODE".into(),
+                original_code: "L 1".into(),
+                new_code: "L 2".into(),
+                detail: "differs".into(),
+                reason: "tested".into(),
+                decided_by: "user".into(),
+                decided_at: String::new(),
+            })
+            .unwrap();
+        let kept = KeepDecision {
+            folder: "00000001".into(),
+            block: "FB10".into(),
+            content_hash: "hash".into(),
+            hash_version: 1,
+            reason: "keep".into(),
+            kept_by: "user".into(),
+            kept_at: String::new(),
+        };
+        store.set_keep_decision(&kept).unwrap();
+        let saved = store.keep_decision("00000001", "FB10").unwrap().unwrap();
+        assert_eq!(saved.content_hash, "hash");
+        assert_eq!(saved.reason, "keep");
+        assert_eq!(saved.hash_version, 1);
+        assert!(!saved.kept_at.is_empty());
+        assert_eq!(store.keep_decisions().unwrap().len(), 1);
+        assert!(store.keep_decision("00000001", "FC5").unwrap().is_none());
+        assert!(store.accept_decision("00000001", "FC5").unwrap().is_some());
+        assert!(store.unset_keep_decision("00000001", "FB10").unwrap());
+        assert!(!store.unset_keep_decision("00000001", "FB10").unwrap());
+        let restored = KeepDecision {
+            reason: "kept as it was".into(),
+            kept_by: "alice".into(),
+            kept_at: "2020-01-02T03:04:05Z".into(),
+            ..kept
+        };
+        store.restore_keep_decision(&restored).unwrap();
+        assert_eq!(
+            store.keep_decision("00000001", "FB10").unwrap().unwrap(),
+            restored
+        );
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(CREATE).unwrap();
+        for step in &UPGRADES {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO meta (key, value) VALUES ('format', 'sclbench project'), ('schema', '12');",
+        )
+        .unwrap();
+        assert!(matches!(
+            Store::checked(conn, Path::new("new12.sclb")),
+            Err(Error::NotAProject { .. })
+        ));
     }
 
     #[test]

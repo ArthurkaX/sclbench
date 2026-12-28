@@ -44,6 +44,7 @@ pub(super) fn clean_online_scratches() {
 
 /// The window closed: drop the scratch copies now, or after the running block difference ends.
 pub(super) fn request_online_cleanup() {
+    with(|s| s.online_diff_pending = None);
     if with(|s| s.online_diff_running || s.online_restore_running) {
         with(|s| s.online_cleanup = true);
         log("online diff: cleanup waits for the block difference's run");
@@ -71,7 +72,7 @@ fn new_online_scratch() -> PathBuf {
 }
 
 fn start_online_run(hwnd: HWND, live: &Live, what: &str, dir: &str) {
-    begin_run(hwnd, live, what, dir);
+    begin_run(hwnd, live, what, dir, false);
     serve::send(&Event::Progress(Progress {
         run: what.to_string(),
         phase: "start".into(),
@@ -212,6 +213,7 @@ fn post_online_compare(
     });
     let done = Box::new(Done {
         what: what.clone(),
+        project: None,
         open: None,
         result: if ok { Ok(summary) } else { Err(summary) },
         quiet: false,
@@ -765,6 +767,7 @@ fn post_online_diff(
     });
     let done = Box::new(Done {
         what: what.clone(),
+        project: None,
         open: None,
         result: if ok { Ok(summary) } else { Err(summary) },
         quiet: false,
@@ -840,14 +843,20 @@ pub(super) fn start_online_diff(hwnd: HWND, ask: DiffAsk) {
             )
         }
     };
-    if let Some(what) = online_busy() {
-        send_online_diff(OnlineDiffUpdate {
-            project: project.name.clone(),
-            block: ask.block,
-            state: DiffState::Failed(format!("another run is going on: {what}")),
+    if online_busy().is_some() {
+        let ask = with(|s| {
+            crate::desktop::online_diff::admit_diff(true, &mut s.online_diff_pending, ask)
         });
+        if let Some(ask) = ask {
+            start_online_diff(hwnd, ask);
+        } else {
+            log("online difference waits for the running operation");
+        }
         return;
     }
+    let ask =
+        with(|s| crate::desktop::online_diff::admit_diff(false, &mut s.online_diff_pending, ask))
+            .expect("idle admits a diff");
     let what = format!("Difference {} of {}", ask.block, project.name);
     log(&format!(
         "{what}: {} ({})",
@@ -901,6 +910,16 @@ pub(super) fn start_online_diff(hwnd: HWND, ask: DiffAsk) {
     start_online_run(hwnd, &shown_live, &what, sync.as_deref().unwrap_or(""));
 }
 
+/// Starts the newest "Show difference" that waited for a running operation, once idle.
+pub(super) fn start_pending_online_diff(hwnd: HWND) {
+    let busy = with(|s| s.online_diff_running || s.online_restore_running || s.run.is_some());
+    let ask =
+        with(|s| crate::desktop::online_diff::take_pending_diff(busy, &mut s.online_diff_pending));
+    if let Some(ask) = ask {
+        start_online_diff(hwnd, ask);
+    }
+}
+
 /// Takes one block from the CPU into the project on a thread of its own, with the run's meter:
 /// the online-diff window shows its progress, then the result through `WM_DONE`.
 struct OnlineRestoreJob {
@@ -910,6 +929,7 @@ struct OnlineRestoreJob {
     block: String,
     keep_startup: bool,
     update_source: bool,
+    source_only: bool,
     scratch: PathBuf,
     upload: Option<UploadProgramSide>,
     /// The upload project linked to the sync folder, for the CPU comparison's `--upload`
@@ -933,6 +953,7 @@ fn spawn_online_restore(job: OnlineRestoreJob) {
         block,
         keep_startup,
         update_source,
+        source_only,
         scratch,
         upload,
         upload_compare,
@@ -964,6 +985,7 @@ fn spawn_online_restore(job: OnlineRestoreJob) {
             block: &block,
             keep_startup,
             update_source,
+            source_only,
             scratch: &scratch,
             backup: &backup,
             setup,
@@ -1065,7 +1087,7 @@ fn restore_end(result: Result<crate::desktop::online_diff::RestoreOutcome, Strin
         Ok(outcome) => {
             let mut summary = outcome.summary.clone();
             if let Some(b) = &outcome.backup {
-                summary.push_str(&format!("; backup: {b}"));
+                summary.push_str(&format!("; project backup: {b}"));
             }
             for w in &outcome.warnings {
                 summary.push_str(&format!("; {w}"));
@@ -1102,6 +1124,7 @@ fn post_online_restore(
     });
     let done = Box::new(Done {
         what: what.clone(),
+        project: None,
         open: None,
         result: if ok { Ok(summary) } else { Err(summary) },
         quiet: false,
@@ -1205,7 +1228,11 @@ pub(super) fn start_online_restore(hwnd: HWND, ask: RestoreAsk) {
             }
         };
     let word = origin.take_source();
-    let what = format!("Take {} from {} of {}", ask.block, word, project.name);
+    let what = if ask.source_only {
+        format!("Update source of {} in {}", ask.block, project.name)
+    } else {
+        format!("Take {} from {} of {}", ask.block, word, project.name)
+    };
     log(&format!(
         "{what}: {} (backup {})",
         project.path.as_deref().unwrap_or(""),
@@ -1228,6 +1255,7 @@ pub(super) fn start_online_restore(hwnd: HWND, ask: RestoreAsk) {
         block: ask.block.clone(),
         keep_startup: ask.keep_startup,
         update_source: ask.update_source,
+        source_only: ask.source_only,
         scratch,
         upload,
         upload_compare,
@@ -1391,6 +1419,7 @@ fn post_online_preview(
     let RestoreEnd { state, ok, summary } = end;
     let done = Box::new(Done {
         what,
+        project: None,
         open: None,
         result: if ok { Ok(summary) } else { Err(summary) },
         quiet: true,
@@ -1682,7 +1711,7 @@ fn spawn_online_take_write(job: OnlineTakeJob) {
                 Ok(outcome) => {
                     let mut summary = outcome.summary.clone();
                     if let Some(b) = &outcome.backup {
-                        summary.push_str(&format!("; backup: {b}"));
+                        summary.push_str(&format!("; project backup: {b}"));
                     }
                     for w in &outcome.warnings {
                         summary.push_str(&format!("; {w}"));
@@ -1756,6 +1785,7 @@ fn post_online_name(target: usize, project: String, block: String, end: RestoreE
     });
     let done = Box::new(Done {
         what: format!("Name {} of {}", project, block),
+        project: None,
         open: None,
         result: if ok { Ok(summary) } else { Err(summary) },
         quiet: true,

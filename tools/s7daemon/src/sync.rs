@@ -682,8 +682,24 @@ impl SyncDir {
         stamp_changes: &[(Key, Option<String>)],
         message: &str,
     ) -> Result<(), String> {
+        if let Some((old, commit)) =
+            self.prepare_base_with_stamps(file_changes, stamp_changes, message)?
+        {
+            self.update_base_commit(old.as_deref(), &commit)?;
+        }
+        Ok(())
+    }
+
+    /// Builds the base commit without moving `BASE_REF`. Returns its old and new commits, or
+    /// `None` when there is nothing to commit.
+    pub fn prepare_base_with_stamps(
+        &self,
+        file_changes: &[(Key, Option<File>)],
+        stamp_changes: &[(Key, Option<String>)],
+        message: &str,
+    ) -> Result<Option<(Option<String>, String)>, String> {
         if file_changes.is_empty() && stamp_changes.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let mut base = self.read_base_with_stamps()?;
         let mut set = Vec::new();
@@ -715,11 +731,17 @@ impl SyncDir {
             }
         }
         if set.is_empty() && remove.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
-        self.git
-            .update_ref_tree(BASE_REF, &self.scratch("base"), &set, &remove, message)?;
-        Ok(())
+        let prepared =
+            self.git
+                .prepare_ref_tree(BASE_REF, &self.scratch("base"), &set, &remove, message)?;
+        Ok(Some(prepared))
+    }
+
+    /// Moves `BASE_REF` to `commit`, only while it still holds `old`.
+    pub fn update_base_commit(&self, old: Option<&str>, commit: &str) -> Result<(), String> {
+        self.git.update_ref_to(BASE_REF, commit, old)
     }
 
     /// The base with these blocks/sources set to a text (`Some`) or taken out (`None`).
@@ -758,8 +780,10 @@ impl SyncDir {
 
     /// Removes the scratch under `.git/s7sync` a crashed run left: every folder and file there
     /// except the persistent state: the sclbench queue and its record (`sclb-pending.tsv`,
-    /// `sclb-pending/`, `sclb-kept.tsv`), the positional-name marks (`positional.tsv`) and the
-    /// last write backups (`before/`). Also removes a stale git index or base-ref lock older than
+    /// `sclb-pending/`, `sclb-kept.tsv`), the positional-name marks (`positional.tsv`), the
+    /// source-unit match evidence (`source-matches.tsv`), the records of blocks taken without
+    /// updating their source (`source-not-updated.tsv`) and the last write backups (`before/`).
+    /// Also removes a stale git index or base-ref lock older than
     /// ten minutes (no git process can still hold a lock that old) and half-written `.tmp` files
     /// under `view/`. `_held` is the proof that this process holds the write lock: cleanup must
     /// never touch a live run's scratch without it. Returns what went (names relative to the
@@ -792,6 +816,9 @@ impl SyncDir {
                         | "sclb-pending.tsv"
                         | "sclb-pending"
                         | "positional.tsv"
+                        | "source-matches.tsv"
+                        | "source-not-updated.tsv"
+                        | "keep-rollback-failed"
                         | "before"
                 ) {
                     continue;
@@ -849,6 +876,96 @@ pub(crate) fn same_path(a: &str, b: &str) -> bool {
             .to_lowercase()
     };
     n(a) == n(b)
+}
+
+/// A keep-original whose rollback failed leaves this file in the sync folder's git state, so
+/// later writes into the copy are refused until the user deals with the backup.
+pub const KEEP_FAILED_FILE: &str = ".git/s7sync/keep-rollback-failed";
+
+/// Why writes into `sync_root` are blocked after a failed keep rollback, if they are.
+/// Only a missing marker is clear: an empty, unreadable or non-UTF-8 marker also blocks,
+/// with the marker path and what to do about it.
+pub fn keep_failed(sync_root: &Path) -> Option<String> {
+    let path = sync_root.join(KEEP_FAILED_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
+        Ok(_) => Some(format!(
+            "{} is empty: put the copy back from the keep-original backup and check it, then delete this file",
+            path.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Some(format!(
+            "{} is not UTF-8 text (a damaged marker): put the copy back from the keep-original backup and check it, then delete this file",
+            path.display()
+        )),
+        Err(e) => Some(format!(
+            "{} cannot be read ({e}): put the copy back from the keep-original backup and check it, then delete this file",
+            path.display()
+        )),
+    }
+}
+
+/// Blocks later writes into `sync_root` and records where the backup is and what to do.
+/// The new text goes to a temporary file beside the marker and replaces it with one rename,
+/// so a failure or a crash leaves the old marker whole.
+pub fn mark_keep_failed(sync_root: &Path, message: &str) -> Result<(), String> {
+    let path = sync_root.join(KEEP_FAILED_FILE);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = path.with_file_name(tmp_name);
+    if let Err(e) = std::fs::write(&tmp, message) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tmp.display()));
+    }
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", path.display()));
+    }
+    Ok(())
+}
+
+/// Removes the blocking marker once a keep has finished or been put back.
+pub fn clear_keep_failed(sync_root: &Path) -> Result<(), String> {
+    let path = sync_root.join(KEEP_FAILED_FILE);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// The text put in the marker: where the good state is and the file to delete after dealing
+/// with it. Written before the first change and kept when a return fails.
+pub fn keep_failed_text(sync_root: &Path, backup: &Path, why: &str) -> String {
+    format!(
+        "the good state is in the backup folder {}; once you have put everything back and checked the copy, delete {} (or remove the file .git/s7sync/keep-rollback-failed in the sync folder). What happened: {why}",
+        backup.display(),
+        sync_root.join(KEEP_FAILED_FILE).display()
+    )
+}
+
+/// Refuses a write into the sync folder at `sync_root` while its keep-original rollback marker
+/// blocks it.
+pub fn refuse_keep_failed_root(sync_root: &Path) -> Result<(), String> {
+    if let Some(why) = keep_failed(sync_root) {
+        return Err(format!(
+            "a previous keep-original did not put everything back; deal with its backup first: {why}"
+        ));
+    }
+    Ok(())
+}
+
+/// A write into `project` is refused while a failed keep-original rollback has left its sync
+/// folder blocked; the reason names the backup folder.
+pub fn refuse_keep_failed_beside(project: &Path) -> Result<(), String> {
+    let reference = crate::desktop::title::ProjectRef::from_path(&project.to_string_lossy());
+    let Some(sync_path) = sync_folder(&reference) else {
+        return Ok(());
+    };
+    refuse_keep_failed_root(Path::new(&sync_path))
 }
 
 /// The sync folder is the project folder's name with this after it. Windows paths are handled as
@@ -1228,6 +1345,8 @@ mod tests {
         std::fs::write(scratch.join("sclb-pending.tsv"), "q").unwrap();
         std::fs::write(scratch.join("sclb-kept.tsv"), "k").unwrap();
         std::fs::write(scratch.join("positional.tsv"), "m").unwrap();
+        std::fs::write(scratch.join("source-matches.tsv"), "u").unwrap();
+        std::fs::write(scratch.join("source-not-updated.tsv"), "s").unwrap();
         std::fs::create_dir_all(scratch.join("before").join("run1")).unwrap();
         std::fs::write(scratch.join("before").join("run1").join("f"), "b").unwrap();
         let view = root.join("view").join("S7_Program").join("Blocks");
@@ -1279,6 +1398,8 @@ mod tests {
         assert!(scratch.join("sclb-pending.tsv").exists());
         assert!(scratch.join("sclb-kept.tsv").exists());
         assert!(scratch.join("positional.tsv").exists());
+        assert!(scratch.join("source-matches.tsv").exists());
+        assert!(scratch.join("source-not-updated.tsv").exists());
         assert!(scratch.join("before").join("run1").join("f").exists());
         assert!(scratch.join("sclb-pending").join("queued").exists());
         let _ = std::fs::remove_dir_all(&root);
@@ -1361,5 +1482,123 @@ mod tests {
         assert_eq!(linked_upload(&root).as_deref(), Some(r"D:\S7\upl_PLC1"));
         assert!(save_upload(&root.join("missing"), r"D:\S7\upl").is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn keep_failed_blocks_empty_unreadable_and_non_utf8_markers() {
+        let root =
+            std::env::temp_dir().join(format!("s7daemon-keep-failed-{}", crate::util::unique()));
+        let marker = root.join(KEEP_FAILED_FILE);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        // no marker: clear
+        assert_eq!(keep_failed(&root), None);
+        // an ordinary marker says why
+        std::fs::write(&marker, "the good state is in backup X\n").unwrap();
+        let text = keep_failed(&root).unwrap();
+        assert!(text.contains("backup X"), "{text}");
+        // an empty marker is blocked and names the file and what to do
+        std::fs::write(&marker, "  \n").unwrap();
+        let text = keep_failed(&root).unwrap();
+        assert!(text.contains(&marker.display().to_string()), "{text}");
+        assert!(text.contains("delete") && text.contains("check"), "{text}");
+        // a marker that is not UTF-8 is blocked too
+        std::fs::write(&marker, [0xff, 0xfe, 0x00]).unwrap();
+        let text = keep_failed(&root).unwrap();
+        assert!(text.contains(&marker.display().to_string()), "{text}");
+        assert!(text.contains("delete") && text.contains("check"), "{text}");
+        // an unreadable marker (here a directory in its place) is blocked too
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        let text = keep_failed(&root).unwrap();
+        assert!(text.contains(&marker.display().to_string()), "{text}");
+        assert!(text.contains("delete") && text.contains("check"), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mark_keep_failed_replaces_the_marker_through_a_temp_beside_it() {
+        let root =
+            std::env::temp_dir().join(format!("s7daemon-mark-failed-{}", crate::util::unique()));
+        let marker = root.join(KEEP_FAILED_FILE);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        mark_keep_failed(&root, "first").unwrap();
+        assert_eq!(keep_failed(&root).as_deref(), Some("first"));
+        let tmp = marker.with_file_name("keep-rollback-failed.tmp");
+        assert!(!tmp.exists());
+        // a blocked temp path leaves the old marker whole
+        std::fs::create_dir(&tmp).unwrap();
+        let err = mark_keep_failed(&root, "second").unwrap_err();
+        assert!(err.contains(&tmp.display().to_string()), "{err}");
+        assert_eq!(keep_failed(&root).as_deref(), Some("first"));
+        std::fs::remove_dir(&tmp).unwrap();
+        mark_keep_failed(&root, "second").unwrap();
+        assert_eq!(keep_failed(&root).as_deref(), Some("second"));
+        assert!(!tmp.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn function_body<'a>(source: &'a str, name: &str) -> &'a str {
+        let needle = format!("pub fn {name}(");
+        let start = source
+            .find(&needle)
+            .or_else(|| {
+                let needle = format!("fn {name}(");
+                source.find(&needle)
+            })
+            .unwrap_or_else(|| panic!("no fn {name} in the source"));
+        let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+        let indent = source[line_start..start]
+            .chars()
+            .take_while(|c| *c == ' ')
+            .count();
+        let rest = &source[start..];
+        let mut pos = 0;
+        for line in rest.split_inclusive('\n') {
+            if pos > 0 {
+                let stripped = line.trim_start();
+                let line_indent = line.len() - stripped.len();
+                if line_indent <= indent
+                    && (stripped.starts_with("fn ")
+                        || stripped.starts_with("pub fn ")
+                        || stripped.starts_with("pub(crate) fn ")
+                        || stripped.starts_with("pub(super) fn ")
+                        || stripped.starts_with("pub(in "))
+                {
+                    return &rest[..pos];
+                }
+            }
+            pos += line.len();
+        }
+        rest
+    }
+
+    #[test]
+    fn every_writer_into_a_project_asks_the_keep_failed_guard() {
+        let writers: &[(&str, &str)] = &[
+            ("ops/write_build/mod.rs", "validate"),
+            ("ops/import_build/mod.rs", "run"),
+            ("ops/import/mod.rs", "import_in_order"),
+            ("ops/export/mod.rs", "export_take"),
+            ("ops/export/mod.rs", "export_with_texts"),
+            ("ops/write_build/online_restore/mod.rs", "restore"),
+            ("ops/write_build/online_restore/code.rs", "write"),
+            ("ops/write_build/online_restore/names.rs", "take_write"),
+            ("ops/write_build/keep/plan.rs", "build"),
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for (file, function) in writers {
+            let path = src.join(file);
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let body = function_body(&text, function);
+            let guard = body.find("refuse_keep_failed_beside").unwrap_or_else(|| {
+                panic!("writer {file}::{function} does not ask refuse_keep_failed_beside")
+            });
+            if let Some(lock) = body.find("WriteLock::system()") {
+                assert!(
+                    guard > lock,
+                    "writer {file}::{function} asks the guard before taking the lock"
+                );
+            }
+        }
     }
 }

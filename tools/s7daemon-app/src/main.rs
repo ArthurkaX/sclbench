@@ -34,18 +34,27 @@ fn pick_owner(_window: &gpui_kit::Window) -> usize {
 }
 
 #[cfg(not(windows))]
-fn pick_panels(owner: usize) -> Result<Vec<std::path::PathBuf>, String> {
-    demo::pick_panels(owner)
+fn pick_panels(
+    owner: usize,
+    initial: Option<&std::path::Path>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    demo::pick_panels(owner, initial)
 }
 
 #[cfg(not(windows))]
-fn pick_io(owner: usize) -> Result<Vec<std::path::PathBuf>, String> {
-    demo::pick_io(owner)
+fn pick_io(
+    owner: usize,
+    initial: Option<&std::path::Path>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    demo::pick_io(owner, initial)
 }
 
 #[cfg(not(windows))]
-fn pick_documents(owner: usize) -> Result<Vec<std::path::PathBuf>, String> {
-    demo::pick_documents(owner)
+fn pick_documents(
+    owner: usize,
+    initial: Option<&std::path::Path>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    demo::pick_documents(owner, initial)
 }
 
 #[cfg(not(windows))]

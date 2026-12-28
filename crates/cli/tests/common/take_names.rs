@@ -1046,7 +1046,7 @@ fn a_take_names_edit_with_a_changed_type_is_not_a_names_only_previous() {
 }
 
 #[test]
-fn a_sync_file_holding_several_blocks_is_refused_with_its_reason() {
+fn a_sync_file_holding_several_blocks_gets_only_this_blocks_piece_replaced() {
     let (dir, store, backup) = setup("take_multiblock", true);
     let backup_spec = backup.display().to_string();
     let sync_root = dir.join("sync");
@@ -1073,11 +1073,10 @@ fn a_sync_file_holding_several_blocks_is_refused_with_its_reason() {
     assert_eq!(list.code, 0, "{}{}", list.out, list.err);
     let v = json(&list);
     assert_eq!(v["sync_only"], false, "{v}");
-    let why = v["sync_file_error"].as_str().unwrap_or("");
-    assert!(why.contains("holds several blocks"), "{v}");
+    assert!(v["sync_file_error"].is_null(), "{v}");
     let hash = v["text_hash"].as_str().unwrap().to_string();
     let before = fs::read(&store).unwrap();
-    let refused = sclbench(&[
+    let written = sclbench(&[
         "take-names",
         &store,
         "DB1",
@@ -1092,16 +1091,16 @@ fn a_sync_file_holding_several_blocks_is_refused_with_its_reason() {
         &hash,
         "--json",
     ]);
-    assert_ne!(refused.code, 0, "{}", refused.out);
-    let rv = json(&refused);
-    assert!(
-        rv["reason"]
-            .as_str()
-            .is_some_and(|s| s.contains("holds several blocks")),
-        "{rv}"
-    );
-    assert_eq!(fs::read(&store).unwrap(), before);
-    assert_eq!(fs::read_to_string(&src).unwrap(), two);
+    assert_eq!(written.code, 0, "{}{}", written.out, written.err);
+    let wv = json(&written);
+    assert_eq!(wv["sync_file_updated"], true, "{wv}");
+    assert_ne!(fs::read(&store).unwrap(), before);
+    let text = fs::read_to_string(&src).unwrap();
+    assert!(text.contains("Old : INT"), "{text}");
+    assert!(!text.contains("STAT0 : INT"), "{text}");
+    assert!(text.contains("DATA_BLOCK DB 2"), "{text}");
+    assert!(text.contains("Other : INT"), "{text}");
+    assert!(text.contains("END_DATA_BLOCK"), "{text}");
     let _ = dir;
 }
 

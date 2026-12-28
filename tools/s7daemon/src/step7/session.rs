@@ -913,6 +913,8 @@ pub fn open_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::util::test_script::write_script;
     use s7com::protocol::{
         BlockMeta, GenBlock as GB, GenSource as GS, GenSymbols as GY, SourceMeta,
     };
@@ -1081,28 +1083,6 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    fn write_script(path: &Path, body: &str) {
-        use std::io::Write as _;
-        use std::os::unix::fs::PermissionsExt as _;
-        // Write via a child process so the parent never holds a write fd to `path` across another
-        // test thread's `fork()` (which would otherwise fail `execve` with ETXTBSY).
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", "cat > \"$1\"", "sh"])
-            .arg(path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(body.as_bytes())
-            .unwrap();
-        assert!(child.wait().unwrap().success());
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[cfg(unix)]

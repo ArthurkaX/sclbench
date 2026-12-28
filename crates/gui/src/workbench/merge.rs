@@ -484,8 +484,8 @@ mod tests {
         let v = view(
             Vec::new(),
             &[
-                "coupling: DB9 is an instance DB of FB9 with differing layout, but DB9 is `offline` and FB9 is `upload`; take both from the same side (e.g. `merge set ... --take upload FB9 DB9`)",
-                "dependency: FB1 (offline) uses FC5, which is dropped; keep it (`merge set ... --take offline FC5`)",
+                "coupling: DB9 is an instance DB of FB9 with differing layout, but DB9 is offline and FB9 is upload; take both from the same side (e.g. merge set ... --take upload FB9 DB9)",
+                "dependency: FB1 (offline) uses FC5, which is dropped; keep it (merge set ... --take offline FC5)",
                 "something without a fix",
             ],
         );
@@ -494,13 +494,13 @@ mod tests {
         assert!(got[0].problem.starts_with("coupling: DB9"));
         assert_eq!(
             got[0].fix,
-            "take both from the same side (e.g. `merge set ... --take upload FB9 DB9`)"
+            "take both from the same side (e.g. merge set ... --take upload FB9 DB9)"
         );
         assert_eq!(
             got[1].problem,
             "dependency: FB1 (offline) uses FC5, which is dropped"
         );
-        assert_eq!(got[1].fix, "keep it (`merge set ... --take offline FC5`)");
+        assert_eq!(got[1].fix, "keep it (merge set ... --take offline FC5)");
         assert_eq!(got[2].fix, "");
     }
 

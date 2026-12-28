@@ -66,9 +66,9 @@ impl Workbench {
             Line::Note(text) => text,
             Line::Differs(blocks) => return Some(self.drift_differs(blocks, cx)),
         };
-        // the comparison reads both projects (seconds on a large one): its bar moves meanwhile
+        // the comparison reads both projects (seconds on a large one): its bar stays still meanwhile
         if self.guide.drift.checking() {
-            return Some(busy("drift-busy", text, None));
+            return Some(busy("drift-busy", text, None, cx));
         }
         Some(muted(text, cx))
     }

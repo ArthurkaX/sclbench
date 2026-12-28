@@ -3,7 +3,7 @@
 //! the lifter's dot and the pipeline's badge.
 
 use super::{LiftMark, NodeKind};
-use gpui_kit::component::{ActiveTheme as _, h_flex, tooltip::Tooltip};
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 use sclbench_cli::report::pipeline::Badge;
 
@@ -183,17 +183,14 @@ impl Dot {
     }
 }
 
-/// One status of the legend in the top bar: its dot, what it means, how many. In a narrow bar
-/// the words end in an ellipsis (the tooltip holds them) and the dot and the count stay: cut at
-/// the bar's edge they read as `lifted to :`.
+/// One counter of the workbench's status line: its dot, what it means, how many, in full words
+/// (the line wraps when it runs out of room instead of cutting them).
 pub fn legend(dot: Dot, label: &str, count: usize) -> impl IntoElement {
-    let whole = SharedString::from(format!("{label} {count}"));
     h_flex()
         .id(SharedString::from(format!("legend-{label}")))
-        .min_w_0()
+        .flex_none()
         .gap_1()
         .child(dot.render())
-        .child(div().min_w_0().truncate().child(label.to_string()))
-        .child(div().flex_none().child(count.to_string()))
-        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+        .child(div().whitespace_nowrap().child(label.to_string()))
+        .child(div().child(count.to_string()))
 }

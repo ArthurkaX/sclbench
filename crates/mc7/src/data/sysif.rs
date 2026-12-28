@@ -14,12 +14,48 @@ use std::sync::OnceLock;
 
 const TABLE: &str = include_str!(concat!(env!("OUT_DIR"), "/sysif.txt"));
 
+/// A table read from outside this build: the kept table on this PC or one
+/// made from the user's Standard Library. Installed once before a decode.
+static EXTERNAL: OnceLock<String> = OnceLock::new();
+
+fn has_blocks(text: &str) -> bool {
+    text.lines().any(|line| line.starts_with("== "))
+}
+
 /// Whether this build holds the library's table (`build.rs`: a checkout
-/// without `src/sysif.txt` has none). The tests that read its texts return
-/// early without it.
+/// without `src/sysif.txt` has none).
+pub fn built_in_system_library() -> bool {
+    has_blocks(TABLE)
+}
+
+/// Whether a table is in use: built in or installed from outside.
+pub fn system_library_present() -> bool {
+    built_in_system_library() || EXTERNAL.get().is_some_and(|text| has_blocks(text))
+}
+
+/// Installs the table read outside this crate once, before any decode. A
+/// table built into this build wins and ignores the call; a second call is
+/// ignored too, so a decode never changes in the middle of a run.
+pub fn install_system_library(text: &str) -> bool {
+    if built_in_system_library() {
+        return false;
+    }
+    EXTERNAL.set(text.to_owned()).is_ok()
+}
+
+fn table_text() -> &'static str {
+    if built_in_system_library() {
+        TABLE
+    } else {
+        EXTERNAL.get().map(String::as_str).unwrap_or("")
+    }
+}
+
+/// Whether the table this process uses has texts. The tests that read its
+/// texts return early without one.
 #[cfg(test)]
 pub(crate) fn library_present() -> bool {
-    TABLE.contains("\n== ")
+    has_blocks(table_text())
 }
 
 /// The declaration text of SFC (`is_sfc`) or SFB `number`: the sections as
@@ -29,7 +65,14 @@ pub(crate) fn declaration_text(is_sfc: bool, number: u16) -> Option<&'static str
     let index = INDEX.get_or_init(|| {
         // Each block is a line `== SFC58` and its text, up to the next one.
         let mut index = BTreeMap::new();
-        for chunk in TABLE.split("\n== ").skip(1) {
+        for (i, chunk) in table_text().split("\n== ").enumerate() {
+            let chunk = match i {
+                0 => match chunk.strip_prefix("== ") {
+                    Some(rest) => rest,
+                    None => continue,
+                },
+                _ => chunk,
+            };
             let Some((name, text)) = chunk.split_once('\n') else {
                 continue;
             };

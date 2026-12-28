@@ -19,7 +19,7 @@ use s7daemon::desktop::tray::{
 };
 use s7daemon::ops::review::Request;
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -91,11 +91,12 @@ fn pick_files(
     filter_label: &str,
     pattern: &str,
     multi: bool,
-    initial_dir: Option<&std::path::Path>,
+    initial_dir: Option<&Path>,
 ) -> Result<Vec<PathBuf>, String> {
     let filter_text = format!("{filter_label}\0{pattern}\0All files (*.*)\0*.*\0\0");
     let filter: Vec<u16> = filter_text.encode_utf16().collect();
     let initial: Vec<u16> = initial_dir
+        .filter(|p| p.is_dir())
         .map(|p| {
             p.display()
                 .to_string()
@@ -153,36 +154,36 @@ fn pick_files(
 
 /// The system's file dialog for panel backups (several files, `*.psb;*.fwx`), run on its own
 /// thread (not inside gpui's update), owned by `owner`; an empty answer is Cancel.
-pub fn pick_panels(owner: usize) -> Result<Vec<PathBuf>, String> {
+pub fn pick_panels(owner: usize, initial_dir: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     pick_files(
         owner,
         "Add HMI panel backup",
         "HMI panel backups (*.psb;*.fwx)",
         "*.psb;*.fwx",
         true,
-        None,
+        initial_dir,
     )
 }
 
-pub fn pick_io(owner: usize) -> Result<Vec<PathBuf>, String> {
+pub fn pick_io(owner: usize, initial_dir: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     pick_files(
         owner,
         "Add IO list",
         "IO lists (*.csv;*.tsv;*.txt;*.sdf;*.asc)",
         "*.csv;*.tsv;*.txt;*.sdf;*.asc",
         true,
-        None,
+        initial_dir,
     )
 }
 
-pub fn pick_documents(owner: usize) -> Result<Vec<PathBuf>, String> {
+pub fn pick_documents(owner: usize, initial_dir: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     pick_files(
         owner,
         "Add documents",
         "Text files (*.txt;*.md;*.csv;*.log;*.sdf;*.asc)",
         "*.txt;*.md;*.csv;*.log;*.sdf;*.asc",
         true,
-        None,
+        initial_dir,
     )
 }
 
@@ -369,6 +370,17 @@ impl Host for WinHost {
 
     fn dialog_open(&self, open: bool) {
         self.dialog.set(open);
+    }
+
+    fn open_report(&self, path: &str) {
+        log(&format!("window: report {}", path));
+        s7daemon::desktop::win::open_path(path);
+    }
+
+    fn dismiss_report(&self) {
+        if !tray::dismiss_result() {
+            log("window: dismiss; the tray did not take it");
+        }
     }
 }
 

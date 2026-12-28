@@ -15,6 +15,8 @@ pub(super) struct FakeHost {
     pub(super) seen: Seen,
     /// Cancel asked while the import starts (its answer kept in `calls`).
     pub(super) stop: Option<Arc<Stop>>,
+    /// The copy's `Global\Language` bytes as they were when `add_project` was called.
+    pub(super) at_add: Rc<RefCell<Option<Vec<u8>>>>,
     /// The STEP 7 of the target, when a test made it (a patch's); else a new one each time.
     pub(super) fake: Option<crate::ops::tests::Fake>,
     /// The stamps each look at the project gives, in turn; then `same`.
@@ -33,6 +35,10 @@ impl Host for FakeHost {
 
     fn add_project(&mut self, copy: &ProjectRef, _: &Path) -> Result<String, String> {
         self.calls.borrow_mut().push(format!("add {}", copy.name));
+        *self.at_add.borrow_mut() = copy
+            .path
+            .as_deref()
+            .and_then(|path| std::fs::read(Path::new(path).join("Global").join("Language")).ok());
         Ok("added".into())
     }
 
@@ -91,6 +97,8 @@ pub(super) struct FakeCli {
     pub(super) stop: Option<Arc<Stop>>,
     /// `project restore` fails (no original laid out either).
     pub(super) no_restore: bool,
+    /// `Global\Language` the restore lays out in the copy.
+    pub(super) restore_language: Option<Vec<u8>>,
 }
 
 impl Cli for FakeCli {
@@ -101,6 +109,10 @@ impl Cli for FakeCli {
         }
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("plant.s7p"), "s7p").unwrap();
+        if let Some(language) = &self.restore_language {
+            std::fs::create_dir_all(dir.join("Global")).unwrap();
+            std::fs::write(dir.join("Global").join("Language"), language).unwrap();
+        }
         Ok(Restored {
             files: 3,
             imported_from: self.imported_from.clone(),
@@ -194,6 +206,7 @@ impl Bench {
                     ..Seen::default()
                 },
                 stop: None,
+                at_add: Rc::default(),
                 fake: None,
                 stamps: Vec::new(),
                 answer: Resolution::Skip,
@@ -206,6 +219,7 @@ impl Bench {
                 verifies: Vec::new(),
                 stop: None,
                 no_restore: false,
+                restore_language: None,
             },
             calls,
             root,
@@ -496,8 +510,20 @@ fn cancel_waits_for_the_import_and_stops_the_rest() {
         "{calls:?}"
     );
     assert_eq!(out.end, End::Cancelled);
-    assert_eq!(out.why.as_deref(), Some("cancelled before verify"));
+    assert_eq!(
+        out.why.as_deref(),
+        Some(
+            format!(
+                "written into {}, not compared: cancelled by the user",
+                b.request.copy_to.display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(out.ledger.as_deref(), Some("17"));
+    assert!(!out.ok());
     assert!(!calls.contains(&"verify".to_string()));
+    assert!(!calls.iter().any(|c| c.starts_with("step7 ")));
     assert_eq!(step_names(&events).last().unwrap(), "verify cancelled");
     // cancelled before anything: nothing written
     let mut b = Bench::new("wb-cancel-early");
@@ -646,4 +672,124 @@ fn the_original_of_a_sclb_has_one_folder() {
         next.file_name().unwrap().to_string_lossy().to_lowercase()
     );
     assert_ne!(a, super::originals_dir(work, Path::new("/p/b/plant.sclb")));
+}
+
+const RUSSIAN_LANGUAGE: &[u8] =
+    b"0\r\n1049\r\n204\r\n1251\r\n866\r\n\xd0\xf3\xf1\xf1\xea\xe8\xe9 (\xd0\xee\xf1\xf1\xe8\xff)\r\n";
+const ENGLISH_LANGUAGE: &[u8] = b"0\r\n1033\r\n0\r\n1252\r\n437\r\nEnglish (United States)\r\n";
+
+/// The new copy has the language fix before `Projects.Add`, its line is in the run's log,
+/// and the original keeps its file.
+#[test]
+fn a_new_copy_gets_an_installed_language_before_projects_add() {
+    let mut b = Bench::new("wb-language");
+    let original = b.request.original.clone().unwrap();
+    std::fs::create_dir_all(original.join("Global")).unwrap();
+    std::fs::write(original.join("Global/Language"), RUSSIAN_LANGUAGE).unwrap();
+    b.cli.restore_language = Some(RUSSIAN_LANGUAGE.to_vec());
+    let (out, _) = b.go(&Stop::default());
+    assert_eq!(out.end, End::Written, "{}", out.text());
+    let at_add = b
+        .host
+        .at_add
+        .borrow()
+        .clone()
+        .expect("a language file in the copy when it is added");
+    assert!(at_add.starts_with(ENGLISH_LANGUAGE), "{at_add:?}");
+    assert!(at_add.ends_with(RUSSIAN_LANGUAGE), "{at_add:?}");
+    let calls = b.calls();
+    let restore = calls.iter().position(|c| c == "restore").unwrap();
+    let add = calls.iter().position(|c| c == "add Plant_R").unwrap();
+    assert!(restore < add, "{calls:?}");
+    assert_eq!(
+        std::fs::read(original.join("Global/Language")).unwrap(),
+        RUSSIAN_LANGUAGE
+    );
+    let log = std::fs::read_to_string(b.request.log()).unwrap();
+    assert!(
+        log.contains("Global\\Language in the copy starts with 1049")
+            && log.contains("put English (1033) first"),
+        "{log}"
+    );
+}
+
+/// No language file, or one that already starts with an installed language: the copy is
+/// left alone and nothing is logged.
+#[test]
+fn a_copy_without_a_language_file_or_with_an_installed_one_is_left_alone() {
+    let mut b = Bench::new("wb-language-none");
+    let (out, _) = b.go(&Stop::default());
+    assert_eq!(out.end, End::Written, "{}", out.text());
+    assert!(b.host.at_add.borrow().is_none());
+    assert!(
+        !std::fs::read_to_string(b.request.log())
+            .unwrap()
+            .contains("Global\\Language")
+    );
+
+    let mut b = Bench::new("wb-language-installed");
+    b.cli.restore_language = Some(ENGLISH_LANGUAGE.to_vec());
+    let (out, _) = b.go(&Stop::default());
+    assert_eq!(out.end, End::Written, "{}", out.text());
+    assert_eq!(b.host.at_add.borrow().as_deref(), Some(ENGLISH_LANGUAGE));
+    assert_eq!(
+        std::fs::read(b.request.copy_to.join("Global/Language")).unwrap(),
+        ENGLISH_LANGUAGE
+    );
+    assert!(
+        !std::fs::read_to_string(b.request.log())
+            .unwrap()
+            .contains("Global\\Language")
+    );
+}
+
+/// A language file that cannot be read ends the write at the copy with its text, before any
+/// `Projects.Add`.
+#[test]
+fn a_bad_language_file_stops_the_new_copy_before_list() {
+    let mut b = Bench::new("wb-language-bad");
+    b.cli.restore_language = Some(b"not a language\r\n".to_vec());
+    let (out, events) = b.go(&Stop::default());
+    assert_eq!(out.end, End::Failed, "{}", out.text());
+    let why = out.why.clone().unwrap_or_default();
+    assert!(why.contains("Global") && why.contains("Language"), "{why}");
+    assert_eq!(step_names(&events), ["checks ok", "copy failed"]);
+    assert!(
+        !b.calls().iter().any(|c| c.starts_with("add ")),
+        "{:?}",
+        b.calls()
+    );
+}
+
+/// The user's own copy (`--into`) is not one this run made: the write leaves its language file
+/// untouched and does not add it to the list.
+#[test]
+fn a_user_copy_language_file_is_untouched() {
+    let mut b = Bench::new("wb-language-user");
+    let user = b.root.join("Plant_User");
+    std::fs::create_dir_all(user.join("Global")).unwrap();
+    std::fs::write(user.join("plant.s7p"), "s7p").unwrap();
+    std::fs::write(user.join("Global/Language"), RUSSIAN_LANGUAGE).unwrap();
+    b.request.copy_to = user.clone();
+    b.request.name = "Plant_User".into();
+    b.request.existing = true;
+    b.request.order = FIRST_ORDER.into();
+    let (out, _) = b.go(&Stop::default());
+    assert_eq!(out.end, End::Written, "{}", out.text());
+    assert_eq!(
+        std::fs::read(user.join("Global/Language")).unwrap(),
+        RUSSIAN_LANGUAGE
+    );
+    assert!(
+        !b.calls()
+            .iter()
+            .any(|c| c.starts_with("add ") || c == "restore"),
+        "{:?}",
+        b.calls()
+    );
+    assert!(
+        !std::fs::read_to_string(b.request.log())
+            .unwrap()
+            .contains("Global\\Language")
+    );
 }

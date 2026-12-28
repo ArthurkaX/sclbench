@@ -401,8 +401,24 @@ impl Disp {
         self.get(name).ok()?.as_date()
     }
 
-    /// The members of a collection, through `_NewEnum`; none when it fails.
+    /// The members of a collection, through `_NewEnum`; none when it fails, those read so far
+    /// when it fails on the way (one broken project of the list does not hide the others).
     pub fn items(&self) -> Vec<Disp> {
+        self.read_items().0
+    }
+
+    /// The members of a collection, through `_NewEnum`; a COM failure is its error text (the
+    /// caller passes it on instead of taking an empty collection for a real one).
+    pub fn items_result(&self) -> Result<Vec<Disp>, ComError> {
+        match self.read_items() {
+            (items, None) => Ok(items),
+            (_, Some(e)) => Err(e),
+        }
+    }
+
+    /// The members read and the failure that ended the reading, if any.
+    fn read_items(&self) -> (Vec<Disp>, Option<ComError>) {
+        let failed = |why: String| (Vec::new(), Some(ComError(why)));
         let this = self.0.as_ptr();
         // SAFETY: a live IDispatch
         let vt = unsafe { vtbl::<DispatchVtbl>(this) };
@@ -422,20 +438,24 @@ impl Disp {
                 null_mut(),
             )
         };
+        if hr < 0 {
+            return failed(format!("_NewEnum failed: 0x{:08x}", hr as u32));
+        }
         let vtag = v.vt();
-        if hr < 0 || (vtag != VT_UNKNOWN && vtag != VT_DISPATCH) {
-            return Vec::new();
+        if vtag != VT_UNKNOWN && vtag != VT_DISPATCH {
+            return failed("_NewEnum is no collection".into());
         }
         // SAFETY: an object VARIANT
         let unknown = unsafe { v.0.Anonymous.Anonymous.Anonymous.punkVal };
         if unknown.is_null() {
-            return Vec::new();
+            return failed("_NewEnum is no collection".into());
         }
         // SAFETY: a live object; the enumerator's reference is released below
         let Some(e) = (unsafe { query(unknown, &IID_IENUMVARIANT) }) else {
-            return Vec::new();
+            return failed("_NewEnum is no enumerator".into());
         };
         let mut out = Vec::new();
+        let mut broken = None;
         loop {
             let mut it = Variant::empty();
             let mut got = 0u32;
@@ -443,6 +463,12 @@ impl Disp {
             let hr = unsafe {
                 (vtbl::<EnumVariantVtbl>(e.as_ptr()).next)(e.as_ptr(), 1, &mut it.0, &mut got)
             };
+            if hr < 0 {
+                broken = Some(ComError(format!(
+                    "_NewEnum next failed: 0x{:08x}",
+                    hr as u32
+                )));
+            }
             if hr != 0 || got != 1 {
                 break;
             }
@@ -452,7 +478,7 @@ impl Disp {
         }
         // SAFETY: the reference `query` gave
         unsafe { (vtbl::<UnknownVtbl>(e.as_ptr()).release)(e.as_ptr()) };
-        out
+        (out, broken)
     }
 
     /// `name`'s collection's members (`Next`, `Programs`, `Projects`).

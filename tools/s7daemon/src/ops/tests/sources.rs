@@ -335,8 +335,9 @@ fn scl_efail_respects_base_in_export_and_compare() {
     assert!(r.ok, "{}", r.summary);
     assert_eq!(outcomes(&r), vec![o("FB1", "no-text")]);
     assert!(
-        r.summary
-            .contains("1 SCL block has no source in the project: FB1 (sclbench can lift them)"),
+        r.summary.contains(
+            "1 SCL block has no source in the project: FB1 (sclbench can reconstruct them)"
+        ),
         "{}",
         r.summary
     );

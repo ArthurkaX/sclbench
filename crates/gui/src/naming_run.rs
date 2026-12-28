@@ -347,7 +347,7 @@ pub(crate) fn read_config() -> Result<String, String> {
     match sclbench_cli::naming::llm::config::load(path.as_deref()) {
         Ok(c) => Ok(format!("model {} at {}", c.model, c.host())),
         Err(e) => Err(format!(
-            "No model settings: {} (`sclbench name --help` shows the format of {})",
+            "No model settings: {} (sclbench name --help shows the format of {})",
             e.lines().next().unwrap_or(""),
             path.map_or_else(
                 || "the llm.toml of sclbench".to_owned(),
@@ -735,7 +735,7 @@ mod tests {
         (Mutex::new(child), pid.trim().to_owned())
     }
 
-    /// Alive: present and not a zombie, waited for a moment to go.
+    /// Alive: present and neither a zombie (`Z`) nor being reaped (`X`), waited for a moment to go.
     #[cfg(unix)]
     fn still_alive(pid: &str) -> bool {
         let stat = Path::new("/proc").join(pid).join("stat");
@@ -743,7 +743,7 @@ mod tests {
             std::fs::read_to_string(&stat).is_ok_and(|s| {
                 s.rsplit(')')
                     .next()
-                    .is_some_and(|r| !r.trim_start().starts_with('Z'))
+                    .is_some_and(|r| !r.trim_start().starts_with(['Z', 'X']))
             })
         };
         let since = std::time::Instant::now();

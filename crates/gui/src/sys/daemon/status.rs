@@ -252,6 +252,7 @@ mod tests {
             what: "Import of Plant_A_R".into(),
             line: "running: Import of Plant_A_R · 0 s".into(),
             seconds: 0,
+            run: None,
         });
         let v = view(&up(running), &ours, None, 30);
         assert_eq!(v.tone, Tone::Amber);

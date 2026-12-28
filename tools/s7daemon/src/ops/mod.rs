@@ -110,6 +110,9 @@ pub struct Report {
     pub sync: String,
     pub items: Vec<Item>,
     pub problems: Vec<String>,
+    /// Problems that mean the files or the project could not be read (not the normal notes
+    /// about uncompiled sources or a block defined by two sources).
+    pub read_problems: Vec<String>,
     /// More facts: `branch`, `base`, `step7_view`, `commit`, `from_source`.
     pub facts: Vec<(&'static str, String)>,
 }
@@ -151,6 +154,57 @@ impl Report {
 
     pub fn count(&self, outcome: &str) -> usize {
         self.items.iter().filter(|i| i.outcome == outcome).count()
+    }
+
+    /// The one-line reason a failed run gives in its notification and the quick window: the
+    /// source and the first compile error (`fc100: line 1: …`, cut at the end when long), else
+    /// the first failing item's name and note, else the first problem, else the summary.
+    pub fn failure_brief(&self) -> String {
+        const BRIEF_CHARS: usize = 120;
+        let one_line = |text: &str| {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut chars = text.chars();
+            let cut: String = chars.by_ref().take(BRIEF_CHARS - 1).collect();
+            if chars.next().is_some() {
+                format!("{cut}…")
+            } else {
+                cut
+            }
+        };
+        let name = |key: &str| {
+            source_name_of_key(key)
+                .or_else(|| split_key(key).1.is_empty().then_some(key))
+                .unwrap_or(split_key(key).1)
+                .to_string()
+        };
+        if let Some((item, error)) = self
+            .items
+            .iter()
+            .find_map(|i| i.errors.first().map(|e| (i, e)))
+        {
+            let at = match error.line {
+                Some(line) => format!("{}: line {line}: {}", name(&item.key), error.message),
+                None => format!("{}: {}", name(&item.key), error.message),
+            };
+            return one_line(&at);
+        }
+        if let Some(item) = self
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.outcome,
+                    "not-written" | "not-removed" | "refused" | "conflict" | "error"
+                )
+            })
+            .find(|i| !i.note.trim().is_empty())
+        {
+            return one_line(&format!("{}: {}", name(&item.key), item.note));
+        }
+        if let Some(problem) = self.problems.first() {
+            return one_line(problem);
+        }
+        one_line(&self.summary)
     }
 
     /// JSON `ok` and CLI exit code share one rule: no errors, refusals, conflicts, `not-written`
@@ -500,7 +554,7 @@ pub(super) fn scl_no_text_line(r: &Report) -> Option<String> {
         ("blocks", "have")
     };
     Some(format!(
-        "{} SCL {noun} {verb} no source in the project: {}{tail} (sclbench can lift them)",
+        "{} SCL {noun} {verb} no source in the project: {}{tail} (sclbench can reconstruct them)",
         blocks.len(),
         shown.join(" ")
     ))
@@ -1172,8 +1226,12 @@ impl BaseChanges {
     fn set_stamp(&mut self, k: &str, stamp: &str) {
         self.stamps.push((k.to_string(), Some(stamp.to_string())));
     }
-    fn write(self, sync: &SyncDir, message: &str) -> Result<(), String> {
-        sync.update_base_with_stamps(&self.files, &self.stamps, message)
+    fn prepare(
+        self,
+        sync: &SyncDir,
+        message: &str,
+    ) -> Result<Option<(Option<String>, String)>, String> {
+        sync.prepare_base_with_stamps(&self.files, &self.stamps, message)
     }
 }
 
@@ -1212,7 +1270,7 @@ pub mod state;
 mod symtable;
 pub mod write_build;
 pub use conflict::{Conflict, ConflictKind, step7_time};
-pub use export::{export, export_with_texts};
+pub use export::{export, export_take, export_take_members, export_with_texts};
 pub use import::{import, import_in_order};
 pub use sclb::record_pending;
 pub use state::{linked_build, project_info};
@@ -1245,10 +1303,13 @@ pub fn compare(sync: &SyncDir, project: &ProjectRef, s7: &mut dyn Step7) -> Resu
         .collect();
     for (k, e) in &view.failed {
         if scl_no_source(&view, k, e, &base_state) {
+            crate::ops::sclbench_exe::daemon_log(&format!(
+                "compare {k}: SCL block has no source in STEP 7 ({e})"
+            ));
             r.item(
                 k,
                 "no-text",
-                format!("SCL block has no source in STEP 7 ({e})"),
+                "SCL block has no source in STEP 7: open the project in sclbench (row 9)",
             );
         } else {
             r.item(k, "error", not_read_note(k, e));
@@ -1351,7 +1412,8 @@ pub fn status(sync: &SyncDir, project: &ProjectRef) -> Result<Report, String> {
     ));
     let (d_files, problems) = sync.read_disk()?;
     let b_files = sync.read_base()?;
-    r.problems = problems;
+    r.problems = problems.clone();
+    r.read_problems = problems;
     for (k, outcome) in disk_changes(&d_files, &b_files) {
         r.item(k, outcome, "on disk");
     }
@@ -1361,21 +1423,37 @@ pub fn status(sync: &SyncDir, project: &ProjectRef) -> Result<Report, String> {
     let mut multi_program = sync.settings().programs.len() > 1;
     if let Some(path) = &project.path
         && Path::new(path).is_dir()
-        && let Ok(snap) = crate::s7p_read::read_project(Path::new(path))
     {
-        let mut settings = sync.settings();
-        let programs: Vec<ProgramRef> = snap.programs.iter().map(|p| p.program.clone()).collect();
-        let plcs = assign_plcs(&mut settings, &programs);
-        multi_program = plcs.len() > 1;
-        r.problems.extend(collect_uncompiled_sources(&snap, &plcs));
-        for (ps, plc) in snap.programs.iter().zip(&plcs) {
-            extra_syms.insert(plc.clone(), ps.symbol_to_block.clone());
-            for src in ps.sources.values() {
-                for b in &src.defined_blocks {
-                    push_unique(
-                        extra_owners.entry(key(plc, b)).or_default(),
-                        src.name.clone(),
-                    );
+        match crate::s7p_read::read_project(Path::new(path)) {
+            Ok(snap) => {
+                let mut settings = sync.settings();
+                let programs: Vec<ProgramRef> =
+                    snap.programs.iter().map(|p| p.program.clone()).collect();
+                let plcs = assign_plcs(&mut settings, &programs);
+                multi_program = plcs.len() > 1;
+                r.problems.extend(collect_uncompiled_sources(&snap, &plcs));
+                for (ps, plc) in snap.programs.iter().zip(&plcs) {
+                    extra_syms.insert(plc.clone(), ps.symbol_to_block.clone());
+                    for src in ps.sources.values() {
+                        for b in &src.defined_blocks {
+                            push_unique(
+                                extra_owners.entry(key(plc, b)).or_default(),
+                                src.name.clone(),
+                            );
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                // An empty folder is a placeholder in tests and hand-made links, not a
+                // project whose files could not be read; a non-empty folder is.
+                let non_empty = std::fs::read_dir(path)
+                    .map(|mut d| d.next().is_some())
+                    .unwrap_or(false);
+                if non_empty {
+                    let p = format!("project {path}: {e}");
+                    r.problems.push(p.clone());
+                    r.read_problems.push(p);
                 }
             }
         }
@@ -1465,17 +1543,80 @@ mod scl_no_source_tests {
             sync: String::new(),
             items: Vec::new(),
             problems: Vec::new(),
+            read_problems: Vec::new(),
             facts: Vec::new(),
         };
         r.item("P/FB63", "no-text", "note");
         assert_eq!(
             scl_no_text_line(&r).as_deref(),
-            Some("1 SCL block has no source in the project: FB63 (sclbench can lift them)")
+            Some("1 SCL block has no source in the project: FB63 (sclbench can reconstruct them)")
         );
         r.item("P/FB64", "no-text", "note");
         assert_eq!(
             scl_no_text_line(&r).as_deref(),
-            Some("2 SCL blocks have no source in the project: FB63 FB64 (sclbench can lift them)")
+            Some(
+                "2 SCL blocks have no source in the project: FB63 FB64 (sclbench can reconstruct them)"
+            )
         );
+    }
+}
+
+#[cfg(test)]
+mod failure_brief_tests {
+    use super::*;
+
+    fn error(line: Option<u32>, column: Option<u32>, message: &str) -> CompileError {
+        CompileError {
+            line,
+            column,
+            message: message.into(),
+            block: None,
+        }
+    }
+
+    #[test]
+    fn a_failed_run_names_the_source_and_its_first_compile_error() {
+        let mut r = Report {
+            action: "import",
+            ok: false,
+            summary: "not-written 1".into(),
+            ..Report::default()
+        };
+        r.item("P/Sources/fc100", "written", "ok");
+        r.item_with_errors(
+            "P/Sources/fc100",
+            "not-written",
+            "compile error",
+            vec![
+                error(Some(1), Some(5), "Unknown identifier 'x'"),
+                error(Some(4), None, "second error"),
+            ],
+        );
+        assert_eq!(r.failure_brief(), "fc100: line 1: Unknown identifier 'x'");
+        // long messages are cut at the end
+        let long = "a".repeat(200);
+        let mut r = Report::default();
+        r.item_with_errors(
+            "P/FC7",
+            "not-written",
+            "",
+            vec![error(Some(2), None, &long)],
+        );
+        let brief = r.failure_brief();
+        assert_eq!(brief.chars().count(), 120);
+        assert!(brief.starts_with("FC7: line 2: aaa"), "{brief}");
+        assert!(brief.ends_with('…'), "{brief}");
+        // a failure with no compile error gives its note, or the summary
+        let mut r = Report {
+            summary: "refused 1".into(),
+            ..Report::default()
+        };
+        r.item("P/FB1", "refused", "original not open");
+        assert_eq!(r.failure_brief(), "FB1: original not open");
+        let r = Report {
+            summary: "nothing to commit".into(),
+            ..Report::default()
+        };
+        assert_eq!(r.failure_brief(), "nothing to commit");
     }
 }

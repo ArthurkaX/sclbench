@@ -32,6 +32,7 @@ impl Workbench {
                 "ledger-busy",
                 since_words("Reading the ledger", self.pipeline.since),
                 None,
+                cx,
             )),
             Ledger::Failed(error) => {
                 v_flex().child(div().text_color(cx.theme().danger).child(error.clone()))
@@ -64,8 +65,8 @@ impl Workbench {
     fn empty_ledger(&self, cx: &App) -> Div {
         let muted = cx.theme().muted_foreground;
         let lines = match sclbench_cli::project::is_store(&self.project.path) {
-            true => "This store holds no pipeline runs yet.",
-            false => "A project folder keeps no ledger: runs are recorded in a .sclb store.",
+            true => "This project file holds no pipeline runs yet.",
+            false => "A project folder keeps no ledger: runs are recorded in a project file.",
         };
         v_flex()
             .gap_1()
@@ -76,9 +77,9 @@ impl Workbench {
             .child(div().child("No pipeline runs recorded yet."))
             .child(div().text_sm().text_color(muted).child(lines))
             .child(div().text_sm().text_color(muted).child(
-                "Record them with: `sclbench build PROJECT OUT` into a .sclb (the build is a run), \
-                 `sclbench verify ORIG NEW --record`, or `sclbench runs STORE add --from FILE.json` \
-                 (import and PLCSIM smoke logs).",
+                "Record them with: sclbench build PROJECT OUT into a project file (the build is a \
+                 run), sclbench verify ORIG NEW --record, or sclbench runs PROJECT add --from \
+                 FILE.json (import and PLCSIM smoke logs).",
             ))
     }
 

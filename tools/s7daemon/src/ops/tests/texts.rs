@@ -36,11 +36,12 @@ fn missing_renderer_and_missing_snapshot_use_step7() {
 mod unix {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     fn renderer(tmp: &Tmp, sync: SyncDir) -> SyncDir {
         let exe = tmp.0.join("sclbench");
-        fs::write(&exe,r#"#!/bin/sh
+        crate::util::test_script::write_script(
+            &exe,
+            r#"#!/bin/sh
 set -eu
 test "$1 $2 $4 $6" = "project stl --generate-source --out"
 echo call >> "$0.calls"
@@ -60,8 +61,8 @@ while read -r folder name; do
     esac
     printf '%s\t%s\t%s\n' "$folder" "$name" "$(wc -c < "$file")"
 done < "$5"
-"#).unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+"#,
+        );
         sync.with_sclbench(Ok(exe))
     }
 

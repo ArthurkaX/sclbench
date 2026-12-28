@@ -103,7 +103,7 @@ pub(super) fn open_text(path: &str) {
     };
 }
 
-pub(super) fn open_path(path: &str) {
+pub fn open_path(path: &str) {
     let d = wide(path);
     unsafe {
         ShellExecuteW(

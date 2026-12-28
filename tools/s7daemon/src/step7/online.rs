@@ -269,6 +269,13 @@ pub fn prepare_scratch(project: &Path, into: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// A scratch copy STEP 7 is to list or open: [`prepare_scratch`] and, on that copy only, the
+/// `Global\Language` fix so `Projects.Add` accepts it. Returns the fix's line when changed.
+pub fn prepare_listed_scratch(project: &Path, into: &Path) -> Result<Option<String>, String> {
+    prepare_scratch(project, into)?;
+    crate::step7::language::fix_copy(into)
+}
+
 /// A marked scratch copy of the upload project `upload` at `into`: the COM copy and the
 /// merged-DB compile read that copy, never the upload folder itself (which stays read-only).
 /// Refuses a destination inside the upload or over a folder this daemon did not make; returns
@@ -282,6 +289,7 @@ pub fn prepare_upload_scratch(upload: &Path, into: &Path) -> Result<bool, String
     }
     if into.exists() {
         if into.join(MARKER).is_file() {
+            crate::step7::language::fix_copy(into)?;
             return Ok(false);
         }
         return Err(format!(
@@ -295,7 +303,8 @@ pub fn prepare_upload_scratch(upload: &Path, into: &Path) -> Result<bool, String
             "scratch copy of the upload {} made by s7daemon {stamp}\r\n",
             upload.display()
         );
-        std::fs::write(into.join(MARKER), text).map_err(|e| format!("{}: {e}", into.display()))
+        std::fs::write(into.join(MARKER), text).map_err(|e| format!("{}: {e}", into.display()))?;
+        crate::step7::language::fix_copy(into).map(|_| ())
     });
     if let Err(e) = made {
         let _ = std::fs::remove_dir_all(into);
@@ -385,7 +394,7 @@ fn dispatch(args: &[String], setup: &ComSetup, lock: &WriteLock) -> Result<(), (
         None
     };
     if let Some(into) = &into {
-        prepare_scratch(&project_path, into).map_err(|e| (e, 1))?;
+        prepare_listed_scratch(&project_path, into).map_err(|e| (e, 1))?;
     }
     let project = ProjectRef {
         name: project_path
@@ -595,6 +604,56 @@ mod tests {
         let e = prepare_upload_scratch(&upload, &other).unwrap_err();
         assert!(e.contains("not a scratch copy"), "{e}");
         assert!(!other.join(MARKER).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn listed_scratch_gets_an_installed_language_and_the_project_not() {
+        let root = std::env::temp_dir().join(format!(
+            "s7online-language-{}-{}",
+            std::process::id(),
+            crate::util::unique()
+        ));
+        let russian = b"0\r\n1049\r\n204\r\n1251\r\n866\r\n\xd0\xf3\xf1\xf1\xea\xe8\xe9 (\xd0\xee\xf1\xf1\xe8\xff)\r\n";
+        let english = b"0\r\n1033\r\n0\r\n1252\r\n437\r\nEnglish (United States)\r\n";
+        let project = root.join("plant");
+        std::fs::create_dir_all(project.join("Global")).unwrap();
+        std::fs::write(project.join("plant.s7p"), b"p").unwrap();
+        std::fs::write(project.join("Global/Language"), russian).unwrap();
+        let copy = root.join("scratch");
+        let line = prepare_listed_scratch(&project, &copy).unwrap().unwrap();
+        assert!(line.contains("starts with 1049"), "{line}");
+        let bytes = std::fs::read(copy.join("Global/Language")).unwrap();
+        assert!(bytes.starts_with(english));
+        assert!(bytes.ends_with(russian));
+        assert_eq!(
+            std::fs::read(project.join("Global/Language")).unwrap(),
+            russian
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn upload_scratch_gets_an_installed_language_and_the_upload_not() {
+        let root = std::env::temp_dir().join(format!(
+            "s7online-upload-language-{}-{}",
+            std::process::id(),
+            crate::util::unique()
+        ));
+        let russian = b"0\r\n1049\r\n204\r\n1251\r\n866\r\n\xd0\xf3\xf1\xf1\xea\xe8\xe9 (\xd0\xee\xf1\xf1\xe8\xff)\r\n";
+        let english = b"0\r\n1033\r\n0\r\n1252\r\n437\r\nEnglish (United States)\r\n";
+        let upload = root.join("upl_PLC1");
+        std::fs::create_dir_all(upload.join("Global")).unwrap();
+        std::fs::write(upload.join("upl_PLC1.s7p"), b"p").unwrap();
+        std::fs::write(upload.join("Global/Language"), russian).unwrap();
+        let copy = root.join("scratch");
+        assert!(prepare_upload_scratch(&upload, &copy).unwrap());
+        let bytes = std::fs::read(copy.join("Global/Language")).unwrap();
+        assert!(bytes.starts_with(english));
+        assert!(bytes.ends_with(russian));
+        assert_eq!(
+            std::fs::read(upload.join("Global/Language")).unwrap(),
+            russian
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

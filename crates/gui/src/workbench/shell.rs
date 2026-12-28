@@ -24,7 +24,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use sclbench_cli::project::view::ProjectView;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A STEP 7 folder whose project file goes where the user says.
 struct Asking {
@@ -300,8 +300,10 @@ impl Shell {
     fn open_store(&mut self, store: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.opening = Some(store.clone());
         self.opening_at = Instant::now();
+        let opened_store = store.clone();
+        let watched = store.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
-            let path = store.clone();
+            let path = opened_store.clone();
             let opened = cx
                 .background_executor()
                 .spawn(async move { ProjectView::open(&path) })
@@ -322,9 +324,9 @@ impl Shell {
                 }
                 Err(error) => {
                     this.opening = None;
-                    this.message = Some(format!("{}: {error}", store.display()));
-                    if !store.exists() {
-                        let _ = settings::forget_recent(&store);
+                    this.message = Some(format!("{}: {error}", opened_store.display()));
+                    if !opened_store.exists() {
+                        let _ = settings::forget_recent(&opened_store);
                         this.recent = settings::recent();
                     }
                     cx.notify();
@@ -333,6 +335,25 @@ impl Shell {
             .ok();
         });
         self.tasks.push(task);
+        // the bar is still: once a second the opening is drawn again so its time moves on
+        let tick = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let alive = this
+                    .update_in(cx, |this, _, cx| {
+                        let alive = this.opening.as_ref() == Some(&watched);
+                        if alive {
+                            cx.notify();
+                        }
+                        alive
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    return;
+                }
+            }
+        });
+        self.tasks.push(tick);
         cx.notify();
     }
 
@@ -655,6 +676,7 @@ impl Shell {
                         "import-busy",
                         format!("Creating the project file {name} · {took}"),
                         None,
+                        cx,
                     ))
                     .child(
                         Button::new("import-cancel")
@@ -669,13 +691,14 @@ impl Shell {
                     ),
             );
         }
-        // the bar moves on its own: each of its frames draws the time again
+        // the bar is still: the opening's tick draws the time again each second
         let store = self.opening.as_ref()?;
         let took = elapsed(self.opening_at.elapsed().as_secs());
         Some(busy(
             "opening-busy",
             format!("Opening {} · {took}", store.display()),
             None,
+            cx,
         ))
     }
 

@@ -12,8 +12,10 @@ use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::sync::Mutex;
+use std::time::Duration;
 use windows_sys::Win32::Foundation::{
-    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError,
+    HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -23,15 +25,18 @@ use windows_sys::Win32::Security::{
     TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FlushFileBuffers, PIPE_ACCESS_DUPLEX,
+    ReadFile, SECURITY_IDENTIFICATION, WriteFile,
 };
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
 };
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
+    CreateEventW, GetCurrentProcess, GetCurrentProcessId, INFINITE, OpenProcessToken,
+    WaitForSingleObject,
 };
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
@@ -60,30 +65,150 @@ impl PipeConnector {
         PipeConnector { name: name(app) }
     }
 
-    fn open(&self) -> std::io::Result<File> {
-        OpenOptions::new()
+    fn open(&self) -> std::io::Result<PipeClient> {
+        let file = OpenOptions::new()
             .read(true)
             .write(true)
             .security_qos_flags(SECURITY_IDENTIFICATION)
-            .open(&self.name)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .open(&self.name)?;
+        PipeClient::new(file)
     }
-}
 
-impl Connector for PipeConnector {
-    fn connect(&self) -> Result<Box<dyn Duplex>, Error> {
+    fn open_within(&self, wait: Duration) -> Result<Box<dyn Duplex>, Error> {
         let opened = match self.open() {
             // every instance is serving a client: wait for one to be free, once
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
-                unsafe { WaitNamedPipeW(wide(&self.name).as_ptr(), 2000) };
+                let ms = wait.as_millis().clamp(1, u32::MAX as u128) as u32;
+                unsafe { WaitNamedPipeW(wide(&self.name).as_ptr(), ms) };
                 self.open()
             }
             other => other,
         };
         match opened {
-            Ok(f) => Ok(Box::new(f)),
+            Ok(c) => Ok(Box::new(c)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::NotRunning),
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+impl Connector for PipeConnector {
+    fn connect(&self) -> Result<Box<dyn Duplex>, Error> {
+        self.open_within(Duration::from_millis(2000))
+    }
+
+    fn connect_within(&self, limit: Duration) -> Result<Box<dyn Duplex>, Error> {
+        self.open_within(limit)
+    }
+}
+
+/// The client's side of a pipe, opened overlapped so each read and write can wait with a limit:
+/// a peer that holds it open without answering cannot strand the thread.
+struct PipeClient {
+    file: File,
+    event: OwnedHandle,
+    timeout: Option<Duration>,
+}
+
+impl PipeClient {
+    fn new(file: File) -> std::io::Result<PipeClient> {
+        let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+        if event.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(PipeClient {
+            file,
+            event: unsafe { OwnedHandle::from_raw_handle(event as _) },
+            timeout: None,
+        })
+    }
+
+    fn transfer(&mut self, buf: *mut u8, len: usize, writing: bool) -> std::io::Result<usize> {
+        if len == 0 {
+            return Ok(0);
+        }
+        let len = len.min(u32::MAX as usize) as u32;
+        let handle = self.file.as_raw_handle();
+        let mut ov = OVERLAPPED {
+            hEvent: self.event.as_raw_handle(),
+            ..Default::default()
+        };
+        let ok = unsafe {
+            if writing {
+                WriteFile(handle, buf, len, std::ptr::null_mut(), &mut ov)
+            } else {
+                ReadFile(handle, buf, len, std::ptr::null_mut(), &mut ov)
+            }
+        };
+        if ok != 0 {
+            let mut done = 0u32;
+            if unsafe { GetOverlappedResult(handle, &ov, &mut done, 0) } != 0 {
+                return Ok(done as usize);
+            }
+            return Ok(ov.InternalHigh);
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+            if !writing && err.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) {
+                return Ok(0);
+            }
+            return Err(err);
+        }
+        let wait_ms = match self.timeout {
+            Some(timeout) => timeout.as_millis().min(u32::MAX as u128) as u32,
+            None => INFINITE,
+        };
+        let waited = unsafe { WaitForSingleObject(self.event.as_raw_handle(), wait_ms) };
+        if waited == WAIT_TIMEOUT {
+            unsafe { CancelIoEx(handle, &ov) };
+            let mut done = 0u32;
+            unsafe { GetOverlappedResult(handle, &ov, &mut done, 1) };
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the connection timed out",
+            ));
+        }
+        if waited != WAIT_OBJECT_0 {
+            let err = std::io::Error::last_os_error();
+            // the system writes into `ov` and `buf` until the cancelled call has ended
+            let mut done = 0u32;
+            unsafe { CancelIoEx(handle, &ov) };
+            unsafe { GetOverlappedResult(handle, &ov, &mut done, 1) };
+            return Err(err);
+        }
+        let mut done = 0u32;
+        if unsafe { GetOverlappedResult(handle, &ov, &mut done, 0) } != 0 {
+            return Ok(done as usize);
+        }
+        let err = std::io::Error::last_os_error();
+        if !writing && err.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) {
+            return Ok(0);
+        }
+        Err(err)
+    }
+}
+
+impl Read for PipeClient {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.transfer(buf.as_mut_ptr(), buf.len(), false)
+    }
+}
+
+impl Write for PipeClient {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.transfer(buf.as_ptr() as *mut u8, buf.len(), true)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Duplex for PipeClient {
+    fn set_timeout(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
+        self.timeout = timeout;
+        Ok(())
     }
 }
 
@@ -259,6 +384,8 @@ impl Drop for Served {
         unsafe { FlushFileBuffers(self.0.as_raw_handle()) };
     }
 }
+
+impl Duplex for Served {}
 
 /// Lets process `pid` bring a window to the front: Windows gives that only to the program the
 /// user touched last, which is the asking side (a click in the GUI, the daemon's hotkey).

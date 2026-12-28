@@ -150,6 +150,17 @@ impl Built {
         left: &[String],
     ) -> (Option<String>, Option<String>) {
         let program = given.program;
+        if given.keeps.contains(&entry.name) {
+            self.copied += 1;
+            self.set_copy_reason(&entry.name, "original kept by you", "original kept by you");
+            let text = stl.ok().or_else(|| {
+                given
+                    .lifted
+                    .get(&entry.name)
+                    .map(|block| scl_source(block, program.header(&entry.name)))
+            });
+            return (None, text);
+        }
         let has_edit = given.edits.contains_key(&entry.name);
         let protected = program.protected_siemens_author(&entry.name);
         if let Some(author) = protected.as_deref().filter(|_| !has_edit) {
@@ -369,6 +380,7 @@ impl Built {
             given.program,
             given.facts,
             &tables.declaration_needs,
+            given.keeps,
         );
         let mut todo = embedded_copied_fbs(given, tables, &generated);
         let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -436,6 +448,7 @@ impl Built {
                         given.program,
                         given.facts,
                         &tables.declaration_needs,
+                        given.keeps,
                     )
                     .contains(&dep)
                 } else {

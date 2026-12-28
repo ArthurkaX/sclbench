@@ -114,9 +114,10 @@ impl online_diff::Host for Print {
         block: &str,
         keep_startup: bool,
         update_source: bool,
+        source_only: bool,
     ) -> Result<(), String> {
         println!(
-            "online diff: take {block} from CPU (keep startup {keep_startup}, update source {update_source})"
+            "online diff: take {block} from CPU (keep startup {keep_startup}, update source {update_source}, source only {source_only})"
         );
         Err("the demo window has no CPU: nothing written".into())
     }
@@ -364,6 +365,7 @@ fn sample_online() -> Report {
             members: DB130_POSITIONAL,
             backup: Some(r"C:\Temp\backup-1-DB130".into()),
             comments: 0,
+            titles: 0,
             code: false,
         }),
     };
@@ -861,17 +863,26 @@ fn fake_sclbench() -> Result<PathBuf, String> {
 
 /// For the demo's `A`: no system dialog off Windows, two made-up files back — one good,
 /// one bad, as a bad backup is reported and the good one still added.
-pub fn pick_panels(_owner: usize) -> Result<Vec<PathBuf>, String> {
+pub fn pick_panels(
+    _owner: usize,
+    _initial_dir: Option<&std::path::Path>,
+) -> Result<Vec<PathBuf>, String> {
     let dir = std::env::temp_dir().join("s7daemon-demo-backups");
     Ok(vec![dir.join("line3.psb"), dir.join("broken.fwx")])
 }
 
-pub fn pick_io(_owner: usize) -> Result<Vec<PathBuf>, String> {
+pub fn pick_io(
+    _owner: usize,
+    _initial_dir: Option<&std::path::Path>,
+) -> Result<Vec<PathBuf>, String> {
     let dir = std::env::temp_dir().join("s7daemon-demo-io");
     Ok(vec![dir.join("io.csv")])
 }
 
-pub fn pick_documents(_owner: usize) -> Result<Vec<PathBuf>, String> {
+pub fn pick_documents(
+    _owner: usize,
+    _initial_dir: Option<&std::path::Path>,
+) -> Result<Vec<PathBuf>, String> {
     let dir = std::env::temp_dir().join("s7daemon-demo-docs");
     Ok(vec![dir.join("manual.txt")])
 }

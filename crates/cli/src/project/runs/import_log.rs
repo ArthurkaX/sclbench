@@ -113,6 +113,7 @@ pub(super) fn parse(text: &str) -> Parsed {
         summary,
         items,
         plc: None,
+        copy: None,
     }
 }
 

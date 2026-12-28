@@ -12,7 +12,7 @@ use super::{
 use crate::config::Config;
 use crate::desktop::partner;
 use crate::desktop::title::ProjectRef;
-use crate::desktop::tray::{Review, local_app_dir, log, stamp};
+use crate::desktop::tray::{Review, local_app_dir, log};
 use crate::desktop::wnd::{from_wide, pid_of, process_name, visible, window_text};
 use crate::ops::sclbench_exe::Sclbench;
 use crate::ops::write_build::checks::{self, NOTIFY_FILES, Seen, step7_dir, writable};
@@ -226,9 +226,9 @@ pub(super) fn start(hwnd: HWND, w: &link::WriteBuild) -> Result<Reply, String> {
     if let Some(why) = checks::refusal(&host.look(), request.mode() != wb::Mode::Patch) {
         return Err(why);
     }
-    let run = format!("write-{}", stamp());
+    let run = format!("write-{}", crate::util::unique());
     let what = request.what();
-    let live = Live::new(&what);
+    let live = Live::new(&what).with_run(&run);
     let sync = request.sync_dir().display().to_string();
     log(&format!("{run}: {what} ({})", request.copy_to.display()));
     let (taken, answer) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
@@ -270,6 +270,7 @@ pub(super) fn start(hwnd: HWND, w: &link::WriteBuild) -> Result<Reply, String> {
         }));
         let done = Box::new(Done {
             what: thread_what,
+            project: None,
             open: Some(report.display().to_string()),
             result: if out.ok() {
                 Ok(out.summary())
@@ -291,7 +292,7 @@ pub(super) fn start(hwnd: HWND, w: &link::WriteBuild) -> Result<Reply, String> {
         Ok(Err(why)) => return Err(why),
         Err(_) => return Err("the write's thread ended before it started".into()),
     }
-    begin_run(hwnd, &live, &what, &sync);
+    begin_run(hwnd, &live, &what, &sync, false);
     Ok(Reply::Accepted(Accepted { run }))
 }
 
@@ -334,7 +335,7 @@ pub fn cli(argv: &[String], cfg: &Config) -> i32 {
             return 1;
         }
     };
-    let run = format!("write-{}", stamp());
+    let run = format!("write-{}", crate::util::unique());
     wb::prune_runs(&writes_root(), &run);
     let stop = Stop::default();
     let mut host = WinHost {
@@ -376,4 +377,142 @@ pub fn cli(argv: &[String], cfg: &Config) -> i32 {
         println!("{}", out.json());
     }
     if out.ok() { 0 } else { 1 }
+}
+
+/// `keep_original` on the tray's thread: refused at once when a run goes on or STEP 7 is not
+/// ready, else started on a thread of its own under the write lock, its progress, steps and
+/// done report sent as `write_build`'s.
+pub(super) fn start_keep(hwnd: HWND, k: &link::KeepOriginal) -> Result<Reply, String> {
+    if let Some(what) = with(|s| s.run.as_ref().map(|r| r.what.clone())) {
+        return Err(format!("wait: s7daemon runs {what}"));
+    }
+    if k.sclb.trim().is_empty() || k.block.trim().is_empty() {
+        return Err("keep_original needs sclb and block".into());
+    }
+    crate::ops::write_build::keep::require_fingerprint(k.dry_run, k.fingerprint.as_deref())?;
+    let (cfg, setup) = with(|s| (s.cfg.clone(), s.setup.clone()));
+    let exe = partner::sclbench_exe(&cfg.sclbench, Path::new(&exe_dir()), &|p| p.is_file())?;
+    let mut host = WinHost {
+        setup,
+        git: cfg.git.clone(),
+        diff: cfg.diff.clone(),
+        review: None,
+    };
+    if let Some(why) = checks::refusal(&host.look(), true) {
+        return Err(why);
+    }
+    let run = format!("keep-{}", crate::util::unique());
+    let what = format!("keep-original {}", k.block);
+    let live = Live::new(&what).with_run(&run);
+    let work = run_dir(&run);
+    let _ = std::fs::create_dir_all(&work);
+    let report = work.join("report.txt");
+    let sync_dir = work.display().to_string();
+    log(&format!("{run}: {what}"));
+    let (taken, answer) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
+    let (target, thread_run, thread_live, thread_what, thread_report) = (
+        hwnd as usize,
+        run.clone(),
+        live.clone(),
+        what.clone(),
+        report.clone(),
+    );
+    let sclb = PathBuf::from(&k.sclb);
+    let block = k.block.clone();
+    let reason = k.reason.clone();
+    let plc = k.plc.clone();
+    let dry_run = k.dry_run;
+    let fingerprint = if dry_run { None } else { k.fingerprint.clone() };
+    std::thread::spawn(move || {
+        let writer = Writer::new("s7daemon", &block);
+        let held = match WriteLock::system().take(&writer) {
+            Ok(held) => held,
+            Err(refused) => {
+                let _ = taken.send(Err(refused.to_string()));
+                return;
+            }
+        };
+        let _ = taken.send(Ok(()));
+        let attached = progress::attach(thread_live.meter.clone());
+        let mut host = WinHost {
+            setup: com_setup(&cfg),
+            git: cfg.git.clone(),
+            diff: cfg.diff.clone(),
+            review: None,
+        };
+        let mut cli = Sclbench { exe };
+        let run_for_progress = thread_run.clone();
+        let mut progress_cb = |text: &str| {
+            serve::send(&Event::Progress(link::Progress {
+                run: run_for_progress.clone(),
+                phase: "keep-original".into(),
+                done: None,
+                total: None,
+                item: Some(text.to_string()),
+            }));
+        };
+        let run_for_step = thread_run.clone();
+        let mut step_cb = |name: &str, outcome: &str| {
+            serve::send(&Event::Step(link::Step {
+                run: run_for_step.clone(),
+                name: name.to_string(),
+                outcome: outcome.to_string(),
+            }));
+        };
+        let request = crate::ops::write_build::keep::KeepRequest {
+            sclb: &sclb,
+            block: &block,
+            reason: &reason,
+            plc: plc.as_deref(),
+            dry_run,
+            expect_fingerprint: fingerprint.as_deref(),
+            progress: &mut progress_cb,
+            step: &mut step_cb,
+        };
+        let result = crate::ops::write_build::keep::run_keep_locked(request, &mut host, &mut cli);
+        drop(held);
+        let (report_value, ok, summary) = match result {
+            Ok(out) => (out.json(), out.ok, out.summary()),
+            Err(why) => (
+                serde_json::json!({
+                    "action": "keep_original",
+                    "ok": false,
+                    "block": block,
+                    "error": why,
+                    "summary": why,
+                }),
+                false,
+                why,
+            ),
+        };
+        let _ = std::fs::write(&thread_report, format!("{summary}\n"));
+        log(&format!("{thread_run}: {summary}"));
+        // published once, here; the tray's Done carries no event to publish again
+        serve::send(&Event::Done(Finished {
+            run: thread_run,
+            report: report_value,
+        }));
+        let done = Box::new(Done {
+            what: thread_what,
+            project: None,
+            open: Some(thread_report.display().to_string()),
+            result: if ok { Ok(summary) } else { Err(summary) },
+            // a dry run the window asked for: its end is shown in the window, not as a balloon
+            quiet: dry_run,
+            event: None,
+            online: None,
+            online_diff: None,
+            online_restore: None,
+            compare: None,
+        });
+        unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
+        drop(attached);
+    });
+    match answer.recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => return Err(why),
+        Err(_) => return Err("the keep-original thread ended before it started".into()),
+    }
+    begin_run(hwnd, &live, &what, &sync_dir, dry_run);
+    Ok(Reply::Accepted(Accepted { run }))
 }

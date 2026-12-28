@@ -239,6 +239,7 @@ impl Workbench {
                  first. Several files: apart by ;",
                 cx,
             ))
+            .child(muted(PROJECT_EVIDENCE_HINT, cx))
             .child(field_row(
                 &self.guide.docs_file,
                 [
@@ -395,8 +396,19 @@ fn replace_question(file: &std::path::Path) -> String {
     )
 }
 
+/// Where an HMI panel backup is added: the daemon's evidence page, not this card.
+pub(super) const PROJECT_EVIDENCE_HINT: &str = "HMI panel backups (.psb) are added in s7daemon's quick window: open it and choose E Project evidence. Like the documents here, they are kept in the project file.";
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_hmi_hint_names_project_evidence() {
+        let hint = super::PROJECT_EVIDENCE_HINT;
+        assert!(hint.contains("HMI panel backups"), "{hint}");
+        assert!(hint.contains("E Project evidence"), "{hint}");
+        assert!(hint.contains("project file"), "{hint}");
+    }
+
     #[test]
     fn the_question_names_the_file_and_the_loss() {
         let text = super::replace_question(std::path::Path::new("/w/Plant-io.csv"));

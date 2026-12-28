@@ -3,10 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Done {
     pub(super) what: String,
+    /// The project the run was of (`ProjectRef::key`), for the quick window's failure line.
+    pub(super) project: Option<String>,
     /// What a click on the balloon opens.
     pub(super) open: Option<String>,
     pub(super) result: Result<String, String>,
-    /// No balloon: a read the window asked for (a DB's startup values before the confirmation).
+    /// No balloon: a read or dry run the window asked for (a DB's startup values, a keep check).
     pub(super) quiet: bool,
     /// The channel's `done` event of a tray run (`write_build` sends its own from its thread).
     pub(super) event: Option<Finished>,

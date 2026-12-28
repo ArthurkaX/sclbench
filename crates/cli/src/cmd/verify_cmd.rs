@@ -100,3 +100,204 @@ impl Verify {
         }
     }
 }
+
+/// `sclbench accept-diff`: list, accept and withdraw decisions about blocks that differ.
+pub mod accept_diff {
+    use clap::Subcommand;
+    use sclbench_cli::exit::Failure;
+    use sclbench_cli::project::verify::accept;
+    use std::path::PathBuf;
+
+    #[derive(clap::Args)]
+    /// Look at the blocks that differ from the original after a write, compare
+    /// their code and accept the difference (step 6)
+    ///
+    /// The rows and decisions live in the .sclb; the written copy is the one of
+    /// the latest verify run of a copy this .sclb wrote unless --copy is given.
+    pub struct AcceptDiff {
+        #[command(subcommand)]
+        action: Action,
+    }
+
+    #[derive(Subcommand)]
+    enum Action {
+        /// List the differing blocks, their code line counts, state and hash
+        List {
+            /// The .sclb
+            project: PathBuf,
+            /// The written copy folder (default: the latest verify of a copy this .sclb wrote)
+            #[arg(long, value_name = "DIR")]
+            copy: Option<PathBuf>,
+            /// Original block folder id (default: as the verify run recorded)
+            #[arg(long)]
+            folder: Option<String>,
+            /// Print JSON instead of text
+            #[arg(long)]
+            json: bool,
+        },
+        /// Accept one block's difference, with the hash seen in list or compare
+        Accept {
+            /// The .sclb
+            project: PathBuf,
+            /// The block, such as FC100
+            block: String,
+            /// Why the difference is acceptable (may be empty)
+            #[arg(long, default_value = "")]
+            reason: String,
+            /// The current difference hash from list/compare
+            #[arg(long, value_name = "HASH")]
+            expect: String,
+            /// The written copy folder (default: the latest verify of a copy this .sclb wrote)
+            #[arg(long, value_name = "DIR")]
+            copy: Option<PathBuf>,
+            /// Original block folder id (default: as the verify run recorded)
+            #[arg(long)]
+            folder: Option<String>,
+            /// Print JSON instead of text
+            #[arg(long)]
+            json: bool,
+        },
+        /// Take back an accepted decision
+        Withdraw {
+            /// The .sclb
+            project: PathBuf,
+            /// The block, such as FC100
+            block: String,
+            /// Original block folder id (default: the stored decision's folder)
+            #[arg(long)]
+            folder: Option<String>,
+            /// Print JSON instead of text
+            #[arg(long)]
+            json: bool,
+        },
+    }
+
+    impl AcceptDiff {
+        pub fn run(self) -> Result<(), Failure> {
+            match self.action {
+                Action::List {
+                    project,
+                    copy,
+                    folder,
+                    json,
+                } => accept::list(&project, copy.as_deref(), folder.as_deref(), json),
+                Action::Accept {
+                    project,
+                    block,
+                    reason,
+                    expect,
+                    copy,
+                    folder,
+                    json,
+                } => accept::run_accept(
+                    &project,
+                    &block,
+                    &reason,
+                    &expect,
+                    copy.as_deref(),
+                    folder.as_deref(),
+                    json,
+                ),
+                Action::Withdraw {
+                    project,
+                    block,
+                    folder,
+                    json,
+                } => accept::run_withdraw(&project, &block, folder.as_deref(), json),
+            }
+        }
+    }
+}
+
+/// `sclbench keep-original`: keep the original of a lifted FC or FB in every build.
+pub mod keep_original {
+    use clap::Args;
+    use sclbench_cli::exit::Failure;
+    use sclbench_cli::project::edit::keep_original;
+    use std::path::PathBuf;
+
+    #[derive(Args)]
+    /// Keep the original of a lifted FC or FB in every later build and patch
+    ///
+    /// Forms: `keep-original PLANT.sclb BLOCK [--reason T] [--folder ID] [--dry-run]`,
+    /// `keep-original PLANT.sclb BLOCK --withdraw`,
+    /// `keep-original list PLANT.sclb [--json]`.
+    pub struct KeepOriginal {
+        /// The .sclb, or `list`
+        #[arg(value_name = "PROJECT")]
+        first: Option<String>,
+        /// The block, or `list` after the .sclb
+        #[arg(value_name = "BLOCK")]
+        second: Option<String>,
+        /// Why the original is kept (may be empty)
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// Original block folder id
+        #[arg(long)]
+        folder: Option<String>,
+        /// Take the keep back
+        #[arg(long)]
+        withdraw: bool,
+        /// Check the refusals and store nothing (prints what would be kept)
+        #[arg(long)]
+        dry_run: bool,
+        /// Print JSON instead of text
+        #[arg(long)]
+        json: bool,
+    }
+
+    impl KeepOriginal {
+        pub fn run(self) -> Result<(), Failure> {
+            let first = self.first.ok_or_else(|| {
+                Failure::input(
+                    "usage: sclbench keep-original PLANT.sclb BLOCK [--reason T] [--folder ID] | \
+                     keep-original PLANT.sclb BLOCK --withdraw | keep-original list PLANT.sclb",
+                )
+            })?;
+            let list = |project: &str| {
+                keep_original::list(
+                    PathBuf::from(project).as_path(),
+                    self.folder.as_deref(),
+                    self.json,
+                )
+            };
+            if first == "list" {
+                let project = self
+                    .second
+                    .ok_or_else(|| Failure::input("keep-original list needs the .sclb"))?;
+                return list(&project);
+            }
+            if self.second.as_deref() == Some("list") {
+                return list(&first);
+            }
+            let block = self.second.ok_or_else(|| {
+                Failure::input("keep-original needs BLOCK, or `list` to list the kept blocks")
+            })?;
+            if self.withdraw && self.dry_run {
+                return Err(Failure::input(
+                    "--withdraw and --dry-run do not go together",
+                ));
+            }
+            let project = PathBuf::from(&first);
+            match (self.withdraw, self.dry_run) {
+                (true, _) => {
+                    keep_original::withdraw(&project, &block, self.folder.as_deref(), self.json)
+                }
+                (false, true) => keep_original::dry_run(
+                    &project,
+                    &block,
+                    &self.reason,
+                    self.folder.as_deref(),
+                    self.json,
+                ),
+                (false, false) => keep_original::keep(
+                    &project,
+                    &block,
+                    &self.reason,
+                    self.folder.as_deref(),
+                    self.json,
+                ),
+            }
+        }
+    }
+}

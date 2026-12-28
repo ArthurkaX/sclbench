@@ -21,6 +21,7 @@ impl Workbench {
                 "summary-busy",
                 since_words("Reading the project's numbers", self.summary.since),
                 None,
+                cx,
             )),
             Reading::Failed(error) => {
                 v_flex().child(div().text_color(theme.danger).child(error.clone()))
@@ -47,7 +48,10 @@ impl Workbench {
 
     fn originals_section(&self, report: &Report, cx: &mut Context<Self>) -> Div {
         let rows = match report.originals.is_empty() {
-            true => vec![muted("a project folder: no store, no originals kept", cx)],
+            true => vec![muted(
+                "a project folder: no project file, no originals kept",
+                cx,
+            )],
             false => report.originals.iter().map(original_row).collect(),
         };
         section("Originals", cx)

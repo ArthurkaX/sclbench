@@ -23,6 +23,7 @@ fn states() {
 
 mod conflicts;
 mod fake;
+mod keep;
 mod library;
 mod partial;
 mod runs;
@@ -31,5 +32,6 @@ mod sources;
 pub(crate) mod stamps;
 pub(crate) mod studio;
 mod symbols;
+mod take_sync;
 mod texts;
 mod writes;

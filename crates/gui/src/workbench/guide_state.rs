@@ -7,7 +7,9 @@ use crate::workbench::job::{Ended, Job};
 use crate::workbench::widgets::{field_text, input};
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
-use std::path::PathBuf;
+use sclbench_cli::project::verify::accept::Comparison;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// What follows a build, told whether it ended well.
 pub type AfterBuild = Box<dyn FnOnce(bool, &mut App)>;
@@ -133,6 +135,36 @@ pub struct GuideState {
     pub after_build: Option<AfterBuild>,
     /// The failed blocks of the last write listed.
     pub write_failed_shown: bool,
+    /// Step 6: write into a new copy even when the target rules found an open project there.
+    pub write_new_copy: bool,
+    /// Step 6: the block comparison opened by Compare, and its scroll and diff position.
+    pub accept_open: Option<Comparison>,
+    pub accept_reason: Entity<InputState>,
+    pub accept_at: Option<usize>,
+    pub accept_scroll: UniformListScrollHandle,
+    /// The guide card's scroll, and the keep card inside it brought into view when it comes.
+    pub guide_scroll: ScrollHandle,
+    pub keep_anchor: ScrollAnchor,
+    /// The keep card (confirmation, refusal or failure) last scrolled to.
+    pub keep_scroll_seen: Option<String>,
+    pub keep_scroll_pending: bool,
+    pub accept_message: Option<String>,
+    /// The message is an error (shown in the warning colour); a result is not.
+    pub accept_message_error: bool,
+    /// A withdrawn keep whose message is shown: Undo stores this decision again, with the state
+    /// the block had in the written copy when it was withdrawn.
+    pub withdrawn_keep: Option<sclbench_cli::project::edit::keep_original::WithdrawnKeep>,
+    /// Step 6: the reason for keeping an original, typed in its confirmation.
+    pub keep_reason: Entity<InputState>,
+    /// Step 6: the stored keeps, read with the summary (`None` until then).
+    pub kept_originals: Option<Result<Vec<sclbench_db::KeepDecision>, String>>,
+    /// The keep run whose success was already counted into the views.
+    pub keep_done_seen: Option<String>,
+    /// The failure text was copied to the clipboard.
+    pub keep_copied: bool,
+    /// Step 6: a compare, accept or withdraw is reading the projects in the background.
+    pub accept_busy: bool,
+    pub accept_task: Option<Task<()>>,
     /// The build in the folder was started by "Write into STEP 7" (s7daemon writes it), not
     /// by Write sources: its manual steps are folded.
     pub built_for_write: bool,
@@ -159,10 +191,81 @@ pub struct GuideState {
     /// When the project file was written, as last seen at a daemon's answer: a run of the daemon
     /// on a sync folder linked to it records edits into it, and the summary is read again.
     pub store_written: Option<std::time::SystemTime>,
+    /// A cheap metadata stamp of the written copy, as the last summary read it.
+    pub copy_stamp: Option<CopyStamp>,
+    /// The one walk of the copy's metadata going on for window focus, if any.
+    pub copy_probe: Option<Task<()>>,
+}
+
+/// Closes the open comparison when its block is missing from the written copy now; whether it
+/// closed.
+pub(super) fn close_missing_comparison(open: &mut Option<Comparison>, missing: &[String]) -> bool {
+    let Some(comparison) = open.as_ref() else {
+        return false;
+    };
+    let block = sclbench_cli::project::verify::accept::normalize_block(&comparison.row.block);
+    let missing_now = missing
+        .iter()
+        .any(|name| sclbench_cli::project::verify::accept::normalize_block(name) == block);
+    if !missing_now {
+        return false;
+    }
+    *open = None;
+    true
+}
+
+/// A cheap stamp of the written copy: relative paths and file metadata, not file contents.
+/// `None` means the copy could not be walked (gone or unreadable).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyStamp(Option<Vec<CopyEntry>>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CopyEntry {
+    path: String,
+    dir: bool,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+pub(super) fn copy_stamp(root: &Path) -> CopyStamp {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<CopyEntry>) -> std::io::Result<()> {
+        let mut entries = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let meta = std::fs::metadata(&path)?;
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            let is_dir = meta.is_dir();
+            out.push(CopyEntry {
+                path: rel,
+                dir: is_dir,
+                len: meta.len(),
+                modified: meta.modified().ok(),
+            });
+            if is_dir {
+                walk(root, &path, out)?;
+            }
+        }
+        Ok(())
+    }
+    let mut entries = Vec::new();
+    let readable = std::fs::metadata(root).is_ok_and(|meta| meta.is_dir())
+        && walk(root, root, &mut entries).is_ok();
+    CopyStamp(readable.then_some(entries))
+}
+
+pub(super) fn copy_changed(seen: Option<&CopyStamp>, now: &CopyStamp) -> bool {
+    seen != Some(now)
 }
 
 impl GuideState {
     pub fn new(mode: Mode, window: &mut Window, cx: &mut App) -> Self {
+        let guide_scroll = ScrollHandle::new();
+        let keep_anchor = ScrollAnchor::for_handle(guide_scroll.clone());
         GuideState {
             mode,
             selected: None,
@@ -196,6 +299,24 @@ impl GuideState {
             review: ReviewCard::default(),
             after_build: None,
             write_failed_shown: false,
+            write_new_copy: false,
+            accept_open: None,
+            accept_reason: input("reason (optional)", window, cx),
+            accept_at: None,
+            accept_scroll: UniformListScrollHandle::new(),
+            guide_scroll,
+            keep_anchor,
+            keep_scroll_seen: None,
+            keep_scroll_pending: false,
+            accept_message: None,
+            accept_message_error: false,
+            withdrawn_keep: None,
+            keep_reason: input("reason (optional)", window, cx),
+            kept_originals: None,
+            keep_done_seen: None,
+            keep_copied: false,
+            accept_busy: false,
+            accept_task: None,
             built_for_write: false,
             manual_shown: false,
             watch: None,
@@ -210,7 +331,23 @@ impl GuideState {
             copy_task: None,
             daemon: None,
             store_written: None,
+            copy_stamp: None,
+            copy_probe: None,
         }
+    }
+
+    /// Replaces the step 6 message and drops any Undo that belonged to the old message.
+    pub fn show_accept_message(&mut self, message: impl Into<String>, error: bool) {
+        self.accept_message = Some(message.into());
+        self.accept_message_error = error;
+        self.withdrawn_keep = None;
+    }
+
+    /// Clears the step 6 message and the Undo that went with it.
+    pub fn clear_accept_message(&mut self) {
+        self.accept_message = None;
+        self.accept_message_error = false;
+        self.withdrawn_keep = None;
     }
 
     /// How the last command of `kind` ended, if it has.
@@ -363,7 +500,33 @@ pub(in crate::workbench) fn manual_steps(by_daemon: bool, opened: bool) -> Manua
 
 #[cfg(test)]
 mod tests {
-    use super::{ManualSteps, manual_steps};
+    use super::{ManualSteps, close_missing_comparison, manual_steps};
+    use sclbench_cli::project::verify::accept::{self, BlockRow, Comparison};
+
+    fn comparison(block: &str) -> Comparison {
+        Comparison {
+            row: BlockRow {
+                folder: "00000001".into(),
+                block: block.into(),
+                lines: 1,
+                state: accept::State::Accepted,
+                changed: false,
+                hash: "h".into(),
+                detail: "differs code".into(),
+                reason: None,
+                by: None,
+                at: None,
+                original_hash: "o".into(),
+                new_hash: "n".into(),
+                hash_version: 1,
+                fields: "code".into(),
+                original_code: String::new(),
+                new_code: String::new(),
+            },
+            lines: Vec::new(),
+            diff_lines: 0,
+        }
+    }
 
     /// After s7daemon wrote the build the manual steps are folded until opened; by hand
     /// they are shown, whatever the toggle says.
@@ -373,6 +536,50 @@ mod tests {
         assert_eq!(manual_steps(false, true), ManualSteps::Shown);
         assert_eq!(manual_steps(true, false), ManualSteps::Folded);
         assert_eq!(manual_steps(true, true), ManualSteps::Unfolded);
+    }
+
+    #[test]
+    fn a_missing_block_closes_its_open_comparison_only() {
+        let mut open = Some(comparison("FC245"));
+        assert!(!close_missing_comparison(&mut open, &["FC244".into()]));
+        assert!(open.is_some());
+        assert!(close_missing_comparison(&mut open, &["fc 245".into()]));
+        assert!(open.is_none());
+        assert!(!close_missing_comparison(&mut open, &["FC245".into()]));
+        let mut other = Some(comparison("DB200"));
+        assert!(!close_missing_comparison(&mut other, &["FC245".into()]));
+        assert!(other.is_some());
+    }
+
+    #[test]
+    fn the_copy_stamp_notices_changes_without_reading_contents() {
+        use super::{copy_changed, copy_stamp};
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("sclbench-copy-stamp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("ombstx/offline/00000001");
+        fs::create_dir_all(&dir).unwrap();
+        let table = dir.join("BAUSTEIN.DBF");
+        fs::write(&table, b"one").unwrap();
+        let first = copy_stamp(&root);
+        assert_eq!(first, copy_stamp(&root));
+        assert!(copy_changed(None, &first));
+        assert!(!copy_changed(Some(&first), &copy_stamp(&root)));
+
+        fs::write(&table, b"one and more").unwrap();
+        let second = copy_stamp(&root);
+        assert!(copy_changed(Some(&first), &second));
+
+        fs::remove_file(&table).unwrap();
+        let third = copy_stamp(&root);
+        assert!(copy_changed(Some(&second), &third));
+
+        fs::remove_dir_all(&root).unwrap();
+        let gone = copy_stamp(&root);
+        assert!(copy_changed(Some(&third), &gone));
+        assert_eq!(gone, copy_stamp(&root));
+        let _ = fs::remove_dir_all(&root);
     }
 }
 

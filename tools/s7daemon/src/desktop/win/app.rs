@@ -379,6 +379,7 @@ fn install_state(
                 online_scratches: Vec::new(),
                 online_uploads: std::collections::BTreeMap::new(),
                 online_diff_running: false,
+                online_diff_pending: None,
                 online_restore_running: false,
                 online_cleanup: false,
                 shown: Vec::new(),

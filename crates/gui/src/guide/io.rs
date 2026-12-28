@@ -51,7 +51,7 @@ pub struct Outcome {
 pub const KINDS: [(&str, &str); 7] = [
     ("proposed", "proposed as names"),
     ("already", "named so already"),
-    ("name-needed", "need a name: the tag cannot be one"),
+    ("name-needed", "need a name by hand: the tag cannot be one"),
     ("conflict", "conflicts: the address has another name"),
     ("duplicate", "a second row for one address, left out"),
     ("skipped", "skipped: no address read"),
@@ -65,7 +65,7 @@ pub fn outcome(output: &str) -> Outcome {
     let mut counts = [0usize; KINDS.len()];
     for line in output.lines() {
         if line.contains(" IO rows (") {
-            out.summary = Some(line.to_owned());
+            out.summary = Some(crate::settings::plain_text(line));
             continue;
         }
         let Some((kind, rest)) = line.split_once('\t') else {
@@ -145,7 +145,7 @@ mod tests {
             out.counts,
             [
                 ("proposed as names", 2),
-                ("need a name: the tag cannot be one", 1),
+                ("need a name by hand: the tag cannot be one", 1),
                 ("conflicts: the address has another name", 1),
                 ("skipped: no address read", 1),
             ]
@@ -165,5 +165,21 @@ mod tests {
             outcome("io.csv: no header row with an address column"),
             Outcome::default()
         );
+        let cells = "list.csv: 131 IO rows (csv UTF-8, address=1,name=2,comment=4, found from \
+                     the cells (no header row; --sheet-cols address=1,name=2,comment=4 gives \
+                     them)), proposed 123, already 0, name needed 8, left blank 0, conflicts 0, \
+                     duplicates 0, skipped 0, truncated 0, blocks left out 0";
+        let out = outcome(cells);
+        let summary = out.summary.unwrap();
+        assert!(!summary.contains("--"), "{summary}");
+        assert!(
+            summary.contains("columns read from the cells: address=1,name=2,comment=4"),
+            "{summary}"
+        );
+        let failed = crate::settings::plain_text(
+            "no column reads as addresses: try --sheet-cols address=1,name=2\n",
+        );
+        assert!(!failed.contains("--sheet-cols"), "{failed}");
+        assert!(failed.contains("address=1,name=2"), "{failed}");
     }
 }

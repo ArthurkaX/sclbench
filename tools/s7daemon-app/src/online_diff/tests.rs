@@ -144,11 +144,12 @@ fn the_startup_values_read_fills_the_confirmation() {
         RestoreUi::Confirm {
             block,
             keep_startup,
+            can_keep_startup,
             warnings,
             ..
         } => {
             assert_eq!(block, "DB31");
-            assert!(*keep_startup);
+            assert!(!*keep_startup && !*can_keep_startup);
             assert_eq!(
                 warnings.as_slice(),
                 [
@@ -508,6 +509,7 @@ fn rechecked_rows_update_the_list_and_counters_while_other_rows_stay() {
                 members: 3,
                 backup: None,
                 comments: 0,
+                titles: 0,
                 code: false,
             }),
             rechecked: Some(vec![
@@ -587,6 +589,7 @@ fn merged_db_left_with_a_new_time_counts_equal_when_time_is_ignored() {
             values: 0,
             only_cpu: 0,
             only_offline: 0,
+            no_text: 0,
         }
     );
     assert_eq!(r.summary_when(false).differs, 1);
@@ -734,6 +737,7 @@ fn a_successful_source_update_marks_the_source_updated_in_the_report() {
                 detail: "updated".into(),
                 updated: true,
                 file: Some("batch001.awl".into()),
+                with: Vec::new(),
             }),
             positional: None,
             rechecked: Some(vec![block(
@@ -755,6 +759,76 @@ fn a_successful_source_update_marks_the_source_updated_in_the_report() {
         s7daemon::desktop::online_diff::SourceState::Match
     );
     assert!(status.unwrap().summary.contains("source"));
+}
+
+#[test]
+fn other_updated_rows_turn_match_without_a_refresh() {
+    let mut a = block("FB202", Verdict::Differs, RestoreHints::default());
+    a.source = s7daemon::desktop::online_diff::SourceInfo {
+        state: s7daemon::desktop::online_diff::SourceState::Stale,
+        file: Some("batch005.scl".into()),
+        kind: Some("SCL".into()),
+        detail: "block taken without its source".into(),
+    };
+    let mut b = block("FB203", Verdict::Differs, RestoreHints::default());
+    b.source = s7daemon::desktop::online_diff::SourceInfo {
+        state: s7daemon::desktop::online_diff::SourceState::Stale,
+        file: Some("batch005.scl".into()),
+        kind: Some("SCL".into()),
+        detail: "block taken without its source".into(),
+    };
+    let mut state = report(vec![a, b]);
+    let mut ui = RestoreUi::Busy {
+        block: "FB202".into(),
+        phase: "updating source".into(),
+    };
+    let mut status = None;
+    let effect = apply_restore_update(
+        &mut ui,
+        &mut status,
+        &mut state,
+        "FB202",
+        RestoreState::Done(RestoreOutcome {
+            block: "FB202".into(),
+            backup: None,
+            summary: "copied; source batch005.scl updated (with FB203)".into(),
+            warnings: vec![],
+            source: Some(s7daemon::desktop::online_diff::SourceUpdate {
+                state: s7daemon::desktop::online_diff::SourceState::Match,
+                detail: "updated (with FB203)".into(),
+                updated: true,
+                file: Some("batch005.scl".into()),
+                with: vec!["FB203".into()],
+            }),
+            positional: None,
+            rechecked: Some(vec![block(
+                "FB202",
+                Verdict::Equal,
+                RestoreHints::default(),
+            )]),
+            recheck_failure: None,
+            stamp_conflicts: Vec::new(),
+            stamp_pairs: None,
+            stamp_failure: None,
+        }),
+        Origin::Cpu,
+    );
+    assert_eq!(effect, RestoreEffect::None);
+    let report = state.report().unwrap();
+    assert_eq!(
+        report.blocks[0].source.state,
+        s7daemon::desktop::online_diff::SourceState::Match
+    );
+    assert_eq!(
+        report.blocks[1].source.state,
+        s7daemon::desktop::online_diff::SourceState::Match
+    );
+    assert!(report.blocks[0].source.detail.contains("with FB203"));
+    assert!(report.blocks[1].source.detail.contains("with FB202"));
+    assert_eq!(
+        report.blocks[1].source.file.as_deref(),
+        Some("batch005.scl")
+    );
 }
 
 #[test]
@@ -846,6 +920,7 @@ fn a_cpu_layout_warns_marks_and_names_the_block() {
         members: 39,
         backup: Some(r"C:\Temp\backup-DB1".into()),
         comments: 0,
+        titles: 0,
         code: false,
     };
     let mut ui = RestoreUi::Idle;
@@ -880,7 +955,7 @@ fn a_cpu_layout_warns_marks_and_names_the_block() {
     );
     assert_eq!(
         status.as_ref().map(|s| s.summary.as_str()),
-        Some("written; positional names: 39 members (STATn); backup: C:\\Temp\\backup-DB1"),
+        Some("written; positional names: 39 members (STATn); project backup: C:\\Temp\\backup-DB1"),
         "the result line names the backup path"
     );
 
@@ -1241,6 +1316,7 @@ fn a_positional_block_keeps_its_row_selected_after_a_take() {
         members: 46,
         backup: None,
         comments: 0,
+        titles: 0,
         code: false,
     });
     let state = report(vec![
@@ -1307,12 +1383,17 @@ fn an_upload_preview_names_the_fb_the_hints_did_not_know() {
 
 #[test]
 fn a_take_confirmation_says_m_brings_code_comments_back() {
-    let b = block("FB20", Verdict::Differs, RestoreHints::default());
+    let hints = RestoreHints {
+        in_project: true,
+        ..RestoreHints::default()
+    };
+    let b = block("FB20", Verdict::Differs, hints);
     match RestoreUi::confirm(&b) {
         RestoreUi::Confirm { warnings, .. } => {
             assert!(
-                warnings.iter().any(|w| w
-                    .contains("M after the take can bring the block's names and comments back")),
+                warnings.iter().any(|w| w.contains(
+                    "M after the take can bring the block's names, comments and titles back"
+                )),
                 "{warnings:?}"
             );
         }
@@ -1323,8 +1404,11 @@ fn a_take_confirmation_says_m_brings_code_comments_back() {
 #[test]
 fn a_marked_code_block_gets_one_m_bring_back_line() {
     let hints = RestoreHints {
-        warnings: vec!["37 names and 138 comments are in the backup, M brings them back".into()],
-        code_positional: Some((37, 138)),
+        warnings: vec![
+            "37 names, 138 comments, 12 titles are in the project backup, M brings them back"
+                .into(),
+        ],
+        code_positional: Some((37, 138, 12)),
         ..RestoreHints::default()
     };
     let b = block("FB20", Verdict::Differs, hints);
@@ -1379,4 +1463,264 @@ fn a_code_list_is_not_a_db_name_list_and_writes_nothing_yet() {
     assert_eq!(effect, RestoreEffect::None);
     assert!(status.is_none());
     assert!(matches!(ui, RestoreUi::Idle));
+}
+
+#[test]
+fn the_list_shows_a_status_once() {
+    use s7daemon::desktop::online_diff::compare_block;
+    let equal = compare_block("FC1", "agreed", "alike");
+    assert_eq!(
+        super::render_controls::block_status_detail(Origin::Cpu, &equal, true),
+        ""
+    );
+    let mut diff = compare_block("FC2", "disk", "changed");
+    // without fields the group label `differs` says it all
+    assert_eq!(
+        super::render_controls::block_status_detail(Origin::Cpu, &diff, true),
+        ""
+    );
+    diff.fields = vec![s7daemon::desktop::online_diff::Field::Size];
+    assert!(
+        super::render_controls::block_status_detail(Origin::Cpu, &diff, true).contains("differs")
+    );
+    let only = compare_block("FC3", "step7", "deleted");
+    assert_eq!(
+        super::render_controls::block_status_detail(Origin::Step7, &only, true),
+        ""
+    );
+    assert_eq!(
+        super::render_controls::block_status_detail(Origin::Cpu, &only, true),
+        ""
+    );
+    let no_text = compare_block("OB10", "no-text", "no source");
+    assert_eq!(
+        super::render_controls::block_status_detail(Origin::Step7, &no_text, true),
+        ""
+    );
+    assert_eq!(no_text.status_label(), "no source in STEP 7");
+}
+
+#[test]
+fn m_is_not_promised_for_only_cpu_or_scl_blocks() {
+    let only_cpu = block(
+        "FC199",
+        Verdict::OnlyCpu,
+        RestoreHints {
+            in_project: false,
+            ..RestoreHints::default()
+        },
+    );
+    let RestoreUi::Confirm { warnings, .. } = RestoreUi::confirm(&only_cpu) else {
+        panic!("no confirmation");
+    };
+    assert!(
+        !warnings.iter().any(|w| w.contains("M after the take")),
+        "{warnings:?}"
+    );
+    let mut scl = block(
+        "FC210",
+        Verdict::Differs,
+        RestoreHints {
+            in_project: true,
+            source: Some("SCL batch005.scl".into()),
+            ..RestoreHints::default()
+        },
+    );
+    scl.source.kind = Some("SCL".into());
+    scl.source.file = Some("batch005.scl".into());
+    let RestoreUi::Confirm { warnings, .. } = RestoreUi::confirm(&scl) else {
+        panic!("no confirmation");
+    };
+    assert!(
+        !warnings.iter().any(|w| w.contains("M after the take")),
+        "{warnings:?}"
+    );
+    let mut stl = block(
+        "FC12",
+        Verdict::Differs,
+        RestoreHints {
+            in_project: true,
+            source: Some("STL batch001.awl".into()),
+            ..RestoreHints::default()
+        },
+    );
+    stl.source.kind = Some("AWL".into());
+    stl.source.file = Some("batch001.awl".into());
+    let RestoreUi::Confirm { warnings, .. } = RestoreUi::confirm(&stl) else {
+        panic!("no confirmation");
+    };
+    assert!(
+        warnings.iter().any(|w| w.contains("M after the take")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn update_source_is_off_with_a_reason_for_an_ob_in_scl() {
+    let mut ob = block(
+        "OB80",
+        Verdict::Differs,
+        RestoreHints {
+            in_project: true,
+            source: Some("SCL 90_10_ob.scl".into()),
+            source_note: Some(
+                s7daemon::ops::write_build::online_restore::hints::OB_SCL_NOTE.into(),
+            ),
+            ..RestoreHints::default()
+        },
+    );
+    ob.source.kind = Some("SCL".into());
+    ob.source.file = Some("90_10_ob.scl".into());
+    let ui = RestoreUi::confirm(&ob);
+    match &ui {
+        RestoreUi::Confirm {
+            update_source,
+            can_update_source,
+            source_note,
+            ..
+        } => {
+            assert!(!*update_source && !*can_update_source);
+            let note = source_note.as_deref().unwrap_or("");
+            assert!(note.contains("OB in SCL cannot be updated"), "{note}");
+            assert!(note.contains("only FCs and FBs are lifted"), "{note}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut f = ob.clone();
+    f.block = "FC80".into();
+    f.restore.source_note = None;
+    let RestoreUi::Confirm {
+        can_update_source,
+        update_source,
+        source_note,
+        ..
+    } = RestoreUi::confirm(&f)
+    else {
+        panic!("no confirmation");
+    };
+    assert!(can_update_source && update_source && source_note.is_none());
+}
+
+#[test]
+fn only_offline_says_what_can_be_done() {
+    let ob = block("OB86", Verdict::OnlyOffline, RestoreHints::default());
+    assert_eq!(
+        super::render::only_offline_action(&ob, Origin::Cpu),
+        Some("Only offline: download it to the CPU, or delete it in the Manager.")
+    );
+    assert_eq!(
+        super::render::only_offline_action(&ob, Origin::Upload),
+        None
+    );
+}
+
+#[test]
+fn search_ctrl_a_selects_all_and_slash_is_typed_as_a_character() {
+    let mut search = "FC232".to_string();
+    let mut all = false;
+    assert!(super::search_control_key("a", true, &mut all));
+    assert!(all);
+    assert_eq!(
+        super::search_text_action(&mut search, &mut all, "slash", Some('/')),
+        super::SearchEdit::Changed
+    );
+    assert_eq!(search, "/");
+    assert!(!all);
+    let mut typed = String::new();
+    assert_eq!(
+        super::search_text_action(&mut typed, &mut all, "slash", Some('/')),
+        super::SearchEdit::Changed
+    );
+    assert_eq!(typed, "/");
+    let mut typed = "DB113".to_string();
+    for ch in "/DB114".chars() {
+        assert_eq!(
+            super::search_text_action(&mut typed, &mut false, "x", Some(ch)),
+            super::SearchEdit::Changed
+        );
+    }
+    assert_eq!(typed, "DB113/DB114");
+    let mut selected = "FC232".to_string();
+    let mut all = true;
+    assert_eq!(
+        super::search_text_action(&mut selected, &mut all, "d", Some('D')),
+        super::SearchEdit::Changed
+    );
+    assert_eq!(selected, "D");
+    let mut all = true;
+    assert_eq!(
+        super::search_text_action(&mut selected, &mut all, "backspace", None),
+        super::SearchEdit::Changed
+    );
+    assert_eq!(selected, "");
+    let mut open = true;
+    let mut all = true;
+    super::leave_search(&mut open, &mut all);
+    assert!(!open && !all);
+}
+
+#[test]
+fn a_marked_stl_block_keeps_the_name_m_button_when_the_take_made_it_equal() {
+    use s7daemon::desktop::online_diff::PositionalMark;
+    let mut b = block("FB130", Verdict::Equal, RestoreHints::default());
+    b.positional = Some(PositionalMark {
+        members: 3,
+        backup: Some("backup".into()),
+        comments: 1,
+        titles: 0,
+        code: true,
+    });
+    assert!(super::render::shows_name_button(&b, Origin::Cpu));
+    assert!(super::render::shows_name_button(&b, Origin::Upload));
+    assert!(!super::render::shows_name_button(&b, Origin::Step7));
+    b.positional = None;
+    assert!(!super::render::shows_name_button(&b, Origin::Cpu));
+}
+
+#[test]
+fn a_new_comparison_clears_the_old_status_line() {
+    assert!(super::clears_status_for(false, &State::Loading));
+    assert!(super::clears_status_for(true, &State::Loading));
+    assert!(!super::clears_status_for(true, &report(vec![])));
+}
+
+#[test]
+fn a_source_only_confirmation_is_reduced_and_starts_without_copying_the_block() {
+    let mut b = block(
+        "FB201",
+        Verdict::Equal,
+        RestoreHints {
+            in_project: true,
+            ..RestoreHints::default()
+        },
+    );
+    b.source = s7daemon::desktop::online_diff::SourceInfo {
+        state: s7daemon::desktop::online_diff::SourceState::Stale,
+        file: Some("batch005.scl".into()),
+        kind: Some("SCL".into()),
+        detail: "source newer".into(),
+    };
+    assert!(b.can_update_source_only(Origin::Cpu));
+    let mut ui = RestoreUi::confirm_source(&b);
+    assert!(ui.is_source_only());
+    match &ui {
+        RestoreUi::ConfirmSource { block, source_file } => {
+            assert_eq!(block, "FB201");
+            assert_eq!(source_file.as_deref(), Some("batch005.scl"));
+        }
+        other => panic!("{other:?}"),
+    }
+    ui.toggle();
+    ui.toggle_source();
+    assert!(ui.is_source_only());
+    let (name, keep, update) = ui.start().unwrap();
+    assert_eq!((name.as_str(), keep, update), ("FB201", false, true));
+    assert!(!ui.is_source_only());
+    assert!(ui.busy());
+    assert!(ui.finish());
+    assert_eq!(ui, RestoreUi::Idle);
+
+    let mut sfb = b.clone();
+    sfb.block = "SFC20".into();
+    assert!(!sfb.can_update_source_only(Origin::Cpu));
 }

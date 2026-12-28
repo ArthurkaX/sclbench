@@ -24,6 +24,8 @@ pub(crate) struct Parsed {
     pub items: Vec<RunItem>,
     /// The build folder an import ran from (`plc=` in the run's args).
     pub plc: Option<String>,
+    /// The project copy an import wrote (`copy=` in the run's args).
+    pub copy: Option<String>,
 }
 
 /// The sclbench version and the commit it was built from, when known.
@@ -171,6 +173,9 @@ pub fn add(path: &Path, kind: Option<RunKind>, from: &Path, note: &str) -> Resul
     let mut args = format!("from={}", from.display());
     if let Some(plc) = &parsed.plc {
         args.push_str(&format!(" plc={plc}"));
+    }
+    if let Some(copy) = &parsed.copy {
+        args.push_str(&format!(" copy={copy}"));
     }
     let id = record_noted(
         path,

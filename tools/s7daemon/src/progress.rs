@@ -331,6 +331,8 @@ pub struct Live {
     pub what: String,
     pub started: Instant,
     pub meter: Arc<Meter>,
+    /// The run's id (`write-…`, `keep-…`) when it has one, for the `projects` answer.
+    pub run: Option<String>,
 }
 
 impl Live {
@@ -339,7 +341,14 @@ impl Live {
             what: what.into(),
             started: Instant::now(),
             meter: Meter::new(),
+            run: None,
         }
+    }
+
+    /// The same live run, with the id the channel accepted it as.
+    pub fn with_run(mut self, run: &str) -> Live {
+        self.run = Some(run.into());
+        self
     }
 
     pub fn seconds(&self) -> u64 {

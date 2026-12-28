@@ -2,7 +2,7 @@
 
 use crate::frame::{self, MAX_LINE};
 use crate::msg::{RawResponse, Request, Response, from_server};
-use crate::transport::{SocketConnector, SocketListener};
+use crate::transport::{Listener as _, SocketConnector, SocketListener};
 use crate::*;
 use serde_json::{Value, json};
 use std::io::{BufReader, Cursor, Write as _};
@@ -38,6 +38,7 @@ fn projects() -> Projects {
             what: "STEP 7 -> Disk of Plant_A_R".into(),
             line: "running: STEP 7 -> Disk of Plant_A_R · generate 120/446 · 18 s".into(),
             seconds: 18,
+            run: Some("write-20261210-140200-0".into()),
         }),
     }
 }
@@ -68,6 +69,22 @@ fn ops() -> Vec<Op> {
             order: "patch.txt".into(),
             verify: false,
             original: None,
+        }),
+        Op::KeepOriginal(KeepOriginal {
+            sclb: r"D:\S7\Plant_A.sclb".into(),
+            block: "FC100".into(),
+            reason: "old logic".into(),
+            plc: Some("PLC".into()),
+            dry_run: false,
+            fingerprint: Some("fp-1".into()),
+        }),
+        Op::KeepOriginal(KeepOriginal {
+            sclb: r"D:\S7\Plant_A.sclb".into(),
+            block: "FC100".into(),
+            reason: String::new(),
+            plc: None,
+            dry_run: true,
+            fingerprint: None,
         }),
         Op::Cancel(Cancel { run: None }),
         Op::Cancel(Cancel {
@@ -149,6 +166,12 @@ fn every_reply_and_event_round_trips() {
             "write_build",
             Reply::Accepted(Accepted {
                 run: "20261210-140200".into(),
+            }),
+        ),
+        (
+            "keep_original",
+            Reply::Accepted(Accepted {
+                run: "keep-20261210-140200".into(),
             }),
         ),
         ("show", Reply::Done),
@@ -418,6 +441,43 @@ fn nothing_serves() {
         .err()
         .unwrap();
     assert!(matches!(err, Error::NotRunning), "{err:?}");
+}
+
+/// A peer that holds the connection open without answering cannot hold a bounded probe past its
+/// limit: the call returns while the peer still holds the connection.
+#[test]
+fn a_silent_peer_is_bounded_by_the_call_timeout() {
+    let path = socket("silent");
+    let listener = SocketListener::bind(&path).unwrap();
+    let (opened, open_rx) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let hold = std::thread::spawn(move || {
+        let conn = listener.accept().unwrap();
+        let _ = opened.send(());
+        let _ = released.recv();
+        drop(conn);
+    });
+    let connector = SocketConnector(path);
+    let err = Client::connect_within(
+        &connector,
+        Hello::new(GUI, "0.1.0", 0),
+        std::time::Duration::from_millis(80),
+    )
+    .err()
+    .unwrap();
+    assert!(open_rx.try_recv().is_ok());
+    match err {
+        Error::Io(e) => assert!(
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ),
+            "{e}"
+        ),
+        other => panic!("not an io timeout: {other:?}"),
+    }
+    release.send(()).unwrap();
+    hold.join().unwrap();
 }
 
 #[test]

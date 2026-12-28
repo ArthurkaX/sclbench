@@ -416,11 +416,11 @@ impl Workbench {
                     .text_sm()
                     .child(line)
                     .children(state.map(|s| {
-                        // a merge build or the reading: an indeterminate bar beside its words
+                        // a merge build or the reading: a still bar beside its words
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(progress_bar("merge-busy", None).w(px(120.)))
+                            .child(progress_bar("merge-busy", None, cx).w(px(120.)))
                             .child(div().text_color(muted_color).child(s))
                     })),
             )

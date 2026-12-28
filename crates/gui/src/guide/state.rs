@@ -4,6 +4,7 @@
 use super::{JobKind, Standing, Step, StepId};
 use crate::sys::daemon::write::Card;
 use crate::sys::text::plural;
+use sclbench_cli::project::verify::accept::Overview as AcceptOverview;
 
 /// How far the reconstruction of the FCs and FBs is.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -59,6 +60,8 @@ pub struct Facts {
     pub built: bool,
     /// Step 6's write into STEP 7 by s7daemon, as its card stands in this session.
     pub write: Card,
+    /// The differing blocks after the last write and their stored decisions.
+    pub accept: AcceptOverview,
 }
 
 /// Where step 6's write into STEP 7 stands, in the step's own line.
@@ -92,7 +95,7 @@ fn write_of(card: &Card) -> Option<Write> {
             ended(true, "nothing changed since the last write".into())
         }
         Card::Refused(_) => ended(false, "the write into STEP 7 did not start".into()),
-        Card::Lost { .. } => ended(false, "s7daemon stopped during the write".into()),
+        Card::Lost { .. } => ended(false, "the end of the run was not seen".into()),
         Card::Done(w) => {
             let into = match w.name.as_str() {
                 "" => String::new(),
@@ -279,6 +282,72 @@ fn save(f: &Facts) -> (Standing, String) {
             Standing::Blocked,
             "waits for the reconstruction (step 3)".into(),
         );
+    }
+    let write_failed = matches!(&write, Some(Write::Ended { ok: false, .. }));
+    if !write_failed {
+        if let Some(problem) = &f.accept.problem {
+            return (Standing::NeedsYou, problem.clone());
+        }
+        if !f.accept.missing.is_empty() || !f.accept.failed.is_empty() {
+            let mut parts = Vec::new();
+            if !f.accept.missing.is_empty() {
+                parts.push(format!(
+                    "{} missing",
+                    plural(f.accept.missing.len(), "block")
+                ));
+            }
+            if !f.accept.failed.is_empty() {
+                parts.push(format!(
+                    "{} failed",
+                    plural(f.accept.failed.len(), "source")
+                ));
+            }
+            return (Standing::NeedsYou, parts.join(", "));
+        }
+        let undecided = f.accept.undecided();
+        let not_written = f.accept.kept_not_written;
+        if undecided > 0 || not_written > 0 {
+            let mut parts = Vec::new();
+            if undecided > 0 {
+                parts.push(match undecided {
+                    1 => "1 block differs: compare and accept".to_owned(),
+                    n => format!("{n} blocks differ: compare and accept"),
+                });
+            }
+            if not_written > 0 {
+                parts.push(format!(
+                    "{} not written yet: write into STEP 7 again",
+                    plural(not_written, "kept original")
+                ));
+            }
+            return (Standing::NeedsYou, parts.join("; "));
+        }
+        if f.accept.total() > 0 {
+            let mut done = Vec::new();
+            if f.accept.accepted > 0 {
+                done.push(format!("{} accepted", f.accept.accepted));
+            }
+            if f.accept.kept > 0 {
+                done.push(format!("{} kept", plural(f.accept.kept, "original")));
+            }
+            if !done.is_empty() {
+                let base = match (&write, f.built) {
+                    (Some(Write::Ended { ok: true, line }), _) => line.clone(),
+                    _ => "sources written".to_owned(),
+                };
+                return (Standing::Done, format!("{base}, {}", done.join(", ")));
+            }
+        }
+        if f.accept.kept > 0 {
+            let base = match (&write, f.built) {
+                (Some(Write::Ended { ok: true, line }), _) => line.clone(),
+                _ => "sources written".to_owned(),
+            };
+            return (
+                Standing::Done,
+                format!("{base}, {} kept", plural(f.accept.kept, "original")),
+            );
+        }
     }
     // a write's result holds while the sources it wrote are the last ones built
     match (&write, f.built) {
@@ -580,6 +649,12 @@ mod tests {
         );
         facts.write = done(false, "failed", &[]);
         assert_eq!(save(&facts), (NeedsYou, "write into Plant_R failed".into()));
+        // cancelled while the import ran: the copy is written, the rest skipped, not done
+        facts.write = done(false, "cancelled", &[]);
+        assert_eq!(
+            save(&facts),
+            (NeedsYou, "write into Plant_R cancelled".into())
+        );
         facts.write = Card::Refused("busy".into());
         assert_eq!(
             save(&facts),
@@ -602,6 +677,210 @@ mod tests {
             (NeedsYou, "write the sources for STEP 7".into())
         );
         assert_eq!(write_of(&Card::Idle), None);
+    }
+
+    fn accept_facts(rows: Vec<sclbench_cli::project::verify::accept::BlockRow>) -> Facts {
+        let accepted = rows
+            .iter()
+            .filter(|r| r.state == sclbench_cli::project::verify::accept::State::Accepted)
+            .count();
+        let mut facts = opened();
+        facts.built = true;
+        facts.names = Some(Names {
+            without: 0,
+            proposed: 0,
+            accepted: 300,
+            rejected: 0,
+            by_agent: 300,
+            agent_rejected: 0,
+        });
+        let kept = rows
+            .iter()
+            .filter(|r| r.state == sclbench_cli::project::verify::accept::State::Kept)
+            .count();
+        let kept_not_written = kept;
+        facts.accept = sclbench_cli::project::verify::accept::Overview {
+            copy: Some("/tmp/Plant_R".into()),
+            folder: Some("00000001".into()),
+            rows,
+            accepted,
+            kept,
+            kept_not_written,
+            missing: Vec::new(),
+            failed: Vec::new(),
+            problem: None,
+        };
+        facts
+    }
+
+    fn accept_row(
+        block: &str,
+        state: sclbench_cli::project::verify::accept::State,
+        changed: bool,
+    ) -> sclbench_cli::project::verify::accept::BlockRow {
+        sclbench_cli::project::verify::accept::BlockRow {
+            folder: "00000001".into(),
+            block: block.into(),
+            lines: 2,
+            state,
+            changed,
+            hash: "abc".into(),
+            detail: "differs MC5CODE".into(),
+            reason: None,
+            by: None,
+            at: None,
+            original_hash: "a".into(),
+            new_hash: "b".into(),
+            hash_version: 1,
+            fields: "MC5CODE".into(),
+            original_code: String::new(),
+            new_code: String::new(),
+        }
+    }
+
+    #[test]
+    fn step_6_stands_on_the_stored_accept_decisions() {
+        use sclbench_cli::project::verify::accept::State as AcceptState;
+        let save = |facts: &Facts| {
+            let step = &steps(facts)[5];
+            (step.standing, step.detail.clone())
+        };
+        let undecided = accept_facts(vec![
+            accept_row("FC100", AcceptState::ToDecide, false),
+            accept_row("DB200", AcceptState::ToDecide, false),
+        ]);
+        assert_eq!(
+            save(&undecided),
+            (NeedsYou, "2 blocks differ: compare and accept".into())
+        );
+        let changed = accept_facts(vec![accept_row("FC100", AcceptState::ToDecide, true)]);
+        assert_eq!(
+            save(&changed),
+            (NeedsYou, "1 block differs: compare and accept".into())
+        );
+        let decided = accept_facts(vec![
+            accept_row("FC100", AcceptState::Accepted, false),
+            accept_row("DB200", AcceptState::Accepted, false),
+        ]);
+        assert_eq!(save(&decided), (Done, "sources written, 2 accepted".into()));
+        let edited = accept_facts(vec![
+            accept_row("FC100", AcceptState::Edited, false),
+            accept_row("DB200", AcceptState::Accepted, false),
+        ]);
+        assert_eq!(save(&edited), (Done, "sources written, 1 accepted".into()));
+        let only_edited = accept_facts(vec![accept_row("FC100", AcceptState::Edited, false)]);
+        assert_eq!(save(&only_edited), (Done, "sources written".into()));
+        let mut gone = undecided.clone();
+        gone.accept.rows.clear();
+        gone.accept.problem = Some("the written copy is gone: /tmp/Plant_R".into());
+        assert_eq!(
+            save(&gone),
+            (NeedsYou, "the written copy is gone: /tmp/Plant_R".into())
+        );
+        // a write card's line keeps the accepted tail
+        let mut with_card = decided.clone();
+        with_card.write = Card::Done(crate::sys::daemon::write::Written {
+            ok: true,
+            end: "written".into(),
+            name: "Plant_R".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            save(&with_card),
+            (Done, "written into Plant_R, 2 accepted".into())
+        );
+        // a missing block or a failed source keeps step 6 yellow, also with no
+        // differing row at all and with every other difference accepted
+        let mut missing = decided.clone();
+        missing.accept.missing = vec!["FC101".into()];
+        assert_eq!(save(&missing), (NeedsYou, "1 block missing".into()));
+        let mut failed = decided.clone();
+        failed.accept.failed = vec!["FC100".into(), "DB200".into()];
+        assert_eq!(save(&failed), (NeedsYou, "2 sources failed".into()));
+        let mut both = accept_facts(vec![accept_row("DB200", AcceptState::Accepted, false)]);
+        both.accept.missing = vec!["FC101".into(), "FC102".into()];
+        both.accept.failed = vec!["FC100".into()];
+        assert_eq!(
+            save(&both),
+            (NeedsYou, "2 blocks missing, 1 source failed".into())
+        );
+        let mut none_differ = accept_facts(Vec::new());
+        none_differ.accept.missing = vec!["FC101".into()];
+        none_differ.accept.failed = vec!["FC100".into()];
+        assert_eq!(
+            save(&none_differ),
+            (NeedsYou, "1 block missing, 1 source failed".into())
+        );
+    }
+
+    #[test]
+    fn a_kept_block_is_shown_as_original_kept_not_to_decide() {
+        use sclbench_cli::project::verify::accept::State as AcceptState;
+        assert_eq!(
+            AcceptState::Kept.label(),
+            "original kept, not in the copy yet"
+        );
+        let kept = accept_facts(vec![accept_row("FC100", AcceptState::Kept, false)]);
+        assert_eq!(kept.accept.undecided(), 0);
+        assert_eq!(kept.accept.kept_not_written, 1);
+        assert_eq!(
+            save(&kept),
+            (
+                NeedsYou,
+                "1 kept original not written yet: write into STEP 7 again".into()
+            )
+        );
+        let two = accept_facts(vec![
+            accept_row("FC100", AcceptState::Kept, false),
+            accept_row("FC101", AcceptState::Kept, false),
+        ]);
+        assert_eq!(
+            save(&two),
+            (
+                NeedsYou,
+                "2 kept originals not written yet: write into STEP 7 again".into()
+            )
+        );
+        let mut both = accept_facts(vec![
+            accept_row("FC100", AcceptState::Kept, false),
+            accept_row("DB200", AcceptState::Accepted, false),
+        ]);
+        assert_eq!(
+            save(&both),
+            (
+                NeedsYou,
+                "1 kept original not written yet: write into STEP 7 again".into()
+            )
+        );
+        let mixed = accept_facts(vec![
+            accept_row("FC100", AcceptState::Kept, false),
+            accept_row("FC101", AcceptState::Kept, false),
+            accept_row("DB200", AcceptState::ToDecide, false),
+        ]);
+        assert_eq!(
+            save(&mixed),
+            (
+                NeedsYou,
+                "1 block differs: compare and accept; 2 kept originals not written yet: write into STEP 7 again".into()
+            )
+        );
+        // kept without a differing row still says it in step 6, and is done
+        let mut equal = accept_facts(Vec::new());
+        equal.accept.kept = 1;
+        equal.accept.kept_not_written = 0;
+        assert_eq!(
+            save(&equal),
+            (Done, "sources written, 1 original kept".into())
+        );
+        let mut accepted_equal =
+            accept_facts(vec![accept_row("DB200", AcceptState::Accepted, false)]);
+        accepted_equal.accept.kept = 1;
+        accepted_equal.accept.kept_not_written = 0;
+        assert_eq!(
+            save(&accepted_equal),
+            (Done, "sources written, 1 accepted, 1 original kept".into())
+        );
+        let _ = &mut both;
     }
 
     fn steps_detail(facts: &Facts, at: usize) -> String {

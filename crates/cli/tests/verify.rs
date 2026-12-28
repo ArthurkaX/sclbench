@@ -692,3 +692,237 @@ fn original_upload_empty_list_refusals_and_conflicts() {
         assert!(bad.err.contains("cannot be used with"), "{}", bad.err);
     }
 }
+
+/// `accept-diff list` prints blocks verify calls missing and blocks whose
+/// source failed in the import ledger run, and `--json` holds both.
+#[test]
+fn accept_diff_list_names_missing_and_failed_blocks() {
+    let dir = common::scratch("accept-diff-list");
+    let orig = dir.join("orig");
+    let copy = dir.join("copy");
+    write_project(
+        &orig,
+        &[Folder {
+            id: 1,
+            blocks: vec![
+                Blk::fc(7, common::CODE, &[]),
+                Blk::fc(8, OTHER_CODE, &[]),
+                Blk::fc(9, common::CODE, &[]),
+            ],
+        }],
+    );
+    // FC7 is missing from the copy; FC8 differs; FC9 is equal
+    write_project(
+        &copy,
+        &[Folder {
+            id: 1,
+            blocks: vec![Blk::fc(8, common::CODE, &[]), Blk::fc(9, common::CODE, &[])],
+        }],
+    );
+    let store = dir.join("plant.sclb");
+    common::import(&orig, &store);
+    let summary = dir.join("import.json");
+    let json = serde_json::json!({
+        "kind": "import",
+        "project": copy.display().to_string(),
+        "build": "/bld/PLC",
+        "compiled": 1,
+        "failed": 1,
+        "kept": 0,
+        "blocks": [
+            {"item": "FC8", "outcome": "failed", "note": "syntax"},
+            {"item": "FC9", "outcome": "compiled"}
+        ]
+    });
+    fs::write(&summary, serde_json::to_string(&json).unwrap()).unwrap();
+    let (s, c, file) = (
+        store.display().to_string(),
+        copy.display().to_string(),
+        summary.display().to_string(),
+    );
+    let added = common::sclbench(&["runs", &s, "add", "--kind", "import", "--from", &file]);
+    assert_eq!(added.code, 0, "{}{}", added.out, added.err);
+    let verified = common::sclbench(&["verify", &orig.display().to_string(), &c, "--record", &s]);
+    assert_eq!(verified.code, 1, "{}{}", verified.out, verified.err);
+
+    let list = common::sclbench(&["accept-diff", "list", &s]);
+    assert_eq!(list.code, 0, "{}{}", list.out, list.err);
+    assert!(list.out.contains("missing\tFC7\n"), "{}", list.out);
+    assert!(list.out.contains("source failed\tFC8\n"), "{}", list.out);
+    assert!(list.out.contains("to decide\t0"), "{}", list.out);
+    let json = common::sclbench(&["accept-diff", "list", &s, "--json"]);
+    assert_eq!(json.code, 0, "{}{}", json.out, json.err);
+    let value: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(value["missing"], serde_json::json!(["FC7"]));
+    assert_eq!(value["failed"], serde_json::json!(["FC8"]));
+    assert_eq!(value["rows"], serde_json::json!([]));
+}
+
+/// FC7 of the build tests: SCL that lifts, with its interface record.
+const LIFT_CODE: &[u8] = &[
+    0x68, 0x1d, 0x68, 0x2c, 0x41, 0x61, 0x00, 0x10, 0xfb, 0xc2, 0x00, 0x02, 0x30, 0x07, 0x00, 0x00,
+    0x21, 0xa0, 0x70, 0x02, 0xff, 0xf8, 0x00, 0x03, 0x09, 0x00, 0xfb, 0xc6, 0x00, 0x0c, 0x68, 0x1c,
+    0x00, 0x61, 0x00, 0x10, 0x68, 0x2c, 0x65, 0x00,
+];
+const LIFT_RECORD: &[u8] = &[
+    0x01, 0x00, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x05, 0x01, 0x05, 0x01, 0x07, 0x01, 0x08, 0x01, 0x05,
+    0x01, 0x05, 0x02, 0x07, 0x02, 0x08, 0x02, 0x01, 0x02, 0x10, 0x05, 0x01, 0x01, 0x00, 0x08, 0x00,
+    0x05, 0x05,
+];
+
+fn scl_fc(number: u32, code: &[u8]) -> Blk {
+    let mut fc = Blk::fc(number, code, LIFT_RECORD);
+    fc.subs[0].language = 4;
+    fc
+}
+
+/// `keep-original` sets, lists and withdraws a keep by CLI; `accept-diff
+/// list` shows the kept row as original kept, not to decide.
+#[test]
+fn keep_original_cli_sets_lists_withdraws_and_names_refusals() {
+    let dir = common::scratch("keep-original-cli");
+    let orig = dir.join("orig");
+    let copy = dir.join("copy");
+    write_project(
+        &orig,
+        &[Folder {
+            id: 1,
+            blocks: vec![scl_fc(7, LIFT_CODE)],
+        }],
+    );
+    write_project(
+        &copy,
+        &[Folder {
+            id: 1,
+            blocks: vec![scl_fc(7, OTHER_CODE)],
+        }],
+    );
+    let store = dir.join("plant.sclb");
+    common::import(&orig, &store);
+    let summary = dir.join("import.json");
+    let import = serde_json::json!({
+        "kind": "import",
+        "project": copy.display().to_string(),
+        "build": "/bld/00000001",
+        "compiled": 1,
+        "failed": 0,
+        "kept": 0,
+        "blocks": [{"item": "FC7", "outcome": "compiled"}]
+    });
+    fs::write(&summary, serde_json::to_string(&import).unwrap()).unwrap();
+    let added = common::sclbench(&[
+        "runs",
+        &store.display().to_string(),
+        "add",
+        "--from",
+        &summary.display().to_string(),
+    ]);
+    assert_eq!(added.code, 0, "{}{}", added.out, added.err);
+    let verified = common::sclbench(&[
+        "verify",
+        &orig.display().to_string(),
+        &copy.display().to_string(),
+        "--record",
+        &store.display().to_string(),
+    ]);
+    assert_eq!(verified.code, 1, "{}{}", verified.out, verified.err);
+    let s = store.display().to_string();
+    // --dry-run checks every refusal and stores nothing
+    let dry = common::sclbench(&[
+        "keep-original",
+        &s,
+        "FC7",
+        "--reason",
+        "mine",
+        "--dry-run",
+        "--json",
+    ]);
+    assert_eq!(dry.code, 0, "{}{}", dry.out, dry.err);
+    let value: serde_json::Value = serde_json::from_str(&dry.out).unwrap();
+    assert_eq!(value["dry_run"], true);
+    assert_eq!(value["folder"], "00000001");
+    assert_eq!(value["block"], "FC7");
+    assert!(!value["content_hash"].as_str().unwrap().is_empty());
+    let listed = common::sclbench(&["keep-original", "list", &s, "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
+    assert_eq!(value["count"], 0);
+    let dry_text = common::sclbench(&["keep-original", &s, "FC7", "--dry-run"]);
+    assert_eq!(dry_text.code, 0, "{}{}", dry_text.out, dry_text.err);
+    assert!(
+        dry_text.out.starts_with("would keep\t00000001\tFC7\t"),
+        "{}",
+        dry_text.out
+    );
+    let both = common::sclbench(&["keep-original", &s, "FC7", "--withdraw", "--dry-run"]);
+    assert_ne!(both.code, 0, "{}{}", both.out, both.err);
+    assert!(
+        format!("{}{}", both.out, both.err).contains("do not go together"),
+        "{}{}",
+        both.out,
+        both.err
+    );
+    let kept = common::sclbench(&["keep-original", &s, "FC7", "--reason", "mine", "--json"]);
+    assert_eq!(kept.code, 0, "{}{}", kept.out, kept.err);
+    let value: serde_json::Value = serde_json::from_str(&kept.out).unwrap();
+    assert_eq!(value["block"], "FC7");
+    assert_eq!(value["reason"], "mine");
+    assert!(!value["content_hash"].as_str().unwrap().is_empty());
+
+    let listed = common::sclbench(&["keep-original", "list", &s, "--json"]);
+    assert_eq!(listed.code, 0, "{}{}", listed.out, listed.err);
+    let value: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
+    assert_eq!(value["count"], 1);
+    assert_eq!(value["blocks"][0]["block"], "FC7");
+    let list_text = common::sclbench(&["keep-original", &s, "list"]);
+    assert_eq!(list_text.code, 0, "{}{}", list_text.out, list_text.err);
+    assert!(
+        list_text.out.contains("kept\t00000001\tFC7"),
+        "{}",
+        list_text.out
+    );
+
+    let diff = common::sclbench(&["accept-diff", "list", &s]);
+    assert_eq!(diff.code, 0, "{}{}", diff.out, diff.err);
+    assert!(
+        diff.out
+            .contains("state\toriginal kept, not in the copy yet"),
+        "{}",
+        diff.out
+    );
+    assert!(diff.out.contains("kept not written\t1"), "{}", diff.out);
+    let diff_json = common::sclbench(&["accept-diff", "list", &s, "--json"]);
+    assert_eq!(diff_json.code, 0, "{}{}", diff_json.out, diff_json.err);
+    let value: serde_json::Value = serde_json::from_str(&diff_json.out).unwrap();
+    assert_eq!(value["kept"], 1);
+    assert_eq!(value["kept_not_written"], 1);
+
+    // edit --from and --check refuse a kept block, naming the withdraw command
+    let edit_file = dir.join("edit.scl");
+    fs::write(&edit_file, "FUNCTION FC7 : VOID\nBEGIN\nEND_FUNCTION\n").unwrap();
+    for extra in [vec!["--check"], vec![]] {
+        let mut args = vec!["edit", &s, "FC7", "--from", edit_file.to_str().unwrap()];
+        args.extend(extra);
+        let refused = common::sclbench(&args);
+        assert_eq!(refused.code, 1, "{}{}", refused.out, refused.err);
+        let text = format!("{}{}", refused.out, refused.err);
+        assert!(
+            text.contains("original kept") && text.contains("--withdraw"),
+            "{text}"
+        );
+    }
+
+    let withdrawn = common::sclbench(&["keep-original", &s, "FC7", "--withdraw"]);
+    assert_eq!(withdrawn.code, 0, "{}{}", withdrawn.out, withdrawn.err);
+    assert!(
+        withdrawn.out.contains("withdrawn\tFC7"),
+        "{}",
+        withdrawn.out
+    );
+    let listed = common::sclbench(&["keep-original", "list", &s, "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
+    assert_eq!(value["count"], 0);
+
+    let refused = common::sclbench(&["keep-original", &s, "DB1"]);
+    assert_eq!(refused.code, 1, "{}{}", refused.out, refused.err);
+    assert!(refused.err.contains("is not a block"), "{}", refused.err);
+}

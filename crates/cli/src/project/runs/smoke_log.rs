@@ -102,6 +102,7 @@ pub(super) fn parse(text: &str, diag: Option<&Path>) -> Parsed {
         summary,
         items,
         plc: None,
+        copy: None,
     }
 }
 

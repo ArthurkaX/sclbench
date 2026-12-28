@@ -1373,6 +1373,15 @@ fn udt_layouts_equal(o: &Block, n: &Block) -> bool {
     udt_shape(o) == udt_shape(n)
 }
 
+/// The UDT shape `verify` compares, as bytes for the content hash: member
+/// names, comments and other declaration text do not enter it.
+pub(in crate::project) fn udt_shape_key(b: &Block) -> String {
+    match udt_shape(b) {
+        Ok(shape) => format!("shape:{shape:?}"),
+        Err(text) => format!("text:{text}"),
+    }
+}
+
 /// Whether a DB's rebuilt declaration and a UDT's declaration have the same
 /// layout (names ignored); whitespace squeezed when either does not parse.
 pub(in crate::project) fn db_udt_layouts_equal(db_decl: &str, udt_text: &str) -> bool {

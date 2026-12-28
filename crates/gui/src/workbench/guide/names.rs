@@ -290,7 +290,7 @@ impl Workbench {
         };
         form = form
             .child(self.model_buttons(ready, running, cx))
-            .children(self.model_outcomes(danger, ok));
+            .children(self.model_outcomes(danger, ok, cx));
         form = form.children(self.confirm_row(destination.map(|d| d.host), cx));
         form.child(self.guide_naming_view(cx))
     }
@@ -351,7 +351,7 @@ impl Workbench {
     }
 
     /// What the save and the test said.
-    fn model_outcomes(&self, danger: Hsla, ok: Hsla) -> Vec<Div> {
+    fn model_outcomes(&self, danger: Hsla, ok: Hsla, cx: &App) -> Vec<Div> {
         let card = &self.guide.names;
         let line = |result: &Result<String, String>, what: &str| {
             let (color, text) = match result {
@@ -372,7 +372,7 @@ impl Workbench {
         }
         match &card.test {
             Some(Test::Going) => {
-                lines.push(busy("model-test-busy", "Testing the connection", None))
+                lines.push(busy("model-test-busy", "Testing the connection", None, cx))
             }
             Some(Test::Ended(result)) => lines.push(line(result, "connection")),
             None => {}

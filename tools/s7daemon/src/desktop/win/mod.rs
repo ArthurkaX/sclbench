@@ -16,9 +16,9 @@ use crate::desktop::selection::{self, ProgramRef};
 use crate::desktop::title::ProjectRef;
 use crate::desktop::tray::{
     DiffAsk, Online, OnlineDiff, OnlineDiffUpdate, OnlineRestore, OnlineUpdate, RestoreAsk, Review,
-    Shown, TRAY, Variant, WM_CHOOSE, WM_ONLINE_CLOSE, WM_ONLINE_DIFF, WM_ONLINE_REFRESH,
-    WM_ONLINE_RESTORE, WM_ONLINE_UPLOAD, WM_REFRESH, is_showing, local_app_dir, log,
-    message_age_ms, since_ms, since_process_start_ms, stamp,
+    Shown, TRAY, Variant, WM_CHOOSE, WM_DISMISS, WM_ONLINE_CLOSE, WM_ONLINE_DIFF,
+    WM_ONLINE_REFRESH, WM_ONLINE_RESTORE, WM_ONLINE_UPLOAD, WM_REFRESH, changed, is_showing,
+    local_app_dir, log, message_age_ms, sent, since_ms, since_process_start_ms, stamp,
 };
 use crate::desktop::wnd::{
     class_name, ghost_target, now_filetime, parent_pid, pid_of, process_name, process_started,
@@ -80,6 +80,7 @@ use model::{Scene, gather, scene};
 use run::begin_run;
 pub use scan::{WinGuard, after_write, detect_report, remember_selection};
 use scan::{detect_in, scan};
+pub use settings::open_path;
 use settings::open_text;
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -149,6 +150,8 @@ struct State {
     online_uploads: std::collections::BTreeMap<String, PathBuf>,
     /// A block difference's background run is going on.
     online_diff_running: bool,
+    /// The newest "Show difference" asked while a run was going on: started when it ends.
+    online_diff_pending: Option<DiffAsk>,
     /// A "Take from CPU" run is going on in the online-diff window.
     online_restore_running: bool,
     /// The window closed while a block difference ran: clean up after its WM_DONE.

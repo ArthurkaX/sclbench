@@ -267,6 +267,7 @@ impl Step7 for Fake {
                     ),
                     compile_sig: format!("sig:{seq}:{}", text.len()),
                     timestamp_ms: self.block_ts.get(b).copied(),
+                    content: Some(hash_text(text)),
                 },
             );
         }
@@ -284,6 +285,7 @@ impl Step7 for Fake {
                         stamp: format!("fake:scl:{seq}"),
                         compile_sig: format!("sig:{seq}"),
                         timestamp_ms: self.block_ts.get(b).copied(),
+                        content: Some(hash_text(&format!("scl:{b}"))),
                     },
                 );
             }

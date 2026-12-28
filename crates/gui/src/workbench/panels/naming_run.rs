@@ -126,7 +126,7 @@ impl Workbench {
         let naming = &self.naming;
         v_flex()
             .gap_1()
-            .children(self.naming_line(primary))
+            .children(self.naming_line(primary, cx))
             .children(
                 naming
                     .tail
@@ -347,11 +347,11 @@ impl Workbench {
                             },
                         ))
                     })
-                    .when(!open, |row| row.children(self.naming_line(primary))),
+                    .when(!open, |row| row.children(self.naming_line(primary, cx))),
             )
             .when(open, |col| {
                 col.child(self.naming_options(running, cx))
-                    .children(self.naming_line(primary))
+                    .children(self.naming_line(primary, cx))
                     .children(naming.tail.iter().map(|line| {
                         div()
                             .text_xs()
@@ -382,7 +382,7 @@ impl Workbench {
     }
 
     /// Where the run is: the process, the wave, the counts, the time.
-    fn naming_line(&self, color: Hsla) -> Option<Div> {
+    fn naming_line(&self, color: Hsla, cx: &App) -> Option<Div> {
         let naming = &self.naming;
         let started = naming.started?;
         let took = naming.took.unwrap_or_else(|| started.elapsed());
@@ -411,7 +411,7 @@ impl Workbench {
         Some(match self.naming_running() {
             true => v_flex()
                 .gap_1()
-                .child(progress_bar("naming-busy", share).w(px(320.)))
+                .child(progress_bar("naming-busy", share, cx).w(px(320.)))
                 .child(line),
             false => line,
         })

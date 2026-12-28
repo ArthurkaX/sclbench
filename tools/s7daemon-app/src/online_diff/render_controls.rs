@@ -2,13 +2,29 @@ use super::BAD;
 use crate::theme::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use s7daemon::desktop::online_diff::{Block, Origin, SourceState, State, Status};
+use s7daemon::desktop::online_diff::{Block, Origin, SourceState, State, Status, Verdict};
 
 pub(super) fn block_status_label(origin: Origin, block: &Block, ignore_time: bool) -> String {
     match (origin, block.status_when(ignore_time)) {
         (Origin::Step7, Status::OnlyCpu) => "only in STEP 7".into(),
         (Origin::Step7, Status::OnlyOffline) => "only on disk".into(),
         _ => block.status_label_when_in(origin, ignore_time),
+    }
+}
+
+/// The second line of a list row: only what the group label at the right does not already say
+/// (`equal` once, not twice; `only CPU` once, not `only CPU` and `only in CPU`).
+pub(super) fn block_status_detail(origin: Origin, block: &Block, ignore_time: bool) -> String {
+    let detail = block_status_label(origin, block, ignore_time);
+    if detail == origin.status_label(block.status_when(ignore_time))
+        || matches!(
+            block.verdict,
+            Verdict::OnlyCpu | Verdict::OnlyOffline | Verdict::NoText
+        )
+    {
+        String::new()
+    } else {
+        detail
     }
 }
 
@@ -19,6 +35,7 @@ pub(super) fn status_tone(status: Status) -> u32 {
         Status::Values => WARN,
         Status::OnlyCpu => ACCENT,
         Status::OnlyOffline => MUTED,
+        Status::NoText => MUTED,
     }
 }
 
@@ -117,8 +134,9 @@ pub(super) fn field_row(
     let tone = if differs { WARN } else { INK };
     div()
         .flex()
-        .items_center()
+        .items_start()
         .min_h(px(30.))
+        .py(px(4.))
         .border_b_1()
         .border_color(c(RULE))
         .text_size(px(BODY_PX))
@@ -137,7 +155,7 @@ pub(super) fn field_row(
                 .font_family(MONO)
                 .text_size(px(MONO_PX))
                 .text_color(c(if differs { WARN } else { tone }))
-                .truncate()
+                .whitespace_normal()
                 .child(cpu),
         )
         .child(
@@ -148,7 +166,7 @@ pub(super) fn field_row(
                 .font_family(MONO)
                 .text_size(px(MONO_PX))
                 .text_color(c(if differs { WARN } else { INK }))
-                .truncate()
+                .whitespace_normal()
                 .child(offline),
         )
 }

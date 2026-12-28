@@ -133,8 +133,8 @@ fn handle_online_restore(hwnd: HWND, lparam: LPARAM) -> LRESULT {
         return 0;
     }
     log(&format!(
-        "online restore asked: {} (keep startup {}, update source {})",
-        ask.block, ask.keep_startup, ask.update_source
+        "online restore asked: {} (keep startup {}, update source {}, source only {})",
+        ask.block, ask.keep_startup, ask.update_source, ask.source_only
     ));
     start_online_restore(hwnd, ask);
     0
@@ -149,7 +149,7 @@ fn handle_state(lparam: LPARAM) -> LRESULT {
         read.state.status
     ));
     with(|s| s.states.store(&read.dir, read.mark, read.state));
-    if is_showing() {
+    if changed() {
         refresh(true);
     }
     0
@@ -345,6 +345,8 @@ fn handle_done(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 what: done.what.clone(),
                 ok,
                 text,
+                project: done.project.clone(),
+                open: done.open.clone(),
             });
         });
     }
@@ -365,6 +367,7 @@ fn handle_done(hwnd: HWND, lparam: LPARAM) -> LRESULT {
         online_diff,
         online_restore,
         compare,
+        project: _,
     } = *done;
     if let Some(event) = &event {
         serve::send(&Event::Done(event.clone()));
@@ -374,13 +377,14 @@ fn handle_done(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     finish_compare(compare);
     finish_online_diff(online_diff);
     finish_online_restore(online_restore);
+    super::online::start_pending_online_diff(hwnd);
     if !quiet {
         match &result {
             Ok(text) => balloon(hwnd, &what, text, false),
             Err(text) => balloon(hwnd, &format!("{}: problems", what), text, true),
         }
     }
-    if is_showing() {
+    if changed() {
         refresh(false);
     }
     0
@@ -417,6 +421,13 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_STATE => handle_state(lparam),
         WM_TIMER if wparam == TIP_TIMER => handle_tip(hwnd),
         WM_CHOOSE => handle_choose(hwnd, wparam, lparam),
+        WM_DISMISS => {
+            with(|s| s.last_result = None);
+            if changed() {
+                refresh(false);
+            }
+            0
+        }
         WM_TRAY => handle_tray(hwnd, wparam, lparam),
         WM_DONE => handle_done(hwnd, lparam),
         WM_DESTROY => {

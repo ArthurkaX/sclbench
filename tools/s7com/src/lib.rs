@@ -56,6 +56,21 @@ mod never {
         }
     }
 
+    /// The online listing does not take a failed or empty `OnlineBlocks` read for a CPU without
+    /// blocks; `online_upload` (a wanted subset of blocks) keeps per-block answers.
+    #[test]
+    fn an_empty_online_listing_is_no_connection() {
+        let code = helper("online.rs");
+        let list = body(code, "pub fn online_list(");
+        assert!(list.contains("items_result()"), "COM error not passed on");
+        assert!(list.contains("NO_CPU_BLOCKS"), "empty list accepted");
+        let upload = body(code, "pub fn online_upload(");
+        assert!(
+            !upload.contains("NO_CPU_BLOCKS"),
+            "upload is a wanted subset"
+        );
+    }
+
     /// The online commands read the CPU and never write to it: no download, start, stop,
     /// reset, compress, delete, property put or time/password call exists anywhere in the
     /// helper besides `smoke.rs`, where only PLCSIM's guarded commands may call them.

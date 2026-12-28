@@ -58,6 +58,7 @@ pub use code::{
     CodeListOutcome, CodeWriteRequest, list as list_code_names, write as write_code_names,
 };
 pub use recheck::{RecheckRequest, recheck_after_take, recheck_failure_line, recheck_timing_line};
+mod evidence;
 mod scl;
 pub mod source;
 pub mod status;
@@ -80,6 +81,24 @@ use sclbench_mc7::DbOrigin;
 use sclbench_s7p::{Block, BlockType, Subblock, SubblockKind};
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+pub(crate) static RESTORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Other test processes (or another worktree's tests) share the system write lock file; wait
+/// for a busy lock rather than failing these tests on it.
+#[cfg(test)]
+pub(crate) fn retry_busy<T>(mut call: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    for _ in 0..1_000_000 {
+        let result = call();
+        if result.as_ref().is_err_and(|e| e.starts_with("wait: ")) {
+            std::thread::yield_now();
+            continue;
+        }
+        return result;
+    }
+    call()
+}
+
 /// What the restore of one block needs from its caller.
 pub struct RestoreRequest<'a> {
     pub project: &'a ProjectRef,
@@ -89,6 +108,9 @@ pub struct RestoreRequest<'a> {
     pub keep_startup: bool,
     /// Refresh the block's AWL source too (the confirmation's checkbox).
     pub update_source: bool,
+    /// Update only the block's source (R on a row already equal to the CPU whose source is
+    /// stale): no copy of the block, with the same backup, compile checks and refusals.
+    pub source_only: bool,
     /// The scratch copy of the project (reused when the upload marker says it holds `block`).
     pub scratch: &'a Path,
     /// Where the project is copied before the write (for a manual rollback).
@@ -107,7 +129,7 @@ fn backup_for_mark(
     fresh: Option<&std::path::Path>,
 ) -> Option<String> {
     if let Some(prev) = previous
-        && (prev.members > 0 || prev.comments > 0 || prev.code)
+        && (prev.members > 0 || prev.comments > 0 || prev.titles > 0 || prev.code)
         && let Some(path) = prev.backup.as_deref()
         && marks::path_exists(std::path::Path::new(path))
     {
@@ -139,6 +161,30 @@ pub fn restore_from_upload(
     restore(req, Origin::Upload, Some(upload))
 }
 
+/// The refusal for a take of `block` whose original the linked `.sclb` keeps; a linked
+/// `.sclb` that could not be asked is not a refusal (the confirmation says so and the take goes
+/// on unchecked, as other checks do).
+fn keep_refusal_for(
+    keeps: Option<&crate::ops::sclb::LinkedKeeps>,
+    folder: Option<&str>,
+    block: &str,
+) -> Option<String> {
+    keeps?.refusal(folder, block)
+}
+
+/// What the `.sclb` linked beside `project` keeps as originals, when there is a link.
+fn linked_keeps_for(
+    project: &ProjectRef,
+    sclbench: Result<PathBuf, String>,
+) -> Option<crate::ops::sclb::LinkedKeeps> {
+    let root = PathBuf::from(sync::sync_folder(project)?);
+    if !root.join(sync::SETTINGS).is_file() {
+        return None;
+    }
+    let sync = SyncDir::new(&root, "git").with_sclbench(sclbench);
+    crate::ops::sclb::linked_keeps(&sync)
+}
+
 fn restore(
     req: RestoreRequest<'_>,
     origin: Origin,
@@ -153,6 +199,7 @@ fn restore(
     let held = WriteLock::system()
         .take(&Writer::new("s7daemon", &req.project.name))
         .map_err(|e| e.to_string())?;
+    crate::sync::refuse_keep_failed_beside(project_dir)?;
     if let Some(why) = match origin {
         Origin::Upload => checks::refusal(req.seen, true),
         _ => checks::refusal_online(req.seen),
@@ -161,6 +208,26 @@ fn restore(
     }
     let program = resolve_program(project_dir, req.program)?;
     let in_project = project_has_block(project_dir, &program, req.block)?;
+    if req.source_only {
+        if !in_project {
+            return Err(format!(
+                "{} is not in the project: only its source can be updated",
+                req.block
+            ));
+        }
+        if crate::desktop::online_diff::is_siemens_block(req.block) {
+            return Err(format!(
+                "{} is a Siemens block: its source cannot be updated",
+                req.block
+            ));
+        }
+    }
+    let linked_keeps = linked_keeps_for(req.project, req.sclbench.clone());
+    let program_folder = s7p_read::program_folder(project_dir, Some(&program));
+    if let Some(why) = keep_refusal_for(linked_keeps.as_ref(), program_folder.as_deref(), req.block)
+    {
+        return Err(why);
+    }
     let mut com_box = crate::step7::session::connect(req.setup_with_rust(), req.project.clone());
     let com = com_box.as_mut();
     progress::phase(Phase::Named("online-restore"));
@@ -199,43 +266,68 @@ fn restore(
         .map_err(|why| format!("sclbench for DB startup values: {why}"))?
         .clone();
     let keep_startup = req.keep_startup && in_project;
-    let written = write_block(
-        com,
-        &program,
-        req.block,
-        keep_startup,
-        req.scratch,
-        source_program,
-        source_folder.as_deref(),
-        project_dir,
-        &exe,
-        backup.as_deref(),
-        req.progress,
-        origin,
-    )?;
+    // What the block was before the copy, to tell a take that changed its content from one
+    // that left it as it was; only read on a take that copies the block.
+    let block_key = req.block.to_ascii_uppercase();
+    let before_content = if req.source_only {
+        None
+    } else {
+        s7p_read::block_fingerprints(project_dir, &program)
+            .ok()
+            .and_then(|(_, blocks)| blocks.get(&block_key).cloned())
+    };
+    let written = if req.source_only {
+        Written {
+            warnings: Vec::new(),
+            startup: None,
+            positional: None,
+        }
+    } else {
+        write_block(
+            com,
+            &program,
+            req.block,
+            keep_startup,
+            req.scratch,
+            source_program,
+            source_folder.as_deref(),
+            project_dir,
+            &exe,
+            backup.as_deref(),
+            !in_project,
+            req.progress,
+            origin,
+        )?
+    };
     let mut warnings = written.warnings;
     let root = marks::sync_root(req.project);
     let previous = root.as_ref().and_then(|root| marks::load(root, req.block));
     let backup_for_mark = backup_for_mark(previous.as_ref(), backup.as_deref());
-    let positional = match written.positional {
-        Some(members) => Some(PositionalMark {
-            members,
-            backup: backup_for_mark,
-            comments: 0,
-            code: false,
-        }),
-        None if in_project && !names::is_db_block(req.block) => code::mark_for_take(
-            req.project,
-            Some(&program),
-            req.block,
-            backup.as_deref(),
-            previous.as_ref(),
-            &exe,
-            None,
-        ),
-        None => None,
+    let positional = if req.source_only {
+        previous.clone()
+    } else {
+        match written.positional {
+            Some(members) => Some(PositionalMark {
+                members,
+                backup: backup_for_mark,
+                comments: 0,
+                titles: 0,
+                code: false,
+            }),
+            None if in_project && !names::is_db_block(req.block) => code::mark_for_take(
+                req.project,
+                Some(&program),
+                req.block,
+                backup.as_deref(),
+                previous.as_ref(),
+                &exe,
+                None,
+            ),
+            None => None,
+        }
     };
-    if let Some(root) = root
+    if !req.source_only
+        && let Some(root) = root
         && let Err(why) = marks::set(&root, req.block, positional.as_ref())
     {
         warnings.push(format!("positional names mark not kept: {why}"));
@@ -245,7 +337,7 @@ fn restore(
         UpdateSourceArgs {
             project: req.project,
             block: req.block,
-            update_source: req.update_source,
+            update_source: req.update_source || req.source_only,
             scratch: req.scratch,
             scratch_folder: source_folder.as_deref(),
             progress: req.progress,
@@ -257,34 +349,108 @@ fn restore(
             setup: source_setup,
             warnings: &mut warnings,
             origin,
+            linked_keeps: linked_keeps.as_ref(),
         },
         com,
     );
+    // A take that replaced the block without updating its source (checkbox off, or the
+    // update refused or failed) leaves a record so fresh status keeps it stale even when
+    // the block is newer than its source and the time stamps alone say in step. A
+    // successful source update ends the record. The same block content before and after
+    // leaves the record file alone.
+    let after_fp = s7p_read::block_fingerprints(project_dir, &program).ok();
+    let actual_program = after_fp
+        .as_ref()
+        .map(|(actual, _)| actual.clone())
+        .unwrap_or_else(|| program.clone());
+    let after_content = after_fp
+        .as_ref()
+        .and_then(|(_, blocks)| blocks.get(&block_key).cloned());
+    if source_out.as_ref().is_some_and(|su| su.updated) {
+        let su = source_out.as_ref();
+        let file = su.and_then(|su| su.file.as_deref());
+        let others = su.map(|su| su.with.as_slice()).unwrap_or(&[]);
+        for block in std::iter::once(req.block).chain(others.iter().map(String::as_str)) {
+            if let Err(why) = evidence::clear_not_updated(project_dir, &actual_program, file, block)
+            {
+                crate::ops::sclbench_exe::daemon_log(&format!(
+                    "source not updated evidence: {why}"
+                ));
+            }
+        }
+    } else if !req.source_only
+        && after_content.is_some()
+        && before_content.as_deref() != after_content.as_deref()
+    {
+        match source::find_for(project_dir, &program, req.block) {
+            Ok(Some(src)) => {
+                let symbols = source::symbol_map(project_dir, &program);
+                let hash = evidence::unit_hashes(&src.raw, &symbols)
+                    .get(&block_key)
+                    .cloned();
+                if let Some(hash) = hash {
+                    let detail = source_out
+                        .as_ref()
+                        .map(|su| su.detail.as_str())
+                        .filter(|detail| !detail.trim().is_empty());
+                    if let Err(why) = evidence::record_not_updated(
+                        project_dir,
+                        &actual_program,
+                        &src.file_name,
+                        req.block,
+                        &hash,
+                        before_content.as_deref(),
+                        after_content.as_deref(),
+                        detail,
+                    ) {
+                        crate::ops::sclbench_exe::daemon_log(&format!(
+                            "source not updated evidence: {why}"
+                        ));
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(why) => {
+                crate::ops::sclbench_exe::daemon_log(&format!(
+                    "source not updated evidence: {why}"
+                ));
+            }
+        }
+    }
     let word = origin.take_source();
     let the = format!("the {word}");
-    let mut summary = match written.startup {
-        Some((kept, from)) => format!(
-            "DB compiled from merged source ({word} structure): startup values kept for {kept} members, {from} from {the}"
-        ),
-        None if origin == Origin::Upload => format!(
-            "{block} copied from the upload {name}",
-            block = req.block,
-            name = upload
-                .as_ref()
-                .map(|u| crate::util::folder_name(u.folder))
-                .unwrap_or_default()
-        ),
-        None => format!(
-            "{block} copied from the scratch copy of the CPU",
-            block = req.block
-        ),
+    let mut summary = if req.source_only {
+        match &source_out {
+            Some(su) if su.updated => format!("{} source updated", req.block),
+            Some(_) => format!("{} source not updated", req.block),
+            None => format!("{} has no source to update", req.block),
+        }
+    } else {
+        match written.startup {
+            Some((kept, from)) => format!(
+                "DB compiled from merged source ({word} structure): startup values kept for {kept} members, {from} from {the}"
+            ),
+            None if origin == Origin::Upload => format!(
+                "{block} copied from the {label}",
+                block = req.block,
+                label = crate::desktop::online_diff::upload_label(
+                    &upload
+                        .as_ref()
+                        .map(|u| crate::util::folder_name(u.folder))
+                        .unwrap_or_default()
+                )
+            ),
+            None => format!(
+                "{block} copied from the scratch copy of the CPU",
+                block = req.block
+            ),
+        }
     };
-    if let Some(mark) = &positional {
+    if !req.source_only
+        && let Some(mark) = &positional
+    {
         if mark.code {
-            summary.push_str(&format!(
-                "; {} names and {} comments can come back with M",
-                mark.members, mark.comments
-            ));
+            summary.push_str(&format!("; {} can come back with M", mark.code_counts()));
         } else {
             summary.push_str(&format!(
                 "; positional names: {} members (STATn)",
@@ -292,17 +458,40 @@ fn restore(
             ));
         }
     }
-    if let Some(su) = &source_out
-        && su.updated
-        && let Some(file) = &su.file
-    {
-        summary.push_str(&format!("; source {file} updated"));
+    if let Some(su) = &source_out {
+        if su.updated {
+            if req.source_only {
+                if let Some(file) = &su.file {
+                    summary = format!("{} source {file} updated", req.block);
+                }
+                if let Some(rest) = su.detail.strip_prefix("updated") {
+                    summary.push_str(rest);
+                }
+            } else if let Some(file) = &su.file {
+                summary.push_str(&format!("; source {file} updated"));
+                if let Some(rest) = su.detail.strip_prefix("updated") {
+                    summary.push_str(rest);
+                }
+            }
+        } else if let Some(next) =
+            hints::next_step_after_stale(project_dir, Some(&program), req.block, su)
+        {
+            summary.push_str(&format!("; {next}"));
+        }
     }
     (req.progress)("updating sync folder and .sclb…");
+    let sync_members: Vec<String> = match &source_out {
+        Some(su) if su.updated => std::iter::once(req.block.to_string())
+            .chain(su.with.iter().cloned())
+            .collect(),
+        _ => vec![req.block.to_string()],
+    };
     match update_sync(
         req.project,
+        project_dir,
         &program,
         req.block,
+        &sync_members,
         com,
         req.sclbench.clone(),
         &mut warnings,
@@ -522,6 +711,7 @@ struct UpdateSourceArgs<'a> {
     setup: ComSetup,
     warnings: &'a mut Vec<String>,
     origin: Origin,
+    linked_keeps: Option<&'a crate::ops::sclb::LinkedKeeps>,
 }
 
 fn update_source_after_copy(
@@ -532,6 +722,7 @@ fn update_source_after_copy(
         return None;
     }
     let out = args.scratch.join("restore-out");
+    let before_in_step = status::in_step_blocks(args.exe, args.project_dir, args.program);
     let src = source::find_for(args.project_dir, args.program, args.block);
     let res = match src {
         Ok(Some(src)) if src.kind == source::SourceKind::Scl => {
@@ -559,15 +750,16 @@ fn update_source_after_copy(
             };
             let update = scl::SclUpdate {
                 project_dir: args.project_dir,
-                project: args.project,
                 program: args.program,
                 block: args.block,
                 source: src,
                 symbols: &symbols,
                 scratch: args.scratch,
+                scratch_program: args.source_program,
+                before_in_step: &before_in_step,
                 out: &out,
-                origin: args.origin,
                 progress: args.progress,
+                linked_keeps: args.linked_keeps,
             };
             scl::update_after_copy(&mut runner, update)
         }
@@ -577,6 +769,7 @@ fn update_source_after_copy(
             block: args.block,
             scratch: args.scratch,
             scratch_folder: args.scratch_folder,
+            before_in_step: &before_in_step,
             origin: args.origin,
             out: &out,
             sclbench: args.exe,
@@ -603,6 +796,7 @@ fn update_source_after_copy(
                 detail: why,
                 updated: false,
                 file: None,
+                with: Vec::new(),
             })
         }
     }
@@ -663,15 +857,25 @@ fn program_blocks_has_block(
             }
         }
     };
+    let Some(found) = found else {
+        return Err(format!(
+            "the project has no S7 program named {}{}",
+            program.name,
+            if program.parent.is_empty() {
+                String::new()
+            } else {
+                format!(" on {}", program.parent)
+            }
+        ));
+    };
     Ok(found
-        .and_then(|p| p.blocks.as_ref())
+        .blocks
+        .as_ref()
         .is_some_and(|bs| bs.iter().any(|b| b.name.eq_ignore_ascii_case(block))))
 }
 
 fn project_has_block(dir: &Path, program: &ProgramRef, block: &str) -> Result<bool, String> {
-    let Ok(programs) = s7p_read::program_blocks(dir) else {
-        return Ok(false);
-    };
+    let programs = s7p_read::program_blocks(dir)?;
     program_blocks_has_block(&programs, program, block)
 }
 
@@ -690,7 +894,7 @@ fn upload_block(
         .path
         .as_deref()
         .ok_or("the project title names no folder")?;
-    crate::step7::online::prepare_scratch(Path::new(dir), scratch)?;
+    let _ = crate::step7::online::prepare_listed_scratch(Path::new(dir), scratch)?;
     progress::phase(Phase::Named("online-upload"));
     progress::item(block);
     let blocks = [block.to_ascii_uppercase()];
@@ -746,7 +950,72 @@ fn merge_for_write(
         cpu: db_begin_types(source_dir, scratch_folder.as_deref(), block, &cpu_text),
         project: db_begin_types(project_dir, folder.as_deref(), block, &project_text),
     };
-    Ok(merge::merge_db_source(&cpu_text, &project_text, &types))
+    let udts = merge::UdtMaps {
+        cpu: collect_udts(exe, source_dir, scratch_folder.as_deref(), &cpu_text),
+        project: collect_udts(exe, project_dir, folder.as_deref(), &project_text),
+    };
+    Ok(merge::merge_db_source_with(
+        &cpu_text,
+        &project_text,
+        &types,
+        &udts,
+    ))
+}
+
+fn udt_refs(text: &str) -> Vec<u16> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= bytes.len() {
+        if !bytes[i..i + 3].eq_ignore_ascii_case(b"UDT") {
+            i += 1;
+            continue;
+        }
+        let before_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_';
+        if !before_ok {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 3;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        let start = j;
+        while j < bytes.len() && bytes[j].is_ascii_digit() {
+            j += 1;
+        }
+        let after_ok = j == bytes.len() || !bytes[j].is_ascii_alphanumeric() && bytes[j] != b'_';
+        if j > start && after_ok {
+            if let Ok(n) = text[start..j].parse::<u16>() {
+                out.push(n);
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn collect_udts(
+    exe: &Path,
+    dir: &Path,
+    folder: Option<&str>,
+    text: &str,
+) -> std::collections::BTreeMap<u16, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut queue = udt_refs(text);
+    while let Some(n) = queue.pop() {
+        if out.contains_key(&n) {
+            continue;
+        }
+        let Some(udt) = common::stl_text(exe, dir, &format!("UDT{n}"), folder) else {
+            continue;
+        };
+        queue.extend(udt_refs(&udt));
+        out.insert(n, udt);
+    }
+    out
 }
 
 /// The DB `block` (`DB100`) of `dir`, opened with shared access as a running STEP 7 holds it.
@@ -819,7 +1088,7 @@ fn names_from(dir: &Path, folder: Option<&str>) -> String {
 /// is compiled from a merged source (source structure/attributes, project initial values);
 /// anything else is copied from the scratch copy.
 #[allow(clippy::too_many_arguments)]
-fn write_block(
+pub(crate) fn write_block(
     com: &mut dyn Step7,
     program: &ProgramRef,
     block: &str,
@@ -830,6 +1099,7 @@ fn write_block(
     project_dir: &Path,
     exe: &Path,
     backup: Option<&Path>,
+    proved_absent: bool,
     progress: &mut dyn FnMut(&str),
     origin: Origin,
 ) -> Result<Written, String> {
@@ -862,10 +1132,10 @@ fn write_block(
         std::fs::write(&source_path, bytes)
             .map_err(|e| format!("{}: {e}", source_path.display()))?;
         if let Err(why) = com.write(program, block, &source_path, &out) {
-            let rollback = rollback(com, program, block, backup, &out);
+            let rollback = rollback(com, program, block, backup, &out, proved_absent);
             return Err(format!(
                 "compile merged DB source of {block}: {why}{}",
-                rollback_note(rollback)
+                rollback_note_for(backup.is_some(), rollback)
             ));
         }
         progress("checking DB after write…");
@@ -880,8 +1150,11 @@ fn write_block(
             &merged,
             origin,
         ) {
-            let rollback = rollback(com, program, block, backup, &out);
-            return Err(format!("{why}{}", rollback_note(rollback)));
+            let rollback = rollback(com, program, block, backup, &out, proved_absent);
+            return Err(format!(
+                "{why}{}",
+                rollback_note_for(backup.is_some(), rollback)
+            ));
         }
         let mut warnings = Vec::new();
         if !merged.missing.is_empty() {
@@ -904,51 +1177,59 @@ fn write_block(
         progress("copying block into the project…");
         let copied: Result<(), String> = if origin.is_upload() {
             let blocks = [block.to_string()];
-            s7p_read::program_blocks(source_dir)
-                .and_then(|ps| {
-                    s7p_read::unique_program_blocks(
-                        &ps,
-                        &source_program.name,
-                        &source_dir.display().to_string(),
-                        false,
-                    )
-                    .map(|_| ())
-                })
-                .and_then(|()| {
-                    match com.copy_blocks(
-                        program,
-                        BlockFrom::Project {
-                            project: source_dir,
-                            program: &source_program.name,
-                            station: "",
-                            cpu: "",
-                        },
-                        &blocks,
-                        &out,
-                    ) {
-                        Ok(mut answers) => match answers.pop() {
-                            Some(Ok(_)) => Ok(()),
-                            Some(Err(why)) => Err(why),
-                            None => Err(format!("copy {block} gave no answer")),
-                        },
-                        Err(why) => Err(why),
-                    }
-                })
+            if let Err(why) = s7p_read::program_blocks(source_dir).and_then(|ps| {
+                s7p_read::unique_program_blocks(
+                    &ps,
+                    &source_program.name,
+                    &source_dir.display().to_string(),
+                    false,
+                )
+                .map(|_| ())
+            }) {
+                // The write never began: do not roll back (no remove_blocks).
+                return Err(format!(
+                    "copy {block} from the {word} copy into the project: {why}"
+                ));
+            }
+            match com.copy_blocks(
+                program,
+                BlockFrom::Project {
+                    project: source_dir,
+                    program: &source_program.name,
+                    station: "",
+                    cpu: "",
+                },
+                &blocks,
+                &out,
+            ) {
+                Ok(mut answers) => match answers.pop() {
+                    Some(Ok(_)) => Ok(()),
+                    Some(Err(why)) => Err(why),
+                    None => Err(format!("copy {block} gave no answer")),
+                },
+                Err(why) => Err(why),
+            }
         } else {
             com.copy_block(program, block, Some(source_dir), &out)
                 .map(|_| ())
         };
         match copied {
-            Ok(()) => Ok(Written {
-                warnings: Vec::new(),
-                startup: None,
-                positional: None,
-            }),
+            Ok(()) => {
+                let folder = s7p_read::program_folder(project_dir, Some(program));
+                let positional = common::stl_text(exe, project_dir, block, folder.as_deref())
+                    .map(|text| merge::positional_members(&text))
+                    .unwrap_or(0);
+                Ok(Written {
+                    warnings: Vec::new(),
+                    startup: None,
+                    positional: (positional > 0).then_some(positional),
+                })
+            }
             Err(why) => {
-                let rollback = rollback(com, program, block, backup, &out);
+                let rollback = rollback(com, program, block, backup, &out, proved_absent);
                 Err(format!(
                     "copy {block} from the {word} copy into the project: {why}{}",
-                    rollback_note(rollback)
+                    rollback_note_for(backup.is_some(), rollback)
                 ))
             }
         }
@@ -957,33 +1238,46 @@ fn write_block(
 
 /// What a write did: its warnings, and a merged DB's startup values (kept by the project,
 /// taken from the CPU).
-struct Written {
-    warnings: Vec<String>,
+#[derive(Debug)]
+pub(crate) struct Written {
+    pub(crate) warnings: Vec<String>,
     startup: Option<(usize, usize)>,
     /// Members of the written DB with positional names, when any.
     positional: Option<usize>,
 }
 
 fn rollback_note(r: Result<(), String>) -> String {
+    rollback_note_for(true, r)
+}
+
+/// The note for a rollback that had a backup (`Some`) or removed a block it had added.
+fn rollback_note_for(backup: bool, r: Result<(), String>) -> String {
     match r {
-        Ok(()) => "; rolled back from the backup".into(),
+        Ok(()) if backup => "; rolled back from the backup".into(),
+        Ok(()) => "; removed the block the write added".into(),
         Err(why) => format!("; rollback failed: {why}"),
     }
 }
 
-fn rollback(
+pub(crate) fn rollback(
     com: &mut dyn Step7,
     program: &ProgramRef,
     block: &str,
     backup: Option<&Path>,
     out: &Path,
+    proved_absent: bool,
 ) -> Result<(), String> {
     match backup {
         Some(b) => com
             .copy_block(program, block, Some(b), out)
             .map(|_| ())
             .map_err(|e| format!("copy {block} back from {}: {e}", b.display())),
-        None => com.remove_blocks(program, &[block.to_string()], out),
+        None if proved_absent => com.remove_blocks(program, &[block.to_string()], out),
+        // No backup and no inventory proving the block absent: nothing was rolled back, and
+        // never delete a block that may not have been added by this write.
+        None => Err(format!(
+            "cannot roll back {block}: there is no backup and its absence was not proved, so it was left as it is"
+        )),
     }
 }
 
@@ -1193,10 +1487,13 @@ fn not_kept_lines(report: &crate::ops::Report) -> Vec<String> {
 
 /// Brings the sync folder and its `.sclb` up to date for the one block (through the export's
 /// `Edits::from_step7` and `record`), returning what it recorded if it says so.
+#[allow(clippy::too_many_arguments)]
 fn update_sync(
     project: &ProjectRef,
+    project_dir: &Path,
     program: &ProgramRef,
     block: &str,
+    members: &[String],
     com: &mut dyn Step7,
     sclbench: Result<PathBuf, String>,
     warnings: &mut Vec<String>,
@@ -1212,8 +1509,24 @@ fn update_sync(
     }
     let sync = sync_dir_for_update(&root, sclbench);
     let mut resolver = Always(Resolution::Step7);
-    let wanted = [Wanted::block(program.clone(), block.to_string())];
-    let report = crate::ops::export(&sync, project, com, &mut resolver, Some(&wanted))?;
+    let mut wanted = vec![Wanted::block(program.clone(), block.to_string())];
+    if let Ok(Some(src)) = source::find_for(project_dir, program, block) {
+        wanted.push(Wanted::source(program.clone(), src.name));
+    }
+    let (report, sync_warnings) = crate::ops::export_take_members(
+        &sync,
+        project,
+        com,
+        &mut resolver,
+        Some(&wanted),
+        block,
+        members,
+    )?;
+    for line in sync_warnings {
+        if !warnings.contains(&line) {
+            warnings.push(line);
+        }
+    }
     let note = report
         .items
         .iter()
@@ -1288,455 +1601,4 @@ pub fn progress_text(state: &RestoreState) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::HelperKind;
-    use crate::ops::write_build::checks::Seen;
-
-    #[test]
-    fn a_not_kept_or_queued_edit_is_a_warning_line() {
-        let report = crate::ops::Report {
-            items: vec![
-                crate::ops::Item {
-                    key: "S7_Program/FB10".into(),
-                    outcome: "written",
-                    note: "FB10 not kept in plant.sclb: FB10 is in several block folders: give --folder".into(),
-                    errors: vec![],
-                },
-                crate::ops::Item {
-                    key: "S7_Program/FB20".into(),
-                    outcome: "written",
-                    note: "FB20 queued for plant.sclb: locked".into(),
-                    errors: vec![],
-                },
-                crate::ops::Item {
-                    key: "S7_Program/FB30".into(),
-                    outcome: "written",
-                    note: "kept as edit #7 of FB30 in plant.sclb".into(),
-                    errors: vec![],
-                },
-            ],
-            ..Default::default()
-        };
-        let lines = not_kept_lines(&report);
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].contains("not kept"), "{lines:?}");
-        assert!(lines[1].contains("queued"), "{lines:?}");
-        assert!(
-            !lines.iter().any(|l| l.contains("kept as edit")),
-            "{lines:?}"
-        );
-    }
-
-    #[test]
-    fn an_open_editor_refuses_before_the_project_or_the_cpu_is_touched() {
-        let tmp =
-            std::env::temp_dir().join(format!("s7daemon-restore-test-{}", std::process::id()));
-        let project = ProjectRef {
-            name: format!("restore-refusal-{}", std::process::id()),
-            path: Some(tmp.join("plant").display().to_string()),
-            online: false,
-        };
-        let seen = Seen {
-            processes: vec![("s7tgtopx.exe".into(), 400), ("S7kafapx.exe".into(), 77)],
-            windows: vec!["SIMATIC Manager - plant".into()],
-            step7_dir: Some(r"C:\Program Files (x86)\Siemens\Step7".into()),
-            unwritable: vec![],
-        };
-        let setup = ComSetup {
-            helpers: None,
-            helper: HelperKind::Rust,
-            manager: None,
-        };
-        let mut progress = |_: &str| {};
-        let err = restore_from_cpu(RestoreRequest {
-            project: &project,
-            program: None,
-            block: "FC110",
-            keep_startup: false,
-            update_source: false,
-            scratch: &tmp.join("scratch"),
-            backup: &tmp.join("backup"),
-            setup,
-            sclbench: Err("sclbench not needed".into()),
-            seen: &seen,
-            progress: &mut progress,
-        })
-        .unwrap_err();
-        assert!(
-            err.contains("LAD/STL/FBD editor (S7kafapx.exe, PID 77)"),
-            "{err}"
-        );
-        assert!(!tmp.exists());
-    }
-
-    #[test]
-    fn update_sync_hands_the_located_sclbench_to_the_sync_dir() {
-        let tmp = std::env::temp_dir().join(format!(
-            "s7daemon-restore-sync-test-{}-{}",
-            std::process::id(),
-            crate::util::unique()
-        ));
-        let exe = PathBuf::from(r"C:\S7Proj\s7daemon\sclbench.exe");
-        let sync = sync_dir_for_update(&tmp, Ok(exe.clone()));
-        assert_eq!(sync.sclbench.as_deref(), Some(exe.as_path()));
-        let sync = sync_dir_for_update(&tmp, Err("sclbench.exe not beside s7daemon".into()));
-        assert_eq!(sync.sclbench, None);
-        assert!(!tmp.exists());
-    }
-
-    fn db_subblock(kind: SubblockKind, interface: Vec<u8>, code: Vec<u8>) -> Subblock {
-        Subblock {
-            attributes: 0,
-            password: 0,
-            kind,
-            instance_access: None,
-            language: sclbench_s7p::Language::Stl,
-            lengths: [code.len(), interface.len(), 0],
-            local_data_length: 0,
-            code,
-            interface,
-            extra: Vec::new(),
-            timestamp1: Vec::new(),
-            timestamp2: Vec::new(),
-            author: Vec::new(),
-            family: Vec::new(),
-            name: Vec::new(),
-            version: Vec::new(),
-        }
-    }
-
-    fn db_block(number: u32, interface: Vec<u8>, code: Vec<u8>, text: Option<&str>) -> Block {
-        let mut subblocks = vec![db_subblock(SubblockKind::DbData, interface, code)];
-        if let Some(text) = text {
-            subblocks.push(db_subblock(
-                SubblockKind::DbText,
-                Vec::new(),
-                text.as_bytes().to_vec(),
-            ));
-        }
-        Block {
-            problems: Vec::new(),
-            id: String::new(),
-            kind: BlockType::Db,
-            number,
-            language: sclbench_s7p::Language::Stl,
-            family: Vec::new(),
-            name: Vec::new(),
-            author: Vec::new(),
-            version: Vec::new(),
-            subblocks,
-        }
-    }
-
-    /// A UDT-declared DB (UDT 41) with five members: DINT, REAL x4.
-    fn udt_db_interface() -> Vec<u8> {
-        vec![
-            0x0c, 0x29, 0, 0x0d, 0, 0, 0, 0x11, 4, 5, 7, 4, 8, 4, 8, 4, 8, 4, 8, 4,
-        ]
-    }
-
-    fn udt_db_diff(header: &str, names: &str) -> String {
-        format!("{header}{names}\nEND_DATA_BLOCK")
-    }
-
-    #[test]
-    fn a_udt_db_compares_layout_when_one_side_names_members_positionally() {
-        let header = "DATA_BLOCK DB 100\nTITLE =\nFAMILY : General\nVERSION : 0.0\n\n UDT 41\n";
-        let named = db_block(
-            100,
-            udt_db_interface(),
-            vec![0; 20],
-            Some(
-                "STRUCT\n   ECS : DINT;\n   LIC : REAL;\n   TIC : REAL;\n   NIR : REAL;\n   AUX : REAL;\n END_STRUCT ;",
-            ),
-        );
-        let positional = db_block(100, udt_db_interface(), vec![0; 20], None);
-        let after_diff = udt_db_diff(
-            header,
-            "STRUCT\n   ECS : DINT;\n   LIC : REAL;\n   TIC : REAL;\n   NIR : REAL;\n   AUX : REAL;\n END_STRUCT ;",
-        );
-        let cpu_decl = sclbench_mc7::db_declaration(&udt_db_interface()).unwrap();
-        let cpu_diff = udt_db_diff(header, &cpu_decl);
-        assert!(positional_names_only(&cpu_diff), "{cpu_diff}");
-        assert!(!positional_names_only(&after_diff), "{after_diff}");
-        assert!(db_diff_matches(&after_diff, &cpu_diff, &named, &positional));
-    }
-
-    #[test]
-    fn a_udt_db_member_type_change_still_differs() {
-        let header = "DATA_BLOCK DB 100\nTITLE =\nFAMILY : General\nVERSION : 0.0\n\n UDT 41\n";
-        let mut changed = udt_db_interface();
-        changed[12] = 5; // second member REAL -> INT
-        let named = db_block(
-            100,
-            udt_db_interface(),
-            vec![0; 20],
-            Some(
-                "STRUCT\n   ECS : DINT;\n   LIC : REAL;\n   TIC : REAL;\n   NIR : REAL;\n   AUX : REAL;\n END_STRUCT ;",
-            ),
-        );
-        let positional = db_block(100, changed.clone(), vec![0; 20], None);
-        let after_diff = udt_db_diff(
-            header,
-            "STRUCT\n   ECS : DINT;\n   LIC : REAL;\n   TIC : REAL;\n   NIR : REAL;\n   AUX : REAL;\n END_STRUCT ;",
-        );
-        let cpu_decl = sclbench_mc7::db_declaration(&changed).unwrap();
-        let cpu_diff = udt_db_diff(header, &cpu_decl);
-        assert!(!db_diff_matches(
-            &after_diff,
-            &cpu_diff,
-            &named,
-            &positional
-        ));
-    }
-
-    #[test]
-    fn a_db_with_real_names_still_compares_them() {
-        let header = "DATA_BLOCK DB 200\nTITLE =\nFAMILY : General\nVERSION : 0.0\n\n STRUCT \t\n";
-        let after = db_block(
-            200,
-            vec![5, 0, 0, 7, 0, 0, 0, 0x11, 4, 2, 5, 4, 5, 4],
-            vec![0; 4],
-            Some("STRUCT\n first : INT;\n second : INT;\n END_STRUCT ;"),
-        );
-        let cpu = db_block(
-            200,
-            vec![5, 0, 0, 7, 0, 0, 0, 0x11, 4, 2, 5, 4, 5, 4],
-            vec![0; 4],
-            Some("STRUCT\n first : INT;\n second : INT;\n END_STRUCT ;"),
-        );
-        let after_diff = udt_db_diff(
-            header,
-            "STRUCT \t\n first : INT;\n second : INT;\n END_STRUCT ;",
-        );
-        let renamed = udt_db_diff(
-            header,
-            "STRUCT \t\n first : INT;\n other : INT;\n END_STRUCT ;",
-        );
-        assert!(!positional_names_only(&after_diff));
-        assert!(db_diff_matches(&after_diff, &after_diff, &after, &cpu));
-        assert!(!db_diff_matches(&after_diff, &renamed, &after, &cpu));
-    }
-
-    #[test]
-    fn a_non_udt_db_with_mismatched_members_still_differs() {
-        let header = "DATA_BLOCK DB 130\nTITLE =\nFAMILY : General\nVERSION : 0.0\n\n STRUCT \t\n";
-        let after = db_block(
-            130,
-            vec![5, 0, 0, 7, 0, 0, 0, 0x11, 4, 2, 5, 4, 5, 4],
-            vec![0; 4],
-            Some("STRUCT\n first : INT;\n second : INT;\n END_STRUCT ;"),
-        );
-        let cpu = db_block(
-            130,
-            vec![5, 0, 0, 7, 0, 0, 0, 0x11, 4, 2, 5, 4, 7, 4],
-            vec![0; 6],
-            None,
-        );
-        let after_diff = udt_db_diff(
-            header,
-            "STRUCT \t\n first : INT;\n second : INT;\n END_STRUCT ;",
-        );
-        let cpu_diff = udt_db_diff(
-            header,
-            "STRUCT \t\n STAT0 : INT;\n STAT1 : DINT;\n END_STRUCT ;",
-        );
-        assert!(positional_names_only(&cpu_diff));
-        assert!(!db_diff_matches(&after_diff, &cpu_diff, &after, &cpu));
-    }
-
-    #[test]
-    fn a_non_udt_db_with_the_same_layout_passes_despite_positional_names() {
-        let header = "DATA_BLOCK DB 130\nTITLE =\nFAMILY : General\nVERSION : 0.0\n\n STRUCT \t\n";
-        let interface = vec![5, 0, 0, 7, 0, 0, 0, 0x11, 4, 2, 5, 4, 5, 4];
-        let after = db_block(
-            130,
-            interface.clone(),
-            vec![0; 4],
-            Some("STRUCT\n first : INT;\n second : INT;\n END_STRUCT ;"),
-        );
-        let cpu = db_block(130, interface, vec![0; 4], None);
-        let after_diff = udt_db_diff(
-            header,
-            "STRUCT \t\n first : INT;\n second : INT;\n END_STRUCT ;",
-        );
-        let cpu_diff = udt_db_diff(
-            header,
-            "STRUCT \t\n STAT0 : INT;\n STAT1 : INT;\n END_STRUCT ;",
-        );
-        assert!(db_diff_matches(&after_diff, &cpu_diff, &after, &cpu));
-    }
-
-    /// The confirmation's read names the project; the refusal and the upload need STEP 7 and the
-    /// run's write lock, which another test may hold (the lock is one per session, not one per
-    /// project), so only the naming is checked here.
-    #[test]
-    fn the_startup_values_read_names_the_project() {
-        let tmp =
-            std::env::temp_dir().join(format!("s7daemon-preview-test-{}", std::process::id()));
-        let seen = Seen {
-            processes: vec![("S7kafapx.exe".into(), 78)],
-            windows: vec!["LAD/STL/FBD - plant".into()],
-            step7_dir: None,
-            unwritable: vec![],
-        };
-        let setup = ComSetup {
-            helpers: None,
-            helper: HelperKind::C,
-            manager: None,
-        };
-        let nowhere = ProjectRef {
-            name: "plant".into(),
-            path: None,
-            online: false,
-        };
-        let err = preview_startup_values(PreviewRequest {
-            project: &nowhere,
-            program: None,
-            block: "DB1",
-            scratch: &tmp.join("scratch"),
-            setup,
-            sclbench: Err("sclbench not needed".into()),
-            seen: &seen,
-        })
-        .unwrap_err();
-        assert!(err.contains("names no folder"), "{err}");
-        assert!(!tmp.exists());
-    }
-
-    #[test]
-    fn a_second_take_keeps_the_backup_that_holds_the_names() {
-        let base = std::env::temp_dir().join(format!(
-            "s7daemon-restore-marks-{}-{}",
-            std::process::id(),
-            crate::util::unique()
-        ));
-        let old = base.join("old-backup");
-        let new = base.join("new-backup");
-        let gone = base.join("gone-backup");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::create_dir_all(&new).unwrap();
-        let old_path = old.display().to_string();
-        let new_path = new.display().to_string();
-        let new = Some(new.clone());
-
-        // both present: the previous backup that holds the names stays
-        let prev = PositionalMark {
-            members: 3,
-            backup: Some(old_path.clone()),
-            comments: 0,
-            code: false,
-        };
-        assert_eq!(
-            backup_for_mark(Some(&prev), new.as_deref()),
-            Some(old_path.clone())
-        );
-        assert_eq!(
-            backup_for_mark(None, new.as_deref()),
-            Some(new_path.clone())
-        );
-        // the previous mark has no names left: the fresh backup is kept
-        let done = PositionalMark {
-            members: 0,
-            backup: Some(old_path.clone()),
-            comments: 0,
-            code: false,
-        };
-        assert_eq!(
-            backup_for_mark(Some(&done), new.as_deref()),
-            Some(new_path.clone())
-        );
-        // the previous backup folder is gone (TEMP emptied): the fresh backup is kept
-        let lost = PositionalMark {
-            members: 3,
-            backup: Some(gone.display().to_string()),
-            comments: 0,
-            code: false,
-        };
-        assert_eq!(
-            backup_for_mark(Some(&lost), new.as_deref()),
-            Some(new_path.clone())
-        );
-        // a code mark's comments count as names a previous backup holds
-        let code = PositionalMark {
-            members: 0,
-            backup: Some(old_path.clone()),
-            comments: 4,
-            code: true,
-        };
-        assert_eq!(
-            backup_for_mark(Some(&code), new.as_deref()),
-            Some(old_path.clone())
-        );
-        // a legacy mark without a backup path falls to the fresh backup
-        let legacy = PositionalMark {
-            members: 2,
-            backup: None,
-            comments: 0,
-            code: false,
-        };
-        assert_eq!(
-            backup_for_mark(Some(&legacy), new.as_deref()),
-            Some(new_path.clone())
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn program_blocks_has_block_disambiguates_by_cpu_or_errors() {
-        let block = |name: &str| crate::step7::BlockInfo {
-            name: name.into(),
-            is_scl: false,
-            language: None,
-            family: String::new(),
-            author: String::new(),
-            version: String::new(),
-        };
-        let prog = |name: &str, parent: &str, blocks: &[&str]| s7p_read::ProgramBlocks {
-            program: ProgramRef {
-                name: name.into(),
-                parent: parent.into(),
-            },
-            station: String::new(),
-            cpu: parent.into(),
-            folder: Some("1".into()),
-            blocks: Some(blocks.iter().map(|b| block(b)).collect()),
-            has_sources: true,
-        };
-        let want = |parent: &str| ProgramRef {
-            name: "Alpha".into(),
-            parent: parent.into(),
-        };
-
-        // Two same-named programs on different CPUs: resolves to the matching CPU.
-        let diff_cpu = [
-            prog("Alpha", "CPU1", &["FC1"]),
-            prog("Alpha", "CPU2", &["FC2"]),
-        ];
-        assert_eq!(
-            program_blocks_has_block(&diff_cpu, &want("CPU1"), "FC1"),
-            Ok(true)
-        );
-        assert_eq!(
-            program_blocks_has_block(&diff_cpu, &want("CPU1"), "FC2"),
-            Ok(false)
-        );
-        assert_eq!(
-            program_blocks_has_block(&diff_cpu, &want("CPU2"), "FC2"),
-            Ok(true)
-        );
-
-        // Two same-named programs without CPU (empty parent): error.
-        let no_cpu = program_blocks_has_block(&diff_cpu, &want(""), "FC1").unwrap_err();
-        assert!(no_cpu.contains("2 S7 programs named Alpha"), "{no_cpu}");
-
-        // Two same-named programs on the same CPU: error.
-        let same_cpu = [
-            prog("Alpha", "CPU1", &["FC1"]),
-            prog("Alpha", "CPU1", &["FC2"]),
-        ];
-        let err = program_blocks_has_block(&same_cpu, &want("CPU1"), "FC1").unwrap_err();
-        assert!(err.contains("2 S7 programs named Alpha"), "{err}");
-    }
-}
+mod tests;

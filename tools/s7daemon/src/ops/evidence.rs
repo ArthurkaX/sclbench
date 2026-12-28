@@ -678,7 +678,6 @@ pub fn create_sclb(exe: &Path, project: &str, sync: &str) -> Result<String, Stri
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
 
     fn tmp(tag: &str) -> PathBuf {
         let dir =
@@ -784,16 +783,7 @@ exit 1
 "##,
             dir = dir.display()
         );
-        std::fs::write(&exe, script).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        for _ in 0..200 {
-            match std::process::Command::new(&exe).arg("probe").output() {
-                Err(e) if e.raw_os_error() == Some(26) => {
-                    std::thread::sleep(std::time::Duration::from_millis(10))
-                }
-                _ => break,
-            }
-        }
+        crate::util::test_script::write_script(&exe, &script);
         let _ = std::fs::remove_file(dir.join("log"));
         exe
     }

@@ -28,7 +28,9 @@ This is an independent MIT-licensed tool, not a Siemens product.
   folder of texts, proposes names and comments; you accept or reject them per block, and a
   batch can be undone. Your IO list (CSV) and the plant's manuals can be added as evidence.
 - **Back into STEP 7.** `build` writes the SCL, DB and UDT sources, a `Symbols.sdf` and
-  `order.txt`, the order to compile them in. The GUI lists the steps for SIMATIC Manager.
+  `order.txt`, the order to compile them in. The GUI lists the steps for SIMATIC Manager;
+  after a write, step 6 shows the blocks that still differ from the original, lets you compare
+  and accept a difference, and can keep a lifted block as its original in later builds.
 - **Proof that the rebuild is the original.** With STEP 7 at hand (on the same PC or in a
   VM), sclbench imports the build into a copy of the project, compares every block with the
   original (code of every OB, FC and FB, layout and values of every DB), runs both programs
@@ -51,6 +53,8 @@ You need STEP 7 V5.x with S7-SCL; PLCSIM for the run check.
    "More info", then "Run anyway".
 3. Open the folder of a STEP 7 project and follow the Guide's six steps: Project; Symbols,
    IO, docs; Reconstruction STL → SCL; Names and comments; Review names; Save for STEP 7.
+   In step 6 the window writes the build into STEP 7, compares the blocks that still differ,
+   accepts a difference, or keeps the original of a block (a withdrawn keep can be undone).
 4. Before writing into STEP 7, run `sclbench.exe vm status` once: it checks that STEP 7's
    `NotiFile.dat` and `RegFile.dat` are writable and prints the `icacls` command to run if not.
 
@@ -133,12 +137,16 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-The interfaces of STEP 7's own SFCs and SFBs are not in the repository. Without them,
-calls of system blocks that an upload holds only as stubs keep positional names (`IN0`,
-`OUT5`), and some SCL blocks that call one (an IEC timer such as SFB4, for example) are not
-lifted: they are copied, as STL. The Windows zip is built without them too. With STEP 7 installed, `tools/gen_sysif.py` writes them into
-`crates/mc7/src/sysif.txt` from its Standard Library (see the script's help), and the next
-build uses them.
+The interfaces of STEP 7's own SFCs and SFBs are not in the repository. A build with
+`crates/mc7/src/sysif.txt` embeds them; a build without it (the Windows zip too) chooses
+the table at run time: a table kept in the user's cache, else on Windows one made once from
+STEP 7's Standard Library and kept there. `sclbench sysif build STDLIB [--out FILE]` makes
+the table by hand from a STEP 7 Standard Library folder (or a copied library folder on
+Linux), and `sclbench sysif status` says which table is in use. Without any table, calls
+of system blocks that an upload holds only as stubs keep positional names (`IN0`, `OUT5`),
+and some SCL blocks that call one (an IEC timer such as SFB4, for example) are not lifted:
+they are copied, as STL. A missing or unreadable library is not an error; one short line
+says what is lost and what to do.
 
 A Windows pack (`sclbench.exe`, `sclbench-gui.exe`, `s7daemon.exe`, `s7daemon-cli.exe`, the
 32-bit COM helpers, any MinGW runtime DLLs an executable imports, and `README.txt`) is

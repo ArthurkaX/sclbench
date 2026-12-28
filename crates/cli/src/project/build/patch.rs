@@ -40,6 +40,8 @@ pub(super) struct BaseProgram {
     /// The blocks its order leaves compiled from its sources (not those
     /// copied, nor those whose original goes back).
     compiled: BTreeSet<String>,
+    /// The blocks the base build kept as originals.
+    kept: BTreeSet<String>,
     import: Import,
 }
 
@@ -48,6 +50,7 @@ impl BaseProgram {
     pub(super) fn with_compiled(blocks: &[&str]) -> Self {
         Self {
             compiled: blocks.iter().map(|b| (*b).to_owned()).collect(),
+            kept: BTreeSet::new(),
             import: Import::None,
         }
     }
@@ -126,6 +129,7 @@ impl Base {
         }
         let text = fs::read_to_string(&record).map_err(|e| io(&record, e))?;
         let hashes = read_record(&text);
+        let kept = kept_by_program(&text);
         let mut programs = BTreeMap::new();
         for plc in hashes
             .keys()
@@ -135,6 +139,7 @@ impl Base {
             let bytes = fs::read(&path).map_err(|e| io(&path, e))?;
             let program = BaseProgram {
                 compiled: compiled_blocks(&String::from_utf8_lossy(&bytes)),
+                kept: kept.get(plc).cloned().unwrap_or_default(),
                 import: Import::read(&dir.join(plc).join(IMPORT_RESULT)),
             };
             programs.insert(plc.to_owned(), program);
@@ -175,6 +180,30 @@ fn compiled_blocks(order: &str) -> BTreeSet<String> {
     compiled
 }
 
+/// The blocks each program kept in the base build, from the record's
+/// `kept = ["plc/BLOCK", ...]` line.
+fn kept_by_program(record: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for line in record.lines().take_while(|line| line.trim() != "[files]") {
+        let Some(list) = line
+            .trim()
+            .strip_prefix("kept = [")
+            .and_then(|rest| rest.strip_suffix(']'))
+        else {
+            continue;
+        };
+        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let item = item.trim_matches('"');
+            if let Some((plc, block)) = item.split_once('/') {
+                out.entry(plc.to_owned())
+                    .or_default()
+                    .insert(block.to_owned());
+            }
+        }
+    }
+    out
+}
+
 /// What compiles again, and why.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Patch {
@@ -195,6 +224,9 @@ pub(super) struct Patch {
     /// The blocks BASE compiled from source that this build copies: the
     /// project holds BASE's compile of them, the import restores them.
     pub recopied: Vec<String>,
+    /// Blocks kept in BASE whose keep was withdrawn: compiled again even
+    /// when their source text is the same as in BASE.
+    pub withdrawn: BTreeSet<String>,
     /// The source inputs of the build the patch was cut from: what
     /// `compiles` is compared with.
     pub sources: usize,
@@ -329,7 +361,12 @@ pub(super) fn patch(
         .filter(|(b, _)| sources.contains(b.as_str()) && !put_back.contains(*b))
         .map(|(b, note)| (b.clone(), note.clone()))
         .collect();
+    let withdrawn: BTreeSet<String> = (order.iter().filter(source))
+        .filter(|i| base.is_some_and(|b| b.kept.contains(&i.block)))
+        .map(|i| i.block.clone())
+        .collect();
     let mut compiles = changed.clone();
+    compiles.extend(withdrawn.iter().cloned());
     compiles.extend(failed.keys().cloned());
     propagate_needs(order, source, &mut compiles);
     let needs_map: BTreeMap<&str, &BTreeSet<String>> =
@@ -381,6 +418,7 @@ pub(super) fn patch(
         notes,
         generated,
         recopied,
+        withdrawn,
         sources: order.iter().filter(source).count(),
     }
 }
@@ -458,6 +496,9 @@ impl Patch {
                 "patch\t{plc}\t{block} compiled from source in the base build is copied now: \
                  restored from the original"
             )
+        }));
+        lines.extend(self.withdrawn.iter().map(|block| {
+            format!("patch\t{plc}\t{block} was kept in the base build and is compiled again")
         }));
         lines
     }
@@ -655,6 +696,7 @@ mod tests {
         let none = BTreeSet::new();
         let base = BaseProgram {
             compiled: base,
+            kept: BTreeSet::new(),
             import: Import::None,
         };
         let patch = patch(&order, &none, &none, &none, |_| false, Some(&base));
@@ -687,6 +729,7 @@ mod tests {
             {\"item\":\"FC30\",\"outcome\":\"put-back\"}]}";
         let base = BaseProgram {
             compiled: BTreeSet::new(),
+            kept: BTreeSet::new(),
             import: Import::parse(json).unwrap(),
         };
         let none = BTreeSet::new();
@@ -772,6 +815,115 @@ mod tests {
         assert_eq!(
             text,
             "UDT1\tcopy\r\nUDT5\tudt5.awl\r\nDB110\tcopy\r\nDB111\tdb111.awl\r\nFC100\tfc100.scl\r\nUDT5\tdrop\r\n"
+        );
+    }
+    /// A newly kept block BASE compiled from source is copied now: the
+    /// patch restores it, and its callers do not compile again.
+    #[test]
+    fn a_newly_kept_block_is_restored_without_recompiling_callers() {
+        let order = [
+            input("FC7", None, &[]),
+            input("FB10", Some("fb10.scl"), &["FC7"]),
+        ];
+        let none = BTreeSet::new();
+        let base = BaseProgram {
+            compiled: BTreeSet::from(["FC7".to_owned(), "FB10".to_owned()]),
+            kept: BTreeSet::new(),
+            import: Import::None,
+        };
+        let patch = patch(&order, &none, &none, &none, |_| false, Some(&base));
+        assert!(patch.compiles.is_empty(), "{:?}", patch.compiles);
+        assert_eq!(patch.recopied, ["FC7"]);
+        assert_eq!(
+            patch.restoring("FC7\tcopy\r\nFB10\tcopy\r\n"),
+            "FC7\trestore\r\nFB10\tcopy\r\n"
+        );
+    }
+
+    /// A kept block BASE also kept is unchanged: no restore, no compile, no line.
+    #[test]
+    fn a_kept_block_unchanged_leaves_no_patch_line() {
+        let order = [input("FC7", None, &[])];
+        let none = BTreeSet::new();
+        let base = BaseProgram {
+            compiled: BTreeSet::new(),
+            kept: BTreeSet::from(["FC7".to_owned()]),
+            import: Import::None,
+        };
+        let patch = patch(&order, &none, &none, &none, |_| false, Some(&base));
+        assert!(patch.compiles.is_empty());
+        assert!(patch.recopied.is_empty());
+        assert!(patch.withdrawn.is_empty());
+        assert_eq!(patch.report("PLC").len(), 1, "{:?}", patch.report("PLC"));
+        assert_eq!(patch.restoring("FC7\tcopy\r\n"), "FC7\tcopy\r\n");
+    }
+
+    /// A withdrawn keep compiles again even when its source text matches BASE.
+    #[test]
+    fn a_withdrawn_keep_compiles_even_when_the_text_matches_base() {
+        let order = [input("FC7", Some("fc7.scl"), &[])];
+        let none = BTreeSet::new();
+        let base = BaseProgram {
+            compiled: BTreeSet::new(),
+            kept: BTreeSet::from(["FC7".to_owned()]),
+            import: Import::None,
+        };
+        let patch = patch(&order, &none, &none, &none, |_| false, Some(&base));
+        let compiles: Vec<&str> = patch.compiles.iter().map(String::as_str).collect();
+        assert_eq!(compiles, ["FC7"]);
+        assert_eq!(
+            patch
+                .withdrawn
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["FC7"]
+        );
+        assert_eq!(
+            patch.report("PLC").join("\n"),
+            "PLC/patch.txt: 1 sources to compile (of 1): 0 changed since the base build, \
+1 more compile again as they name one\npatch\tPLC\tFC7 was kept in the base build and is compiled again"
+        );
+    }
+
+    /// A later patch compiling a caller of a kept block generates the kept
+    /// block first from its declarations and puts the original back.
+    #[test]
+    fn a_later_patch_compiles_a_caller_with_the_kept_block_generated_first() {
+        let order = [
+            input("FC30", None, &[]),
+            input("FB40", Some("fb40.scl"), &["FC30"]),
+        ];
+        let regenerated = BTreeSet::from(["FC30".to_owned()]);
+        let none = BTreeSet::new();
+        let base = BaseProgram {
+            compiled: BTreeSet::from(["FB40".to_owned()]),
+            kept: BTreeSet::from(["FC30".to_owned()]),
+            import: Import::None,
+        };
+        let patch = patch(
+            &order,
+            &regenerated,
+            &none,
+            &none,
+            |f| f == "fb40.scl",
+            Some(&base),
+        );
+        let generated: Vec<&str> = patch.generated.iter().map(String::as_str).collect();
+        assert_eq!(generated, ["FC30"]);
+        let compiles: Vec<&str> = patch.compiles.iter().map(String::as_str).collect();
+        assert_eq!(compiles, ["FB40", "FC30"]);
+        let text = super::super::order_text(&order, &regenerated, &none, &none, &none, |i| {
+            patch.compiles.contains(&i.block)
+        });
+        assert!(
+            text.contains("FC30\tgenerate\r\n") && text.contains("FB40\tfb40.scl\r\n"),
+            "{text}"
+        );
+        assert!(
+            patch.report("PLC")[0].contains("1 generated first"),
+            "{:?}",
+            patch.report("PLC")
         );
     }
 }

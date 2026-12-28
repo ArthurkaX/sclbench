@@ -109,6 +109,8 @@ mod tests {
             rows: Vec::new(),
             runs: Vec::new(),
             names_changed_at: None,
+            kept: 0,
+            accept: Default::default(),
         })
     }
 

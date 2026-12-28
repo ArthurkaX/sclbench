@@ -147,6 +147,13 @@ fn render_header(out: &mut String, data: &ReportData) {
 fn render_summary(out: &mut String, data: &ReportData) {
     out.push_str("<section id=\"summary\"><h2>Summary</h2>\n");
     render_project_card(out, &data.status, &data.programs);
+    render_accepted_card(
+        out,
+        &data.accepted,
+        &data.no_longer_valid,
+        data.accept_problem.as_deref(),
+    );
+    render_kept_card(out, &data.kept);
 
     for (idx, prog) in data.programs.iter().enumerate() {
         let status_prog = data.status.programs.iter().find(|p| p.id == prog.id);
@@ -172,6 +179,69 @@ fn render_summary(out: &mut String, data: &ReportData) {
         out.push_str("</div>\n");
     }
     out.push_str("</section>\n");
+}
+
+fn render_accepted_card(
+    out: &mut String,
+    accepted: &[sclbench_db::AcceptDecision],
+    no_longer_valid: &[sclbench_db::AcceptDecision],
+    problem: Option<&str>,
+) {
+    if accepted.is_empty() && no_longer_valid.is_empty() && problem.is_none() {
+        return;
+    }
+    out.push_str("<div class=\"card\">\n<h3>Accepted differences</h3>\n");
+    if let Some(problem) = problem {
+        out.push_str("<p class=\"muted\">decisions were not checked: ");
+        push_escaped(out, problem);
+        out.push_str("</p>\n</div>\n");
+        return;
+    }
+    if !accepted.is_empty() {
+        render_decisions_table(out, accepted);
+    }
+    if !no_longer_valid.is_empty() {
+        out.push_str("<h4>no longer valid</h4>\n");
+        render_decisions_table(out, no_longer_valid);
+    }
+    out.push_str("</div>\n");
+}
+
+/// The kept originals card: just the count and the block names.
+fn render_kept_card(out: &mut String, kept: &[sclbench_db::KeepDecision]) {
+    if kept.is_empty() {
+        return;
+    }
+    out.push_str("<div class=\"card\">\n<h3>Kept originals</h3>\n<p class=\"muted\">");
+    let _ = write!(
+        out,
+        "{} {} kept as the original: ",
+        kept.len(),
+        if kept.len() == 1 { "block" } else { "blocks" }
+    );
+    let names = kept
+        .iter()
+        .map(|keep| format!("{} {}", keep.folder, keep.block))
+        .collect::<Vec<_>>()
+        .join(", ");
+    push_escaped(out, &names);
+    out.push_str("</p>\n</div>\n");
+}
+
+fn render_decisions_table(out: &mut String, decisions: &[sclbench_db::AcceptDecision]) {
+    out.push_str("<table class=\"kv\"><thead><tr><th>Block</th><th>Who</th><th>When (UTC)</th><th>Reason</th></tr></thead><tbody>");
+    for decision in decisions {
+        out.push_str("<tr><td><span class=\"pill muted\">");
+        push_escaped(out, &decision.block);
+        out.push_str("</span></td><td>");
+        push_escaped(out, &decision.decided_by);
+        out.push_str("</td><td class=\"muted\">");
+        push_escaped(out, &decision.decided_at);
+        out.push_str("</td><td>");
+        push_escaped(out, &decision.reason);
+        out.push_str("</td></tr>");
+    }
+    out.push_str("</tbody></table>\n");
 }
 
 fn render_project_card(out: &mut String, status: &StatusReport, programs: &[ProgramReport]) {
@@ -720,6 +790,8 @@ mod tests {
                 rows: Vec::new(),
                 runs: Vec::new(),
                 names_changed_at: None,
+                accept: Default::default(),
+                kept: 0,
             },
             programs: vec![ProgramReport {
                 plc: String::new(),
@@ -745,6 +817,10 @@ mod tests {
                 }],
                 code,
             }],
+            accepted: Vec::new(),
+            no_longer_valid: Vec::new(),
+            accept_problem: None,
+            kept: Vec::new(),
             runs: vec![RecordedRun {
                 run: Run {
                     id: 1,
@@ -830,6 +906,31 @@ mod tests {
         let json = &doc[at..doc[at..].find("</script>").map(|e| at + e).expect("end")];
         assert!(!json.contains('<'), "{json}");
         assert!(json.contains("\\u003c!--"));
+    }
+
+    #[test]
+    fn accepted_differences_are_listed_with_who_when_and_reason() {
+        let mut data = tiny_data();
+        data.accepted.push(sclbench_db::AcceptDecision {
+            folder: "00000001".into(),
+            block: "FC100".into(),
+            original_hash: "a".into(),
+            new_hash: "b".into(),
+            hash_version: 1,
+            fields: "MC5CODE".into(),
+            original_code: "L 1".into(),
+            new_code: "L 2".into(),
+            detail: "differs MC5CODE".into(),
+            reason: "checked against the CPU".into(),
+            decided_by: "alice".into(),
+            decided_at: "2026-11-30T10:15:00Z".into(),
+        });
+        let doc = render(&data);
+        assert!(doc.contains("Accepted differences"));
+        assert!(doc.contains("FC100"));
+        assert!(doc.contains("alice"));
+        assert!(doc.contains("2026-11-30T10:15:00Z"));
+        assert!(doc.contains("checked against the CPU"));
     }
 
     #[test]

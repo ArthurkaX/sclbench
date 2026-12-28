@@ -33,6 +33,9 @@ similar = "2.7"
 # the model client of `name`: blocking, rustls for an https endpoint
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
+
 [[test]]
 name = "io"
 path = "tests/io/list.rs"

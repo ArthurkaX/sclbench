@@ -94,6 +94,7 @@ impl Project {
                 folder,
                 json,
                 diff,
+                ignore_missing_initials,
                 extract,
                 source,
                 out,
@@ -105,6 +106,7 @@ impl Project {
                     folder,
                     json,
                     diff,
+                    ignore_missing_initials,
                     extract,
                     source,
                     out,
@@ -353,6 +355,10 @@ enum ProjectCommand {
         /// its source in form where the compiled code is the same. Exit 1 when the normalized texts differ, as diff
         #[arg(long, value_name = "BLOCK", conflicts_with = "json")]
         diff: Option<String>,
+        /// With --diff, do not count source declaration initial values as a difference when
+        /// the block has none at all (never for a DB or UDT); off by default
+        #[arg(long, requires = "diff")]
+        ignore_missing_initials: bool,
         /// Write the exact lines of BLOCK in its AWL source to FILE; FILE must not exist. With
         /// --source NAME take BLOCK from that source (as `project sources` prints the name,
         /// compared case-insensitively as STEP 7 compares source names); refuse an unknown

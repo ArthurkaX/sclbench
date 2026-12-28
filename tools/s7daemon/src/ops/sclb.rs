@@ -30,7 +30,7 @@ pub(crate) mod library;
 use crate::ops::sclbench_exe::lay_out_original_of;
 use crate::ops::sclbench_exe::{Sclbench, why};
 use crate::sources::resolve_defined_blocks;
-use crate::sync::{BASE_REF, File, Key, SyncDir, is_source_key, is_symbols_key, split_key};
+use crate::sync::{File, Key, SyncDir, is_source_key, is_symbols_key, split_key};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,6 +43,35 @@ pub const KEPT: &str = "sclb-kept.tsv";
 const PARTS: &str = "sclb";
 /// The texts of the queued edits, under `.git/s7sync/`.
 const QUEUED: &str = "sclb-pending";
+
+#[cfg(test)]
+thread_local! {
+    static KILL_AT: std::cell::RefCell<Option<&'static str>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only: panic once at the named point (a simulated kill); its tests need a Unix fake sclbench.
+#[cfg(all(test, unix))]
+pub(crate) fn set_kill_at(point: Option<&'static str>) {
+    KILL_AT.with(|k| *k.borrow_mut() = point);
+}
+
+#[cfg(test)]
+pub(crate) fn kill_at(point: &str) {
+    let hit = KILL_AT.with(|k| {
+        let mut at = k.borrow_mut();
+        if *at == Some(point) {
+            at.take();
+            true
+        } else {
+            false
+        }
+    });
+    assert!(!hit, "killed at {point}");
+}
+
+#[cfg(not(test))]
+pub(crate) fn kill_at(_: &str) {}
 
 /// One block of an item and the text that is its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +248,10 @@ impl Link {
     /// The block folder of the program `program`, read from the project's files; none when the
     /// project is unknown or its files do not name one for this program (then sclbench refuses
     /// as before: no guessed folder).
+    fn file(&self) -> &Path {
+        &self.sclb
+    }
+
     fn folder_for(&self, program: &crate::desktop::selection::ProgramRef) -> Option<String> {
         crate::s7p_read::program_folder(self.project.as_deref()?, Some(program))
     }
@@ -327,6 +360,98 @@ impl Link {
             Kept::Refused(line.strip_prefix("error: ").unwrap_or(&line).to_string())
         }
     }
+}
+
+/// One block the linked `.sclb` keeps as the original.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeepRow {
+    pub folder: String,
+    pub block: String,
+}
+
+/// What the linked `.sclb` says it keeps as originals, or why it could not be asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedKeeps {
+    pub sclb: String,
+    pub blocks: Vec<KeepRow>,
+    pub why_not: Option<String>,
+}
+
+impl LinkedKeeps {
+    /// The refusal before a take of `block` whose original is kept, naming the `.sclb`.
+    pub fn refusal(&self, folder: Option<&str>, block: &str) -> Option<String> {
+        let kept = self.blocks.iter().find(|k| {
+            k.block.eq_ignore_ascii_case(block)
+                && folder.is_none_or(|f| k.folder.eq_ignore_ascii_case(f))
+        })?;
+        Some(format!(
+            "{} is kept as the original in {}: use the restored source again (withdraw) first",
+            kept.block, self.sclb
+        ))
+    }
+
+    /// A confirmation line when a linked `.sclb` could not be asked whether it keeps `block`.
+    pub fn unknown_warning(&self, block: &str) -> Option<String> {
+        self.why_not.as_ref().map(|why| {
+            format!(
+                "{block}: could not ask {} whether its original is kept ({why}); not checked",
+                self.sclb
+            )
+        })
+    }
+}
+
+/// Asks the `.sclb` linked to `sync` for its kept originals (`keep-original list --json`).
+/// `None` when the folder is not linked; `why_not` says why a linked `.sclb` could not answer.
+pub fn linked_keeps(sync: &SyncDir) -> Option<LinkedKeeps> {
+    let link = Link::of(sync)?;
+    let name = link.name();
+    let unknown = |why: String| LinkedKeeps {
+        sclb: name.clone(),
+        blocks: Vec::new(),
+        why_not: Some(why),
+    };
+    if let Some(why) = link.why_not() {
+        return Some(unknown(why.to_string()));
+    }
+    let args = vec![
+        "keep-original".to_string(),
+        "list".to_string(),
+        link.file().display().to_string(),
+        "--json".into(),
+    ];
+    let ran = match link.run(&args) {
+        Ok(ran) => ran,
+        Err(e) => return Some(unknown(e)),
+    };
+    if ran.code != Some(0) {
+        return Some(unknown(why(&ran, "keep-original list")));
+    }
+    let Ok(v) = serde_json::from_str::<Value>(ran.stdout.trim()) else {
+        return Some(unknown(format!(
+            "sclbench keep-original list gave unreadable JSON: {}",
+            ran.stdout.trim()
+        )));
+    };
+    let Some(list) = v["blocks"].as_array() else {
+        return Some(unknown(
+            "sclbench keep-original list gave no blocks list".into(),
+        ));
+    };
+    let blocks = list
+        .iter()
+        .filter_map(|row| {
+            Some(KeepRow {
+                folder: row["folder"].as_str()?.to_string(),
+                block: row["block"].as_str()?.to_string(),
+            })
+        })
+        .collect();
+    Some(LinkedKeeps {
+        sclb: name,
+        blocks,
+        why_not: None,
+    })
 }
 
 /// Why sclbench cannot be asked about `sclb` now.
@@ -496,6 +621,13 @@ fn file_name(path: &Path) -> String {
     )
 }
 
+/// One edit put in the queue before the base moved, still to be recorded or left for
+/// `R Record edits in sclbench`.
+struct StagedEdit {
+    queued: Queued,
+    part: Part,
+}
+
 /// The run's edits: asked about before the writes, recorded after the base moved.
 pub struct Edits {
     link: Option<Link>,
@@ -508,6 +640,8 @@ pub struct Edits {
     notes: BTreeMap<Key, Vec<String>>,
     /// The parts of items written, in their order.
     done: Vec<(Key, Part, Origin)>,
+    /// The queue entries this run put in before moving the base.
+    queued: Vec<StagedEdit>,
 }
 
 impl Edits {
@@ -539,6 +673,7 @@ impl Edits {
             needs: BTreeMap::new(),
             notes: BTreeMap::new(),
             done: Vec::new(),
+            queued: Vec::new(),
         }
     }
 
@@ -713,6 +848,43 @@ impl Edits {
         base: Option<&File>,
         symbols: &BTreeMap<String, String>,
     ) {
+        self.from_step7_block(k, step7, base, symbols, None);
+    }
+
+    /// [`Edits::from_step7`] limited to one block when a take updates only that block in a
+    /// source of several blocks: no edit of another block is recorded from this take.
+    pub fn from_step7_block(
+        &mut self,
+        k: &str,
+        step7: Option<&File>,
+        base: Option<&File>,
+        symbols: &BTreeMap<String, String>,
+        only_block: Option<&str>,
+    ) {
+        let only = only_block.map(|b| vec![b.to_string()]);
+        self.step7_limited(k, step7, base, symbols, only.as_deref());
+    }
+
+    /// [`Edits::from_step7`] limited to the members a group update replaced.
+    pub fn record_step7_blocks(
+        &mut self,
+        k: &str,
+        step7: Option<&File>,
+        base: Option<&File>,
+        symbols: &BTreeMap<String, String>,
+        only_blocks: &[String],
+    ) {
+        self.step7_limited(k, step7, base, symbols, Some(only_blocks));
+    }
+
+    fn step7_limited(
+        &mut self,
+        k: &str,
+        step7: Option<&File>,
+        base: Option<&File>,
+        symbols: &BTreeMap<String, String>,
+        only: Option<&[String]>,
+    ) {
         if !self.keep {
             return;
         }
@@ -720,8 +892,70 @@ impl Edits {
             return;
         };
         for part in changed_parts(k, &s.text, base.map(|b| b.text.as_str()), symbols) {
+            if only.is_some_and(|list| !list.iter().any(|b| part.block.eq_ignore_ascii_case(b))) {
+                continue;
+            }
             self.done.push((k.to_string(), part, Origin::Step7));
         }
+    }
+
+    /// Puts every part written this run into the queue of the linked `.sclb` BEFORE the base
+    /// moves: a kill between the base and recording loses nothing. If the queue cannot be
+    /// written, the caller stops and the base is left unmoved.
+    pub fn queue_before_base(&mut self, sync: &SyncDir, base: &str) -> Result<(), String> {
+        if !self.keep {
+            return Ok(());
+        }
+        let Some(link) = &self.link else {
+            return Ok(());
+        };
+        if self.done.is_empty() {
+            return Ok(());
+        }
+        let name = link.name();
+        let cannot =
+            |e: String| format!("could not queue edits for {name}: {e}; the base was not moved");
+        let mut queue = read_queue_checked(&sync.root).map_err(&cannot)?;
+        let dir = sync.scratch(QUEUED);
+        std::fs::create_dir_all(&dir).map_err(|e| cannot(format!("{}: {e}", dir.display())))?;
+        let done = std::mem::take(&mut self.done);
+        let mut written = Vec::new();
+        let mut staged = Vec::with_capacity(done.len());
+        for (k, part, from) in done {
+            let file = format!(
+                "{}-{}.{}",
+                crate::util::unique(),
+                part.block,
+                extension(&part)
+            );
+            let path = dir.join(&file);
+            if let Err(e) = std::fs::write(&path, crate::blocks::to_crlf(&part.text)) {
+                for p in &written {
+                    let _ = std::fs::remove_file(p);
+                }
+                return Err(cannot(format!("{}: {e}", path.display())));
+            }
+            written.push(path);
+            let queued = Queued {
+                at: crate::util::stamp(),
+                sclb: link.file().display().to_string(),
+                key: k,
+                block: part.block.clone(),
+                file,
+                note: from.note(base),
+            };
+            queue.push(queued.clone());
+            staged.push(StagedEdit { queued, part });
+        }
+        if let Err(e) = write_queue(&sync.root, &queue) {
+            for p in &written {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(cannot(e));
+        }
+        self.queued = staged;
+        kill_at("after queue");
+        Ok(())
     }
 
     /// After the base moved: each part written kept in the `.sclb` (or queued), said in its
@@ -734,63 +968,112 @@ impl Edits {
         for (k, notes) in &self.notes {
             append(r, k, &notes.join("; "));
         }
-        if self.done.is_empty() {
+        if self.queued.is_empty() {
             return;
         }
-        let base = sync
-            .git
-            .resolve(BASE_REF)
-            .map(|c| c.chars().take(10).collect::<String>())
-            .unwrap_or_else(|| "no base".into());
-        // edits waiting for this `.sclb` go first: a new one is queued behind them
-        let behind = (read_queue(&sync.root).iter())
-            .any(|q| Path::new(&q.sclb) == link.sclb)
-            .then(|| "edits before it wait in the queue".to_string());
-        let mut queued = 0;
-        for (k, part, from) in self.done {
-            let note = from.note(&base);
-            let folder = link.folder_of_key(&k);
-            let said = match link.why_not().or(behind.as_deref()) {
-                Some(why) => Err(why.to_string()),
-                None => match write_part(sync, &part) {
+        let mut queue = match read_queue_checked(&sync.root) {
+            Ok(q) => q,
+            Err(e) => {
+                r.problems.push(e);
+                return;
+            }
+        };
+        let mut left = 0;
+        let mut stuck: BTreeMap<String, String> = BTreeMap::new();
+        let total = self.queued.len();
+        for (n, staged) in self.queued.into_iter().enumerate() {
+            let mine = staged.queued;
+            let Some(index) = queue.iter().position(|q| {
+                q.file == mine.file
+                    && q.key == mine.key
+                    && q.block == mine.block
+                    && q.sclb == mine.sclb
+            }) else {
+                continue;
+            };
+            let folder = link.folder_of_key(&mine.key);
+            let behind = queue[..index].iter().any(|q| q.sclb == mine.sclb);
+            let why_prior = link
+                .why_not()
+                .map(str::to_string)
+                .or_else(|| stuck.get(&mine.sclb).cloned())
+                .or_else(|| behind.then(|| "edits before it wait in the queue".to_string()));
+            let queued_file = sync.scratch(QUEUED).join(&mine.file);
+            let kept = match why_prior {
+                Some(why) => Err(why),
+                None => match write_part(sync, &staged.part) {
                     Err(e) => Err(e),
-                    Ok(file) => match link.keep(folder.as_deref(), &part.block, &file, &note) {
-                        Kept::Unreachable(why) => Err(why),
-                        kept => Ok(kept),
-                    },
+                    Ok(file) => Ok(link.keep(folder.as_deref(), &mine.block, &file, &mine.note)),
                 },
             };
-            let line = match said {
+            let line = match kept {
                 Ok(Kept::Edit(id)) => {
-                    log_kept(sync, &link.sclb, &part.block, &id, &note);
-                    format!("kept as edit {id} of {} in {}", part.block, link.name())
-                }
-                Ok(Kept::Nothing(why)) => format!("{} in {}: {why}", part.block, link.name()),
-                Ok(Kept::Refused(why)) => {
-                    let line = format!("{} not kept in {}: {why}", part.block, link.name());
-                    r.problems.push(format!("{k}: {line}"));
+                    log_kept(sync, &link.sclb, &mine.block, &id, &mine.note);
+                    let line = format!("kept as edit {id} of {} in {}", mine.block, link.name());
+                    kill_at("after recorded");
+                    if !take_out(sync, &mut queue, index, &queued_file, r) {
+                        left += 1;
+                    }
                     line
                 }
-                Ok(Kept::Unreachable(_)) => unreachable!("taken as Err above"),
-                Err(why) => match enqueue(sync, &link.sclb, &k, &part, &note) {
-                    Ok(()) => {
-                        queued += 1;
-                        format!("{} queued for {}: {why}", part.block, link.name())
+                Ok(Kept::Nothing(why)) => {
+                    let line = format!("{} in {}: {why}", mine.block, link.name());
+                    if !take_out(sync, &mut queue, index, &queued_file, r) {
+                        left += 1;
                     }
-                    Err(e) => {
-                        r.problems.push(format!("{k}: {} lost: {e}", part.block));
-                        format!("{} not queued: {e}", part.block)
+                    line
+                }
+                Ok(Kept::Refused(why)) => {
+                    let line = format!("{} not kept in {}: {why}", mine.block, link.name());
+                    r.problems.push(format!("{}: {line}", mine.key));
+                    if !take_out(sync, &mut queue, index, &queued_file, r) {
+                        left += 1;
                     }
-                },
+                    line
+                }
+                Ok(Kept::Unreachable(_)) => unreachable!("taken as Err below"),
+                Err(why) => {
+                    left += 1;
+                    stuck
+                        .entry(mine.sclb.clone())
+                        .or_insert_with(|| why.clone());
+                    format!("{} queued for {}: {why}", mine.block, link.name())
+                }
             };
-            append(r, &k, &line);
+            append(r, &mine.key, &line);
+            if n + 1 < total {
+                kill_at("between records");
+            }
         }
-        if queued > 0 {
+        if left > 0 {
             let n = pending(&sync.root);
             r.problems.push(format!(
                 "sclbench: {n} edit(s) not recorded in {}: R Record edits in sclbench, once it is reachable",
                 link.name()
             ));
+        }
+    }
+}
+
+/// Takes one queue entry out once sclbench has it (or refused it); on a queue write failure
+/// it stays for the next run, where an already recorded equal text keeps nothing.
+fn take_out(
+    sync: &SyncDir,
+    queue: &mut Vec<Queued>,
+    index: usize,
+    file: &Path,
+    r: &mut Report,
+) -> bool {
+    let entry = queue.remove(index);
+    match write_queue(&sync.root, queue) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(file);
+            true
+        }
+        Err(e) => {
+            queue.insert(index, entry);
+            r.problems.push(format!("queue could not be updated: {e}"));
+            false
         }
     }
 }
@@ -876,12 +1159,18 @@ fn queue_file(root: &Path) -> PathBuf {
     root.join(".git").join("s7sync").join(PENDING)
 }
 
+fn read_queue_checked(root: &Path) -> Result<Vec<Queued>, String> {
+    let path = queue_file(root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    Ok(text.lines().filter_map(Queued::parse).collect())
+}
+
 fn read_queue(root: &Path) -> Vec<Queued> {
-    std::fs::read_to_string(queue_file(root))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(Queued::parse)
-        .collect()
+    read_queue_checked(root).unwrap_or_default()
 }
 
 fn write_queue(root: &Path, queue: &[Queued]) -> Result<(), String> {
@@ -901,31 +1190,6 @@ fn write_queue(root: &Path, queue: &[Queued]) -> Result<(), String> {
 /// How many edits wait in the queue of the sync folder `root`.
 pub fn pending(root: &Path) -> usize {
     read_queue(root).len()
-}
-
-/// The part's text kept beside the queue, and its line appended.
-fn enqueue(sync: &SyncDir, sclb: &Path, k: &str, part: &Part, note: &str) -> Result<(), String> {
-    let dir = sync.scratch(QUEUED);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = format!(
-        "{}-{}.{}",
-        crate::util::unique(),
-        part.block,
-        extension(part)
-    );
-    let file = dir.join(&name);
-    std::fs::write(&file, crate::blocks::to_crlf(&part.text))
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut queue = read_queue(&sync.root);
-    queue.push(Queued {
-        at: crate::util::stamp(),
-        sclb: sclb.display().to_string(),
-        key: k.to_string(),
-        block: part.block.clone(),
-        file: name,
-        note: note.to_string(),
-    });
-    write_queue(&sync.root, &queue)
 }
 
 /// A kept edit appended to the folder's record (`at, sclb, block, edit, note`).

@@ -42,6 +42,9 @@ use workbench::BlockKey;
 use workbench::shell::Shell;
 
 fn main() {
+    if let Some(warning) = sclbench_cli::sysif::prepare().startup_warning() {
+        eprintln!("{warning}");
+    }
     let launch = match daemon::gate::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
         Err(why) => {

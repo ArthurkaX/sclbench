@@ -71,6 +71,7 @@ impl Workbench {
                 report.names_changed_at.as_deref(),
                 &self.build_dir(cx),
             );
+            facts.accept = report.accept.clone();
         }
         facts
     }
@@ -218,6 +219,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.keep_active(cx) {
+            self.guide.message = Some("keeping the original goes on: wait for its end".into());
+            return cx.notify();
+        }
         if let Some(why) = self.busy().filter(|_| self.guide.job.is_some()) {
             self.guide.message = Some(format!("{why}: wait for it or cancel it"));
             return cx.notify();

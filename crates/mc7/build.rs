@@ -1,14 +1,15 @@
-//! `src/sysif.txt` (the Standard Library's SFC and SFB interfaces, written by
-//! `tools/gen_sysif.py` from a STEP 7 installation) is not in the repository:
-//! where it is missing the table is empty, and stubs of system blocks keep the
-//! positional names STEP 7's own STL prints (`IN0`, `OUT5`). A build without
-//! it warns; `SCLBENCH_REQUIRE_SYSIF=1` refuses the empty table for gates and
-//! acceptance runs.
+//! `src/sysif.txt` (the Standard Library's SFC and SFB interfaces) is not in
+//! the repository: where it is missing this build embeds no table, and
+//! sclbench loads a kept table from the user's cache (or makes one from
+//! STEP 7's Standard Library on Windows); without any, stubs of system blocks
+//! keep the positional names STEP 7's own STL prints (`IN0`, `OUT5`). A build
+//! without it warns; `SCLBENCH_REQUIRE_SYSIF=1` refuses the empty embedded
+//! table for gates and acceptance runs.
 
 use std::io::ErrorKind;
 use std::{env, fs, path::Path};
 
-const MISSING: &str = "crates/mc7/src/sysif.txt is missing, so the Standard Library interface table is empty and SFC/SFB stubs keep positional names; generate it with `python3 -I tools/gen_sysif.py BIN STDLIB crates/mc7/src/sysif.txt` or copy it from the main checkout";
+const MISSING: &str = "crates/mc7/src/sysif.txt is missing, so this build embeds no Standard Library interface table; sclbench uses the kept table in the user's cache, or makes one from STEP 7's Standard Library on Windows; without one SFC/SFB stubs keep positional names; run `sclbench sysif build STDLIB` or copy crates/mc7/src/sysif.txt from the main checkout";
 
 fn main() {
     let source = Path::new("src/sysif.txt");

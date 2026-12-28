@@ -237,7 +237,6 @@ pub const QUIET: Duration = Duration::from_secs(20);
 impl Choice {
     /// The project there when a rule found one, else the new copy.
     pub fn plan(&self) -> Plan {
-        let original = self.copy.original.clone();
         match &self.there {
             Some(t) => Plan {
                 target: Target::Path {
@@ -251,19 +250,24 @@ impl Choice {
                     How::Changes { base } => Some(base.clone()),
                     How::UserCopy => None,
                 },
-                original,
+                original: self.copy.original.clone(),
                 shown: t.path.clone(),
             },
-            None => Plan {
-                target: Target::Copy {
-                    copy_to: self.copy.copy_to.display().to_string(),
-                    name: self.copy.name.clone(),
-                },
-                order: "order.txt",
-                base: None,
-                original,
-                shown: self.copy.copy_to.display().to_string(),
+            None => self.new_copy_plan(),
+        }
+    }
+
+    /// The new copy, even when a rule found a project there: the choice "make a new copy instead".
+    pub fn new_copy_plan(&self) -> Plan {
+        Plan {
+            target: Target::Copy {
+                copy_to: self.copy.copy_to.display().to_string(),
+                name: self.copy.name.clone(),
             },
+            order: "order.txt",
+            base: None,
+            original: self.copy.original.clone(),
+            shown: self.copy.copy_to.display().to_string(),
         }
     }
 }
@@ -320,7 +324,7 @@ pub fn blocked(seen: Option<&Seen>, has_daemon: bool, card: &Card) -> Option<Blo
     match seen {
         None => why("looking for s7daemon…".into(), false),
         Some(Seen::NotRunning { can_start }) => why(
-            "s7daemon does not run in this session: start it, then open the original in SIMATIC Manager".into(),
+            "s7daemon does not run in this session: start it; SIMATIC Manager need only run, opening the original is not needed (the project file keeps it)".into(),
             *can_start,
         ),
         Some(Seen::Failed(e)) => why(format!("s7daemon does not answer: {e}"), false),
@@ -329,7 +333,7 @@ pub fn blocked(seen: Option<&Seen>, has_daemon: bool, card: &Card) -> Option<Blo
             false,
         ),
         Some(Seen::Up { projects, .. }) if !projects.manager => why(
-            "SIMATIC Manager is not running: start STEP 7 and open the original".into(),
+            "SIMATIC Manager is not running: start STEP 7; opening the original is not needed (the project file keeps it)".into(),
             false,
         ),
         Some(Seen::Up { projects, .. }) => projects
@@ -508,13 +512,13 @@ pub enum Card {
 }
 
 impl Card {
-    /// The daemon took the write as `run`.
-    pub fn accepted(&mut self, run: String) {
+    /// The daemon took the write as `run`; whether the card was asking for it.
+    pub fn accepted(&mut self, run: String) -> bool {
         let (copy, log, plan) = match self {
             Card::Asking {
                 copy, log, plan, ..
             } => (copy.clone(), log.clone(), *plan),
-            _ => (String::new(), String::new(), &[][..]),
+            _ => return false,
         };
         let now = Instant::now();
         *self = Card::Running(Running {
@@ -531,10 +535,24 @@ impl Card {
             steps: Vec::new(),
             cancel: None,
         });
+        true
     }
 
     /// One event of the daemon; one of another run is not this card's. Whether it changed.
     pub fn take(&mut self, event: &Event) -> bool {
+        let lost_run = match self {
+            Card::Lost { run, .. } => Some(run.clone()),
+            _ => None,
+        };
+        if let Some(lost) = lost_run {
+            if let Event::Done(Finished { run, report }) = event
+                && *run == lost
+            {
+                *self = Card::Done(Written::of(report));
+                return true;
+            }
+            return false;
+        }
         let Card::Running(r) = self else {
             return false;
         };
@@ -562,11 +580,19 @@ impl Card {
         true
     }
 
-    /// What the watcher saw: a daemon gone during the write leaves the copy half written.
-    pub fn seen(&mut self, seen: &Seen) -> bool {
-        let gone = matches!(seen, Seen::NotRunning { .. } | Seen::Failed(_));
+    /// The accepted run this card follows, if any.
+    pub fn running_run(&self) -> Option<&str> {
         match self {
-            Card::Running(r) if gone => {
+            Card::Running(r) => Some(r.run.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The fresh probes of an accepted run saw the daemon no longer running it: the copy may be
+    /// half written and the run's `Done` was not seen. A `Done` arriving later still sets its end.
+    pub fn lost(&mut self, run: &str) -> bool {
+        match self {
+            Card::Running(r) if r.run == run => {
                 *self = Card::Lost {
                     run: r.run.clone(),
                     copy: r.copy.clone(),

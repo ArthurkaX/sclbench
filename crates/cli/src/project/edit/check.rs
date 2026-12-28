@@ -9,8 +9,8 @@
 use super::{Ask, Judged, file_text, judge, lines_changed};
 use crate::exit::Failure;
 use crate::project::build::{GenerateOrder, Generated, Session, Stale};
-use crate::project::core::layout::layout_equal_text;
 use sclbench_db::Store;
+use sclbench_mc7::layout::layout_equal_text;
 use sclbench_s7p::BlockType;
 use std::path::Path;
 
@@ -23,6 +23,8 @@ enum Refused {
     Source,
     /// It leaves copied blocks compiled against what it changes.
     Stale,
+    /// The block's original is kept; the keep must be withdrawn first.
+    Kept,
 }
 
 impl Refused {
@@ -31,6 +33,7 @@ impl Refused {
             Refused::Block => "block",
             Refused::Source => "source",
             Refused::Stale => "stale",
+            Refused::Kept => "kept",
         }
     }
 }
@@ -94,6 +97,11 @@ fn outcome(
         changed: None,
         note: None,
     };
+    if let Some((folder, why)) = super::kept_refusal_for(path, store, block, ask.folder)? {
+        outcome.folder = Some(folder);
+        outcome.refused = Some((Refused::Kept, why));
+        return Ok(outcome);
+    }
     let mut session = super::open_session(path, ask)?;
     let generated: Result<Generated, Failure> =
         super::generated_in(path, store, ask, block, &mut session);

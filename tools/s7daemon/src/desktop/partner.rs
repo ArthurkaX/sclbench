@@ -120,6 +120,7 @@ pub fn projects(
         what: what.clone(),
         line: busy.running_line().unwrap_or_default(),
         seconds: busy.running_s,
+        run: busy.running_id.clone(),
     });
     link::Projects {
         manager: manager_open,

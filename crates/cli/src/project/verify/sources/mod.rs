@@ -29,6 +29,7 @@ pub struct Options {
     pub folder: Option<String>,
     pub json: bool,
     pub diff: Option<String>,
+    pub ignore_missing_initials: bool,
     pub extract: Option<String>,
     pub source: Option<String>,
     pub out: Option<std::path::PathBuf>,
@@ -64,7 +65,7 @@ pub fn run(project: &Path, opts: &Options) -> Result<(), Failure> {
         return extract::run(&proj, project, &folder, block, out, opts);
     }
     if let Some(block) = &opts.diff {
-        return diff::run(project, &proj, &folder, block);
+        return diff::run(project, &proj, &folder, block, opts.ignore_missing_initials);
     }
     let sources = facts::sources_of(&proj, &folder, opts.zone)?;
     let blocks: BTreeMap<String, BlockFacts> = (blocks_in(&proj, Some(&folder))?.iter())

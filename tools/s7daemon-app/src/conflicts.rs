@@ -220,8 +220,8 @@ impl ConflictView {
             .bg(c(BAR))
             .border_b_1()
             .border_color(c(RULE))
-            .child(all("all-disk", "All to disk", "⇧D", Choice::Disk))
-            .child(all("all-step7", "All to STEP 7", "⇧S", Choice::Step7))
+            .child(all("all-disk", "Disk wins all", "⇧D", Choice::Disk))
+            .child(all("all-step7", "STEP 7 wins all", "⇧S", Choice::Step7))
             .child(all("all-skip", "Skip all", "⇧K", Choice::Skip))
             .child(
                 div()

@@ -180,6 +180,9 @@ pub fn build(path: &Path, ask: &Ask<'_>) -> Result<Done, Failure> {
         mut lifted,
     } = prepare(path, ask.folder, ask.proposed, ask.stl_sources)?;
     let edits = stored_edits(path)?;
+    let keeps = stored_keeps(path)?;
+    refuse_both(path, &edits, &keeps)?;
+    verify_keeps(path, &project, &keeps)?;
     let mut files = BTreeMap::new();
     // proposals today's name checks refuse are not applied: said once each
     for line in &project.refused {
@@ -190,7 +193,13 @@ pub fn build(path: &Path, ask: &Ask<'_>) -> Result<Done, Failure> {
     let mut stale = Vec::new();
     let mut call_refusals = Vec::new();
     let no_edits = Edits::new();
+    let mut kept_paths = BTreeSet::new();
     for (plc, program) in chosen(&project, ask.folder)? {
+        let program_keeps: BTreeSet<String> = keeps
+            .get(program.id())
+            .map(|decisions| decisions.keys().cloned().collect())
+            .unwrap_or_default();
+        kept_paths.extend(program_keeps.iter().map(|block| format!("{plc}/{block}")));
         let built = build_with_feedback_lifted(
             program,
             edits.get(program.id()).unwrap_or(&no_edits),
@@ -198,6 +207,7 @@ pub fn build(path: &Path, ask: &Ask<'_>) -> Result<Done, Failure> {
             &feedback,
             lifted.remove(program.id()),
             None,
+            &program_keeps,
         );
         for (block, count) in dropped.get(program.id()).into_iter().flatten() {
             report.push(format!(
@@ -224,7 +234,14 @@ pub fn build(path: &Path, ask: &Ask<'_>) -> Result<Done, Failure> {
         return Err(Failure::input(stale_refusal(&stale)));
     }
     write_files(&dir, &previous, &files)?;
-    write_record(&dir, path, ask.proposed, ask.stl_sources, &files)?;
+    write_record(
+        &dir,
+        path,
+        ask.proposed,
+        ask.stl_sources,
+        &files,
+        &kept_paths,
+    )?;
     Ok(Done {
         args: run_args(ask, &dir),
         store: crate::project::is_store(path).then(|| path.clone()),
@@ -311,6 +328,53 @@ fn stored_edits(path: &Path) -> Result<BTreeMap<String, Edits>, Failure> {
         (by_folder.entry(edit.folder.clone()).or_default()).insert(edit.block.clone(), edit);
     }
     Ok(by_folder)
+}
+
+/// A store made before the keep/edit refusals held by the database can hold both an edit in
+/// force and a kept original of a block. A build stops there, naming both ways out.
+fn refuse_both(
+    path: &Path,
+    edits: &BTreeMap<String, Edits>,
+    keeps: &BTreeMap<String, BTreeMap<String, sclbench_db::KeepDecision>>,
+) -> Result<(), Failure> {
+    let mut lines = Vec::new();
+    for (folder, folder_edits) in edits {
+        let Some(folder_keeps) = keeps
+            .iter()
+            .find_map(|(f, k)| f.eq_ignore_ascii_case(folder).then_some(k))
+        else {
+            continue;
+        };
+        for (block, edit) in folder_edits {
+            if edit.text.is_none() {
+                continue;
+            }
+            let Some(kept) = folder_keeps
+                .iter()
+                .find(|(b, _)| b.eq_ignore_ascii_case(block))
+                .map(|(_, d)| d)
+            else {
+                continue;
+            };
+            lines.push(format!(
+                "  {}: take the edit back with `sclbench edit {} {} --revert` or withdraw the keep \
+                 with `sclbench keep-original {} {} --withdraw`",
+                kept.block,
+                path.display(),
+                kept.block,
+                path.display(),
+                kept.block
+            ));
+        }
+    }
+    if lines.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::input(format!(
+        "build stopped, nothing written: this project holds both an edit in force and a kept \
+         original of a block (an older sclbench allowed it):\n{}",
+        lines.join("\n")
+    )))
 }
 
 /// The project as a build reads it, its programs made ready for sources.
@@ -501,6 +565,76 @@ fn chosen<'p>(
     }
 }
 
+/// Blocks whose original the user keeps, by block folder and block.
+fn stored_keeps(
+    path: &Path,
+) -> Result<BTreeMap<String, BTreeMap<String, sclbench_db::KeepDecision>>, Failure> {
+    if !crate::project::is_store(path) {
+        return Ok(BTreeMap::new());
+    }
+    let store = sclbench_db::Store::open(path).map_err(|e| Failure::input(e.to_string()))?;
+    let mut out: BTreeMap<String, BTreeMap<String, sclbench_db::KeepDecision>> = BTreeMap::new();
+    for decision in store
+        .keep_decisions()
+        .map_err(|e| Failure::input(e.to_string()))?
+    {
+        out.entry(decision.folder.clone())
+            .or_default()
+            .insert(decision.block.clone(), decision);
+    }
+    Ok(out)
+}
+
+/// Stops the build when a kept block's original in the `.sclb` no longer
+/// has the hash stored with the keep, or the hash rule version changed.
+fn verify_keeps(
+    path: &Path,
+    project: &crate::project::view::ProjectView,
+    keeps: &BTreeMap<String, BTreeMap<String, sclbench_db::KeepDecision>>,
+) -> Result<(), Failure> {
+    for (folder, decisions) in keeps {
+        let program = project
+            .programs
+            .iter()
+            .find(|program| program.is_folder(folder))
+            .ok_or_else(|| {
+                Failure::input(format!(
+                    "build stopped, nothing written: kept block folder {folder} is not in the project"
+                ))
+            })?;
+        for (block, decision) in decisions {
+            let now = program
+                .block(block)
+                .map(crate::project::verify::accept::content_hash);
+            let Some(now) = now else {
+                return Err(Failure::input(format!(
+                    "build stopped, nothing written: {block} is kept but its original is no longer \
+                     in the .sclb"
+                )));
+            };
+            if decision.hash_version != crate::project::verify::accept::HASH_VERSION {
+                return Err(Failure::input(format!(
+                    "build stopped, nothing written: {block} was kept with another hash version \
+                     ({}); keep it again with `sclbench keep-original {} {block}`",
+                    decision.hash_version,
+                    path.display()
+                )));
+            }
+            if now != decision.content_hash {
+                return Err(Failure::input(format!(
+                    "build stopped, nothing written: {block}'s original no longer matches the hash \
+                     you kept (kept {}, now {}); keep it again or withdraw the keep with \
+                     `sclbench keep-original {} {block} --withdraw`",
+                    decision.content_hash,
+                    now,
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A program's folder of the build, and what went into it.
 #[derive(Default)]
 struct Built {
@@ -522,6 +656,8 @@ struct Built {
     copied: usize,
     /// The SCL blocks the lifter refuses, copied instead.
     refused: Vec<String>,
+    /// Blocks whose original the user keeps: copied, or generated when SCL names them.
+    kept: BTreeSet<String>,
     /// Why each copied block is copied, by block name: the reason that
     /// decided it (one per block).
     copy_reasons: BTreeMap<String, CopyReason>,
@@ -925,13 +1061,22 @@ impl Built {
                 cycle.block, cycle.names
             )
         }));
-        lines.extend(self.regenerated.iter().map(|block| {
-            format!(
-                "generate\t{plc}\t{block} is copied without its declaration, which the SCL \
-                 naming it needs: compiled from STEP 7's generated source first, the original \
-                 put back after"
-            )
-        }));
+        lines.extend(
+            self.regenerated
+                .iter()
+                .map(|block| match self.kept.contains(block) {
+                    true => format!(
+                        "generate\t{plc}\t{block} is kept as the original and the SCL naming it \
+                     needs it declared: compiled from STEP 7's generated source first, the \
+                     original put back after (original kept by you)"
+                    ),
+                    false => format!(
+                        "generate\t{plc}\t{block} is copied without its declaration, which the SCL \
+                     naming it needs: compiled from STEP 7's generated source first, the original \
+                     put back after"
+                    ),
+                }),
+        );
         lines.extend(self.library.iter().map(|block| {
             format!(
                 "library\t{plc}\t{block} is named by a source and not in the program, or held \
@@ -1010,6 +1155,8 @@ struct Given<'a> {
     stl_sources: bool,
     /// What the ledger says of their last results.
     feedback: &'a Feedback,
+    /// Blocks whose original the user keeps.
+    keeps: &'a BTreeSet<String>,
     /// The one selection of this build.
     selection: &'a super::stl::Selection<'a>,
     /// Each STL source rendered once for this build, by block name.
@@ -1064,6 +1211,25 @@ fn build_with(program: &ProgramView, edits: &Edits, stl_sources: bool) -> Built 
     build_with_feedback(program, edits, stl_sources, &Feedback::default())
 }
 
+/// [`build_with`] with blocks whose original the user keeps.
+#[cfg(test)]
+fn build_with_keeps(
+    program: &ProgramView,
+    edits: &Edits,
+    stl_sources: bool,
+    keeps: &BTreeSet<String>,
+) -> Built {
+    build_with_feedback_lifted(
+        program,
+        edits,
+        stl_sources,
+        &Feedback::default(),
+        None,
+        None,
+        keeps,
+    )
+}
+
 /// [`build_with`] with the run ledger's results for the STL sources.
 #[cfg(test)]
 fn build_with_feedback(
@@ -1072,7 +1238,8 @@ fn build_with_feedback(
     stl_sources: bool,
     feedback: &Feedback,
 ) -> Built {
-    build_with_feedback_lifted(program, edits, stl_sources, feedback, None, None)
+    let keeps = BTreeSet::new();
+    build_with_feedback_lifted(program, edits, stl_sources, feedback, None, None, &keeps)
 }
 
 /// [`build_with`] with the lifted blocks its preparation read and the source
@@ -1084,6 +1251,7 @@ fn build_with_prepared(
     prepared: crate::project::view::PreparedLifted,
     texts: &mut Option<TextCache>,
 ) -> Built {
+    let keeps = BTreeSet::new();
     build_with_feedback_lifted(
         program,
         edits,
@@ -1091,6 +1259,7 @@ fn build_with_prepared(
         &Feedback::default(),
         Some(prepared),
         Some(texts),
+        &keeps,
     )
 }
 
@@ -1106,6 +1275,7 @@ fn build_with_feedback_lifted(
     feedback: &Feedback,
     prepared: Option<crate::project::view::PreparedLifted>,
     texts_cache: Option<&mut Option<TextCache>>,
+    keeps: &BTreeSet<String>,
 ) -> Built {
     let selection = program.selection();
     let mut facts = match prepared {
@@ -1149,6 +1319,7 @@ fn build_with_feedback_lifted(
         program,
         facts: &facts,
         edits,
+        keeps,
         lifted: &facts.lifted,
         symbols: &symbols,
         layouts: &facts.layouts,
@@ -1171,7 +1342,10 @@ fn build_with_feedback_lifted(
         selection: &selection,
         stl_cache: &stl_cache,
     };
-    let mut built = Built::default();
+    let mut built = Built {
+        kept: keeps.clone(),
+        ..Built::default()
+    };
     let mut tables = Tables::default();
     built.folder_blocks(&given, &mut tables, texts);
     built.written_udts(&given, &mut tables, synthesized);
@@ -1417,14 +1591,24 @@ pub(super) fn write_record(
     proposed: bool,
     stl_sources: bool,
     files: &BTreeMap<String, Vec<u8>>,
+    kept: &BTreeSet<String>,
 ) -> Result<(), Failure> {
     let mut text = format!(
         "# Written by sclbench build: the files as built, a hash of each.\n\
          project = {:?}\nnames = {:?}\nproposed = {proposed}\nstl_sources = \
-         {stl_sources}\n\n[files]\n",
+         {stl_sources}\n",
         project.display().to_string(),
         names_mark(project)
     );
+    if !kept.is_empty() {
+        let list = kept
+            .iter()
+            .map(|block| format!("{block:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        text += &format!("kept = [{list}]\n");
+    }
+    text += "\n[files]\n";
     for (file, bytes) in files {
         text += &format!("{file:?} = {:?}\n", hash_of(bytes));
     }

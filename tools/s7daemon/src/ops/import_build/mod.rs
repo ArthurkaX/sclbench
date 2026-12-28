@@ -31,7 +31,6 @@ mod derived;
 pub mod generated;
 pub(in crate::ops) mod instances;
 mod journal;
-mod language;
 pub mod order;
 mod report;
 mod restamp;
@@ -83,6 +82,12 @@ pub struct ImportRequest {
     pub batch_bytes: u64,
     /// Each block compiled in a batch gets its own source in the Sources folder as well.
     pub source_per_block: bool,
+    /// A line about the project copy's `Global\Language` already fixed before `Projects.Add`,
+    /// written into the import log before the project opens.
+    pub language_line: Option<String>,
+    /// Give the project copy an installed language first when needed. Off for a project that
+    /// was there before the write (the user's own copy).
+    pub fix_project_language: bool,
     /// `Siemens\Step7` under Program Files, whose `NotiFile.dat`/`RegFile.dat` the user should
     /// be able to write (none: not checked).
     pub step7_dir: Option<PathBuf>,
@@ -114,6 +119,8 @@ impl ImportRequest {
             log: None,
             batch_bytes: BATCH_BYTES,
             source_per_block: false,
+            language_line: None,
+            fix_project_language: true,
             step7_dir: None,
             echo: false,
             restamp: true,
@@ -251,6 +258,12 @@ struct Import<'a> {
 /// Imports the build `req` names into its project through `s7`: `import.log` and `import.json`
 /// written in the build's folder (an import stopped early writes its summary with `error`).
 pub fn run(req: &ImportRequest, s7: &mut dyn Step7) -> ImportReport {
+    if let Err(error) = crate::sync::refuse_keep_failed_beside(&req.project) {
+        return ImportReport {
+            error: Some(error),
+            ..ImportReport::default()
+        };
+    }
     let started = report::iso_now();
     let project = req.project.display().to_string();
     let build = req.build.display().to_string();
@@ -323,6 +336,10 @@ pub fn run(req: &ImportRequest, s7: &mut dyn Step7) -> ImportReport {
         may_be_absent: BTreeSet::new(),
     };
     let _ = std::fs::create_dir_all(&imp.out);
+    let language_line = imp.req.language_line.clone();
+    if let Some(line) = &language_line {
+        imp.say(line);
+    }
     let error = imp.go().err();
     if imp.fatal_error.is_some() {
         imp.record_may_be_absent();
@@ -766,7 +783,9 @@ impl Import<'_> {
     fn go(&mut self) -> Result<(), String> {
         let order = self.read_order()?;
         self.check_rights();
-        if let Some(line) = language::fix_copy(&self.req.project)? {
+        if self.req.fix_project_language
+            && let Some(line) = crate::step7::language::fix_copy(&self.req.project)?
+        {
             self.say(&line);
         }
         let result = self.open(&order);
@@ -1219,7 +1238,7 @@ impl Import<'_> {
     /// read, never written. Other local projects stay where they are.
     fn local_project(&mut self, what: &str, path: &Path, slot: &str) -> Result<PathBuf, String> {
         let remote = staging::is_remote(path);
-        let fix_language = language::needs_fix(path)?;
+        let fix_language = crate::step7::language::needs_fix(path)?;
         if !remote && !fix_language {
             return Ok(path.to_path_buf());
         }
@@ -1239,7 +1258,7 @@ impl Import<'_> {
             path.display(),
             dest.display()
         ));
-        if let Some(line) = language::fix_copy(&dest)? {
+        if let Some(line) = crate::step7::language::fix_copy(&dest)? {
             self.say(&format!("{what} copy {}: {line}", dest.display()));
         }
         Ok(dest)

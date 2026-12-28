@@ -112,6 +112,7 @@ pub(crate) fn decide_action(
 
 pub fn run(store_path: &Path, ask: &Ask<'_>) -> Result<(), Failure> {
     refuse_edits(&super::stored_edits(store_path)?)?;
+    refuse_keeps(store_path)?;
     let ready = load_ready(store_path, ask.folder, ask.offline_folder)?;
     let dir = match ask.out {
         Some(d) => d.to_owned(),
@@ -169,7 +170,14 @@ pub fn run(store_path: &Path, ask: &Ask<'_>) -> Result<(), Failure> {
     let files = encoded_files(&cls.files_text, &off_folder, &mut report);
     report.extend(copy_report(&cls, &off_folder));
     write_files(&dir, &previous, &files)?;
-    write_record(&dir, &store_canon, ask.proposed, false, &files)?;
+    write_record(
+        &dir,
+        &store_canon,
+        ask.proposed,
+        false,
+        &files,
+        &BTreeSet::new(),
+    )?;
     print_outcome(
         &report,
         &ready,
@@ -191,6 +199,30 @@ pub fn run(store_path: &Path, ask: &Ask<'_>) -> Result<(), Failure> {
 /// building them in would compile a source no one has seen against names it
 /// does not use. Edits are maintenance after the closure; a merge comes
 /// before it.
+/// A merge build with a keep in force is refused: it has no donor semantics
+/// for kept originals yet.
+fn refuse_keeps(store_path: &Path) -> Result<(), Failure> {
+    let store = sclbench_db::Store::open(store_path).map_err(|e| Failure::input(e.to_string()))?;
+    let keeps = store
+        .keep_decisions()
+        .map_err(|e| Failure::input(e.to_string()))?;
+    if keeps.is_empty() {
+        return Ok(());
+    }
+    let list = keeps
+        .iter()
+        .map(|keep| format!("{} {}", keep.folder, keep.block))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let first = &keeps[0];
+    Err(Failure::input(format!(
+        "merge build refused, nothing written: kept originals in force ({list}); withdraw each \
+         with `sclbench keep-original {} {} --withdraw` first",
+        store_path.display(),
+        first.block
+    )))
+}
+
 fn refuse_edits(edits: &BTreeMap<String, super::Edits>) -> Result<(), Failure> {
     let blocks: Vec<String> = (edits.iter())
         .flat_map(|(folder, edits)| edits.keys().map(move |block| format!("{folder}/{block}")))

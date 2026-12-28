@@ -31,7 +31,9 @@ pub fn backup_exists(spec: &str) -> bool {
 
 /// The refusal of `M` when the backup a mark names is gone (with its path).
 pub fn backup_not_found(backup: &str) -> String {
-    format!("the backup before the take is not found ({backup}): no names to propose, no guess")
+    format!(
+        "the project backup before the take is not found ({backup}): no names to propose, no guess"
+    )
 }
 
 /// The sync folder of `project`, if its path is known.
@@ -46,7 +48,7 @@ pub fn read(root: &Path) -> BTreeMap<String, PositionalMark> {
         return out;
     };
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let parts: Vec<&str> = line.splitn(5, '\t').collect();
+        let parts: Vec<&str> = line.splitn(6, '\t').collect();
         let Some(block) = parts.first().filter(|b| !b.trim().is_empty()) else {
             continue;
         };
@@ -60,12 +62,17 @@ pub fn read(root: &Path) -> BTreeMap<String, PositionalMark> {
             .and_then(|n| n.trim().parse::<usize>().ok())
             .unwrap_or(0);
         let code = parts.get(4).is_some_and(|c| c.trim() == "1");
+        let titles = parts
+            .get(5)
+            .and_then(|n| n.trim().parse::<usize>().ok())
+            .unwrap_or(0);
         out.insert(
             block.trim().to_ascii_uppercase(),
             PositionalMark {
                 members,
                 backup: backup.map(str::to_owned),
                 comments,
+                titles,
                 code,
             },
         );
@@ -118,11 +125,12 @@ pub fn set(root: &Path, block: &str, mark: Option<&PositionalMark>) -> Result<()
             m.members,
             m.backup.as_deref().unwrap_or("")
         );
-        if m.code || m.comments > 0 {
+        if m.code || m.comments > 0 || m.titles > 0 {
             text.push_str(&format!(
-                "{base}\t{}\t{}\n",
+                "{base}\t{}\t{}\t{}\n",
                 m.comments,
-                usize::from(m.code)
+                usize::from(m.code),
+                m.titles
             ));
         } else {
             text.push_str(&format!("{base}\n"));
@@ -158,6 +166,7 @@ mod tests {
             members: 39,
             backup: Some(r"C:\Temp\backup-1-DB4".into()),
             comments: 0,
+            titles: 0,
             code: false,
         };
         set(root, "db4", Some(&mark)).unwrap();
@@ -176,17 +185,21 @@ mod tests {
             members: 4,
             backup: Some(r"C:\Temp\backup".into()),
             comments: 7,
+            titles: 2,
             code: true,
         };
         set(root, "FB20", Some(&mark)).unwrap();
         let text = std::fs::read_to_string(file(root)).unwrap();
-        assert!(text.contains("FB20\t4\tC:\\Temp\\backup\t7\t1"), "{text}");
+        assert!(
+            text.contains("FB20\t4\tC:\\Temp\\backup\t7\t1\t2"),
+            "{text}"
+        );
         assert_eq!(load(root, "FB20"), Some(mark));
         std::fs::write(file(root), "DB4\t39\tC:\\Temp\\backup\n").unwrap();
         let legacy = load(root, "DB4").unwrap();
         assert_eq!(
-            (legacy.members, legacy.comments, legacy.code),
-            (39, 0, false)
+            (legacy.members, legacy.comments, legacy.titles, legacy.code),
+            (39, 0, 0, false)
         );
     }
 
@@ -198,6 +211,7 @@ mod tests {
             members: 2,
             backup: None,
             comments: 0,
+            titles: 0,
             code: false,
         };
         set(root, "DB1", Some(&mark)).unwrap();

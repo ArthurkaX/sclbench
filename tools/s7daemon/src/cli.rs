@@ -56,7 +56,9 @@ Exit code 0: done; 1: done with errors, conflicts, refusals, or failed; 2: usage
        s7daemon-cli name-block --project PATH --block BLOCK [--backup BACKUP]
        [--folder ID] [--sclbench PATH] [--all-sure] [--take PATH]... [--expect HASH]
        [--allow-callers] [--dry-run] [--json]
-         (names and comments a taken block's backup kept: listed, or written with --expect)";
+         (names and comments a taken block's backup kept: listed, or written with --expect)
+       s7daemon-cli keep-original --sclb PLANT.sclb --block FC100 [--reason T] [--plc ID] [--dry-run] [--text]
+         (put the stored original into the written copy, cut its source unit, record the keep)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
@@ -486,6 +488,15 @@ pub fn main_with(
             setup.clone(),
             seen.as_ref(),
             &|line| crate::ops::sclbench_exe::daemon_log(line),
+        );
+    }
+    if args.first().is_some_and(|a| a == "keep-original") {
+        return crate::ops::write_build::keep::cli_main_with(
+            &args[1..],
+            setup.clone(),
+            tools.sclbench.clone(),
+            &tools.git,
+            lock,
         );
     }
     if args.first().is_some_and(|a| a == "open-editor") {

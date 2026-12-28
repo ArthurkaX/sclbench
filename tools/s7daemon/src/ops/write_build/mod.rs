@@ -27,6 +27,7 @@ pub mod args;
 mod beat;
 pub mod before;
 pub mod checks;
+pub mod keep;
 pub mod log;
 pub mod online_restore;
 pub mod order;
@@ -161,6 +162,10 @@ pub struct ImportJob {
     pub original: Option<PathBuf>,
     pub order: String,
     pub log: PathBuf,
+    /// The language line already fixed before `Projects.Add`: written into the run's log.
+    pub language_line: Option<String>,
+    /// Whether the import may change the project copy's `Global\Language`.
+    pub fix_project_language: bool,
 }
 
 impl ImportJob {
@@ -170,6 +175,8 @@ impl ImportJob {
         req.original = self.original.clone();
         req.order_file = self.order.clone();
         req.log = Some(self.log.clone());
+        req.language_line = self.language_line.clone();
+        req.fix_project_language = self.fix_project_language;
         req.step7_dir = import_build::step7_dir();
         req
     }
@@ -202,22 +209,23 @@ pub trait Host {
 }
 
 /// Cancel of a run, asked from another thread. Taken between the steps; while the import runs it
-/// is refused: the import has no point between its batches where it could stop, and a stopped
-/// one leaves a block removed and its source not compiled.
+/// is remembered and the run stops before verify: the import has no point between its batches
+/// where it could stop, and a stopped one leaves a block removed and its source not compiled.
 #[derive(Debug, Default)]
 pub struct Stop {
     asked: AtomicBool,
     importing: AtomicBool,
 }
 
-pub const IMPORT_GOES_ON: &str = "the import cannot be stopped: it has no point between its batches to stop at, and a stopped one leaves blocks removed and not compiled; it runs to its end, then cancel stops the rest";
+pub const IMPORT_GOES_ON: &str =
+    "The import cannot be stopped halfway. The remaining steps will be skipped.";
 
 impl Stop {
     pub fn cancel(&self) -> Result<(), String> {
+        self.asked.store(true, Ordering::Release);
         if self.importing.load(Ordering::Acquire) {
             return Err(IMPORT_GOES_ON.into());
         }
-        self.asked.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -414,6 +422,7 @@ pub fn originals_dir(work: &Path, sclb: &Path) -> PathBuf {
 
 /// The refusals before anything is written; the order file's sources counted.
 pub fn validate(r: &Request) -> Result<u64, String> {
+    crate::sync::refuse_keep_failed_beside(&r.copy_to)?;
     if !r.sclb.is_file() {
         return Err(format!("{}: no such .sclb", r.sclb.display()));
     }
@@ -682,7 +691,7 @@ impl Run<'_> {
     }
 
     fn new_copy(&mut self, s: &mut Steps, r: &Request, total: u64) {
-        let Some(original) = self.copy(s, r) else {
+        let Some((original, language_line)) = self.copy(s, r) else {
             return;
         };
         let copy = Self::target(r);
@@ -698,7 +707,9 @@ impl Run<'_> {
             );
         }
         s.ended("list", "ok");
-        if !self.import(s, r, original, total) || !self.go_on(s, "verify") {
+        if !self.import(s, r, original, total, language_line)
+            || !self.go_on_after_import(s, r, "verify")
+        {
             return;
         }
         self.verify(s, r);
@@ -737,7 +748,7 @@ impl Run<'_> {
             return;
         }
         let original = self.put_back_from(s, r, None);
-        if !self.import(s, r, original, total) || !self.go_on(s, "verify") {
+        if !self.import(s, r, original, total, None) || !self.go_on_after_import(s, r, "verify") {
             return;
         }
         self.verify(s, r);
@@ -787,8 +798,26 @@ impl Run<'_> {
         false
     }
 
-    /// The copy laid out; the original to put failed blocks back from, when one is here.
-    fn copy(&mut self, s: &mut Steps, r: &Request) -> Option<Option<PathBuf>> {
+    /// After the import wrote its blocks: a cancel asked meanwhile stops the run before `step`,
+    /// and the result says the copy is written but not compared.
+    fn go_on_after_import(&self, s: &mut Steps, r: &Request, step: &str) -> bool {
+        if !self.stop.asked() {
+            return true;
+        }
+        s.stop(
+            End::Cancelled,
+            step,
+            format!(
+                "written into {}, not compared: cancelled by the user",
+                r.copy_to.display()
+            ),
+        );
+        false
+    }
+
+    /// The copy laid out; the original to put failed blocks back from, when one is here, and
+    /// the `Global\Language` line when the copy needed an installed language first.
+    fn copy(&mut self, s: &mut Steps, r: &Request) -> Option<(Option<PathBuf>, Option<String>)> {
         if !self.go_on(s, "copy") {
             return None;
         }
@@ -800,9 +829,16 @@ impl Run<'_> {
                 return None;
             }
         };
+        let language_line = match crate::step7::language::fix_copy(&r.copy_to) {
+            Ok(line) => line,
+            Err(why) => {
+                s.stop(End::Failed, "copy", why);
+                return None;
+            }
+        };
         s.ended("copy", format!("{} files", restored.files));
         let imported_from = restored.imported_from.map(PathBuf::from);
-        Some(self.put_back_from(s, r, imported_from))
+        Some((self.put_back_from(s, r, imported_from), language_line))
     }
 
     /// The original blocks go back from: the one given or the folder the `.sclb` was imported
@@ -851,6 +887,7 @@ impl Run<'_> {
         r: &Request,
         original: Option<PathBuf>,
         total: u64,
+        language_line: Option<String>,
     ) -> bool {
         if !self.go_on(s, "import") {
             return false;
@@ -861,6 +898,8 @@ impl Run<'_> {
             original: original.clone(),
             order: r.order.clone(),
             log: r.log(),
+            language_line,
+            fix_project_language: r.mode() != Mode::UserCopy,
         };
         s.out.put_back = original.is_some();
         // an earlier write's log would be read as this one's until the import writes it anew

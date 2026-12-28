@@ -116,6 +116,11 @@ pub enum Outcome {
         command: Command,
         choice: UploadChoice,
     },
+    /// Open the text report of the last failed run (a click on its line; Enter stays the
+    /// selected row's).
+    OpenReport(String),
+    /// Esc while the last failure's line shows: close the window as always and forget the line.
+    DismissReport,
 }
 
 pub struct Nav {
@@ -874,6 +879,10 @@ impl Nav {
                 _ => Outcome::Ignored,
             };
         }
+        if self.view.is_none() && key == Key::Esc && self.page().is_some_and(|p| p.report.is_some())
+        {
+            return Outcome::DismissReport;
+        }
         let n = self.rows().len();
         match key {
             Key::Left | Key::Esc if self.view.is_some() => return self.back(),
@@ -983,13 +992,13 @@ impl Nav {
 
     /// Marks an evidence operation as running for `key`; refuses a second one beside it.
     pub fn begin_evidence(&mut self, key: &str, what: &str) -> Result<(), String> {
-        if let Some(wait) = self.evidence_busy_any() {
-            return Err(format!("wait: {wait} is running"));
+        if self.evidence_busy_any().is_some() {
+            return Err("wait: busy".into());
         }
         if let Some(page) = self.pages.iter().find(|p| project_key(p) == key)
-            && let Some(wait) = &page.busy.running
+            && page.busy.running.is_some()
         {
-            return Err(format!("wait: {wait} is running"));
+            return Err("wait: busy".into());
         }
         self.change_evidence(key, |ev| {
             ev.confirm = None;
@@ -1232,7 +1241,7 @@ impl Nav {
 mod tests {
     use super::*;
     use s7daemon::desktop::branches::Branches;
-    use s7daemon::desktop::menu::{Action, Busy, ProjectInfo};
+    use s7daemon::desktop::menu::{Action, Busy, ProjectInfo, RunResult};
     use s7daemon::desktop::quick;
     use s7daemon::desktop::title::ProjectRef;
 
@@ -1276,6 +1285,29 @@ mod tests {
             .with_sclbench(Ok(PathBuf::from(r"C:\bin\sclbench.exe")))
     }
 
+    #[test]
+    fn a_failed_runs_line_leaves_enter_to_the_row_and_goes_with_esc() {
+        let i = info("a", 0);
+        let report = r"C:\p\a-s7sync\reports\import-1.txt";
+        let busy = Busy {
+            result: Some(RunResult {
+                what: "Import of a".into(),
+                ok: false,
+                text: "fc100: line 1: Unknown identifier\nClick for the report.".into(),
+                project: Some(i.project.key()),
+                open: Some(report.into()),
+            }),
+            ..Busy::default()
+        };
+        let (pages, first) = quick::pages(&[i], Some(0), &busy, false);
+        assert_eq!(pages[0].report.as_deref(), Some(report));
+        assert!(pages[0].note.as_deref().unwrap().contains("fc100: line 1"));
+        let mut n = Nav::new(pages, first).with_sclbench(Ok(PathBuf::from(r"C:\bin\sclbench.exe")));
+        assert_eq!(n.press(Key::Esc), Outcome::DismissReport);
+        assert!(matches!(n.press(Key::Enter), Outcome::Run(_)));
+        n.pages[0].report = None;
+        assert_eq!(n.press(Key::Esc), Outcome::Hide);
+    }
     #[test]
     fn no_project_page() {
         let (pages, first) = quick::pages(&[], None, &Busy::default(), false);
@@ -1767,9 +1799,9 @@ mod tests {
         assert_eq!(n.begin_evidence(&a, "adding 2 panel backups"), Ok(()));
         assert_eq!(
             n.begin_evidence(&a, "adding 2 panel backups"),
-            Err("wait: adding 2 panel backups is running".into())
+            Err("wait: busy".into())
         );
-        assert_eq!(n.rows()[0].hint, "wait: adding 2 panel backups is running");
+        assert_eq!(n.rows()[0].hint, "wait: busy");
         // a refresh with other projects keeps project a's operation by its folder
         let (pages, first) = quick::pages(&[info("c", 0)], Some(0), &Busy::default(), true);
         n.refresh(pages, first);
@@ -1783,7 +1815,7 @@ mod tests {
         n.refresh(pages, first);
         assert_eq!(n.press(Key::Char('E')), Outcome::LoadEvidence(0));
         assert_eq!(n.evidence.busy.as_deref(), Some("adding 2 panel backups"));
-        assert_eq!(n.rows()[0].hint, "wait: adding 2 panel backups is running");
+        assert_eq!(n.rows()[0].hint, "wait: busy");
         // the result finishes while the page shows
         let out = evidence_out();
         assert_eq!(n.evidence_added(&a, out), Outcome::Redraw);
@@ -1879,7 +1911,7 @@ mod tests {
         for k in ['1', '2', '3', '5', '6', '4'] {
             let r = row(&n, k);
             assert!(!r.enabled(), "{k}: {r:?}");
-            assert_eq!(r.hint, "wait: creating the .sclb is running", "{k}");
+            assert_eq!(r.hint, "wait: busy", "{k}");
         }
         for k in ['7', '8', '9', '0'] {
             assert!(row(&n, k).enabled(), "{k}");
@@ -1889,10 +1921,10 @@ mod tests {
         let keys: String = n.rows().iter().map(|r| r.key).collect();
         assert_eq!(keys, "AIDOCN");
         assert_eq!(n.rows()[0].hint, "no .sclb linked");
-        assert_eq!(n.rows()[5].hint, "wait: creating the .sclb is running");
+        assert_eq!(n.rows()[5].hint, "wait: busy");
         // a second N is refused with its reason
         assert_eq!(n.press(Key::Char('N')), Outcome::Redraw);
-        assert_eq!(n.rows()[5].hint, "wait: creating the .sclb is running");
+        assert_eq!(n.rows()[5].hint, "wait: busy");
         assert_eq!(n.press(Key::Char('A')), Outcome::Redraw);
         assert_eq!(n.evidence.said, None);
 
@@ -1915,10 +1947,7 @@ mod tests {
         assert_eq!(n3.begin_evidence(&b3, "Compare of plant"), Ok(()));
         assert_eq!(n3.press(Key::Enter), Outcome::Redraw);
         assert!(n3.evidence.confirm.is_none());
-        assert_eq!(
-            n3.evidence.said.as_deref(),
-            Some("wait: Compare of plant is running")
-        );
+        assert_eq!(n3.evidence.said.as_deref(), Some("wait: busy"));
 
         // a target that appeared meanwhile also refuses at Enter, without running
         let mut n2 = nav(0);

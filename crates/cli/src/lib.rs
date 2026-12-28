@@ -13,6 +13,7 @@ pub mod inspect;
 pub mod io;
 pub mod naming;
 pub mod project;
+pub use project::stl::sysif;
 pub mod report;
 pub use report::{highlight, status};
 mod symbols;

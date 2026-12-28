@@ -172,6 +172,7 @@ pub(super) fn gather(wait: bool) -> Model {
     });
     let busy = Busy {
         running: live.as_ref().map(|r| r.what.clone()),
+        running_id: live.as_ref().and_then(|r| r.run.clone()),
         running_s: live.as_ref().map_or(0, Live::seconds),
         manager: !found.manager_dialogs.is_empty(),
         silent,

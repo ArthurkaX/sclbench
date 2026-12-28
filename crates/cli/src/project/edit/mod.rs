@@ -6,6 +6,7 @@
 //! then compiles it and what names it. The originals stay as they are.
 
 pub mod code_names;
+pub mod keep_original;
 pub mod restore;
 pub(crate) mod scl_names;
 pub mod take_names;
@@ -112,6 +113,46 @@ pub fn run(path: &Path, ask: &Ask<'_>) -> Result<(), Failure> {
 
 fn store_error(e: sclbench_db::Error) -> Failure {
     Failure::input(e.to_string())
+}
+
+/// A store refusal of an edit that collided with a keep, said as the CLI always has.
+pub(super) fn store_error_for(path: &Path, e: sclbench_db::Error) -> Failure {
+    match e {
+        sclbench_db::Error::EditWhileKept { block, .. } => {
+            Failure::input(keep_message(path, &block))
+        }
+        other => store_error(other),
+    }
+}
+
+fn keep_message(path: &Path, block: &str) -> String {
+    format!(
+        "{block} has its original kept and cannot be edited; take the keep back with \
+         `sclbench keep-original {} {block} --withdraw`",
+        path.display()
+    )
+}
+
+/// The same refusal found from the stored keeps alone, before the build
+/// asks whether the block has a source at all: a kept block is copied, so
+/// the generated-source path would otherwise refuse it as a block with no
+/// source (which the daemon takes as nothing to keep and writes anyway).
+pub(super) fn kept_refusal_for(
+    path: &Path,
+    store: &Store,
+    block: &str,
+    folder: Option<&str>,
+) -> Result<Option<(String, String)>, Failure> {
+    for kept in store.keep_decisions().map_err(store_error)? {
+        if !kept.block.eq_ignore_ascii_case(block) {
+            continue;
+        }
+        if folder.is_some_and(|f| !kept.folder.eq_ignore_ascii_case(f)) {
+            continue;
+        }
+        return Ok(Some((kept.folder.clone(), keep_message(path, &kept.block))));
+    }
+    Ok(None)
 }
 
 /// The block folder holding `block`'s edits: `--folder`, else the one folder
@@ -268,6 +309,9 @@ fn keep(
     ask: &Ask<'_>,
 ) -> Result<(), Failure> {
     let text = file_text(file)?;
+    if let Some((_, why)) = kept_refusal_for(path, store, block, ask.folder)? {
+        return Err(Failure::input(why));
+    }
     let mut session = open_session(path, ask)?;
     let generated = generated_in(path, store, ask, block, &mut session)?;
     let folder = &generated.folder;
@@ -301,7 +345,7 @@ fn keep(
             base: &generated.text,
             note: ask.note,
         })
-        .map_err(store_error)?;
+        .map_err(|e| store_error_for(path, e))?;
     outln!(
         "{folder}\t{block}\tedit #{id} kept ({} against the generated {}); \
          the next build writes it",
@@ -324,7 +368,7 @@ fn revert(path: &Path, store: &mut Store, block: &str, ask: &Ask<'_>) -> Result<
             base: &edit.base,
             note: ask.note,
         })
-        .map_err(store_error)?;
+        .map_err(|e| store_error_for(path, e))?;
     outln!(
         "{folder}\t{block}\t#{id}: edit #{} taken back; the next build writes the generated source",
         edit.id
@@ -614,5 +658,19 @@ mod tests {
         assert_eq!(changed_lines("a\nb\n", "a\nc\n"), 2);
         assert_eq!(changed_lines("a\n", "a\n// x\n"), 1);
         assert_eq!(changed_lines("a  \r\nb", "a\nb\n"), 0);
+    }
+    #[test]
+    fn a_typed_store_refusal_keeps_the_edit_message() {
+        let err = super::store_error_for(
+            Path::new("PLANT.sclb"),
+            sclbench_db::Error::EditWhileKept {
+                folder: "00000001".into(),
+                block: "FC1".into(),
+            },
+        );
+        assert_eq!(
+            err.message(),
+            "FC1 has its original kept and cannot be edited; take the keep back with `sclbench keep-original PLANT.sclb FC1 --withdraw`"
+        );
     }
 }

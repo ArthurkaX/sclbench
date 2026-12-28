@@ -17,8 +17,13 @@ impl Built {
     pub(super) fn regenerated_blocks(&mut self, given: &Given<'_>, tables: &mut Tables) {
         let program = given.program;
         let facts = given.facts;
-        self.regenerated =
-            regenerated_with_facts(&tables.inputs, program, facts, &tables.declaration_needs);
+        self.regenerated = regenerated_with_facts(
+            &tables.inputs,
+            program,
+            facts,
+            &tables.declaration_needs,
+            given.keeps,
+        );
         self.library = from_library(&tables.inputs, |b| facts.declared.contains(b));
         // A know-how protected block's generated source lacks its code and its
         // static variables (upload gate: an FB's statics missing, its users'
@@ -120,7 +125,8 @@ impl Built {
 #[cfg(test)]
 pub(super) fn regenerated(inputs: &[Input], program: &ProgramView) -> BTreeSet<String> {
     let facts = program.build_facts();
-    regenerated_with_facts(inputs, program, &facts, &BTreeMap::new())
+    let kept = BTreeSet::new();
+    regenerated_with_facts(inputs, program, &facts, &BTreeMap::new(), &kept)
 }
 
 #[cfg(test)]
@@ -130,7 +136,8 @@ pub(super) fn regenerated_with_declaration_needs(
     declaration_needs: &BTreeMap<String, BTreeSet<String>>,
 ) -> BTreeSet<String> {
     let facts = program.build_facts();
-    regenerated_with_facts(inputs, program, &facts, declaration_needs)
+    let kept = BTreeSet::new();
+    regenerated_with_facts(inputs, program, &facts, declaration_needs, &kept)
 }
 
 pub(super) fn regenerated_with_facts(
@@ -138,6 +145,7 @@ pub(super) fn regenerated_with_facts(
     program: &ProgramView,
     facts: &super::BuildFacts<'_>,
     declaration_needs: &BTreeMap<String, BTreeSet<String>>,
+    kept: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     let copied: BTreeMap<&str, &Input> = (inputs.iter())
         .filter(|i| i.file.is_none())
@@ -162,7 +170,10 @@ pub(super) fn regenerated_with_facts(
             continue;
         };
         let code = block.starts_with("FC") || block.starts_with("FB");
-        if !code || facts.declared.contains(&block) || !found.insert(block.clone()) {
+        if !code
+            || (!kept.contains(&block) && facts.declared.contains(&block))
+            || !found.insert(block.clone())
+        {
             continue;
         }
         if block.starts_with("FB") {

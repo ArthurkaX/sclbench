@@ -6,6 +6,7 @@
 //! comparable lines ([`oracle`]), [`diff`] them, [`classify`] the
 //! difference, and [`report`] the rows and totals.
 
+pub mod accept;
 mod classify;
 mod decode;
 mod diff;

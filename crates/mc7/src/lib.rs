@@ -17,6 +17,8 @@ mod composite;
 mod datatype;
 #[path = "data/db_declaration.rs"]
 mod db_declaration;
+#[path = "db_match.rs"]
+pub mod db_match;
 #[path = "data/db_paths.rs"]
 mod db_paths;
 #[path = "data/db_ssb.rs"]
@@ -37,6 +39,8 @@ mod flow;
 mod frames;
 #[path = "naming/instance_names.rs"]
 mod instance_names;
+#[path = "layout.rs"]
+pub mod layout;
 pub use instance_names::name_instances;
 #[path = "decoding/instr.rs"]
 mod instr;
@@ -125,3 +129,4 @@ pub use render::{
 };
 pub use sfb::sfb_member_names;
 pub use symbols::{GlobalAddress, GlobalSymbols, symbol_reference, symbolic_db_path};
+pub use sysif::{built_in_system_library, install_system_library, system_library_present};

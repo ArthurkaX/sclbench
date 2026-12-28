@@ -2,8 +2,8 @@
 //! the CPU or upload: pure state and warnings, with no window or drawing.
 
 use s7daemon::desktop::online_diff::{
-    Block, NameWriteOutcome, Origin, PositionalMark, RestoreOutcome, RestoreState, State, Status,
-    TakeList,
+    Block, NameWriteOutcome, Origin, PositionalMark, RestoreOutcome, RestoreState, SourceState,
+    State, Status, TakeList,
 };
 use std::collections::BTreeSet;
 
@@ -58,7 +58,7 @@ pub fn comment_loss_warning(
     }
     let source = origin.take_source();
     Some(format!(
-        "the project's block has comments and the {source} block has none: they are lost (the backup keeps them)"
+        "the project's block has comments and the {source} block has none: they are lost (the project backup keeps them)"
     ))
 }
 
@@ -85,6 +85,12 @@ pub enum RestoreUi {
         source_note: Option<String>,
         warnings: Vec<String>,
     },
+    /// The reduced confirmation of "Update source" on a row equal to the CPU/upload whose
+    /// source is stale: only the source is written, the block itself is not copied.
+    ConfirmSource {
+        block: String,
+        source_file: Option<String>,
+    },
     /// The background write going on, with its current phase.
     Busy {
         block: String,
@@ -100,17 +106,35 @@ impl RestoreUi {
         Self::confirm_for(block, Origin::Cpu, None)
     }
 
+    /// The reduced source-only confirmation: no block copy, no startup-values or comment
+    /// warnings, just the source file that will be updated.
+    pub fn confirm_source(block: &Block) -> RestoreUi {
+        RestoreUi::ConfirmSource {
+            block: block.block.clone(),
+            source_file: block.source.file.clone(),
+        }
+    }
+
     /// The confirmation with the origin's words (`CPU` / `upload`) and the comment-loss
     /// warning when both texts were already loaded in the window.
     pub fn confirm_for(block: &Block, origin: Origin, comment_warning: Option<&str>) -> RestoreUi {
         let h = &block.restore;
         let src = &block.source;
         let can_keep_startup = h.db && h.in_project;
-        let can_update_source = src.updatable(h.know_how_protect);
+        let blocked_source = h.source_note.clone().or_else(|| {
+            let ob = block.block.to_ascii_uppercase().starts_with("OB");
+            let scl = src.kind.as_deref() == Some("SCL")
+                || h.source.as_deref().is_some_and(|s| s.starts_with("SCL "));
+            (ob && scl)
+                .then(|| s7daemon::ops::write_build::online_restore::hints::OB_SCL_NOTE.to_string())
+        });
+        let can_update_source = src.updatable(h.know_how_protect) && blocked_source.is_none();
         let source_file = src.file.clone();
         let source_note = if source_file.is_some() && !can_update_source {
             Some(if h.know_how_protect {
                 "KNOW_HOW_PROTECT".to_string()
+            } else if let Some(note) = blocked_source {
+                note
             } else {
                 "source cannot be updated".to_string()
             })
@@ -132,13 +156,20 @@ impl RestoreUi {
         {
             warnings.push(line.to_string());
         }
-        if !h.db
+        let is_scl = src.kind.as_deref() == Some("SCL")
+            || h.source.as_deref().is_some_and(|s| s.starts_with("SCL "));
+        let code_language = block.cpu.as_ref().and_then(|c| c.language.as_deref());
+        let m_offered = h.in_project
+            && !is_scl
+            && code_language.is_none_or(|l| l.eq_ignore_ascii_case("STL"))
+            && !block.block.to_ascii_uppercase().starts_with("DB");
+        if m_offered
             && warnings
                 .iter()
                 .all(|w| !w.contains("M can bring") && !w.contains("M brings"))
         {
             warnings.push(
-                "M after the take can bring the block's names and comments back from the backup"
+                "M after the take can bring the block's names, comments and titles back from the project backup"
                     .into(),
             );
         }
@@ -200,24 +231,31 @@ impl RestoreUi {
     /// The block whose confirmation is being prepared (nothing asked of the user yet).
     pub fn confirming_block(&self) -> Option<&str> {
         match self {
-            RestoreUi::Confirm { block, .. } | RestoreUi::Preparing { block } => Some(block),
+            RestoreUi::Confirm { block, .. }
+            | RestoreUi::ConfirmSource { block, .. }
+            | RestoreUi::Preparing { block } => Some(block),
             _ => None,
         }
+    }
+
+    /// Whether the open confirmation is the reduced source-only action.
+    pub fn is_source_only(&self) -> bool {
+        matches!(self, RestoreUi::ConfirmSource { .. })
     }
 
     /// Moves the confirmation to busy and returns `(block, keep_startup, update_source)` to
     /// run.
     pub fn start(&mut self) -> Option<(String, bool, bool)> {
-        let RestoreUi::Confirm {
-            block,
-            keep_startup,
-            update_source,
-            ..
-        } = self
-        else {
-            return None;
+        let out = match self {
+            RestoreUi::Confirm {
+                block,
+                keep_startup,
+                update_source,
+                ..
+            } => (block.clone(), *keep_startup, *update_source),
+            RestoreUi::ConfirmSource { block, .. } => (block.clone(), false, true),
+            _ => return None,
         };
-        let out = (block.clone(), *keep_startup, *update_source);
         *self = RestoreUi::Busy {
             block: out.0.clone(),
             phase: "writing…".into(),
@@ -228,7 +266,9 @@ impl RestoreUi {
     pub fn cancel(&mut self) -> bool {
         if matches!(
             self,
-            RestoreUi::Confirm { .. } | RestoreUi::Preparing { .. }
+            RestoreUi::Confirm { .. }
+                | RestoreUi::ConfirmSource { .. }
+                | RestoreUi::Preparing { .. }
         ) {
             *self = RestoreUi::Idle;
             true
@@ -468,7 +508,7 @@ pub fn apply_restore_update(
                 ..
             } = &mut ui
             {
-                if copy {
+                if copy || kept == 0 {
                     *keep_startup = false;
                     *can_keep_startup = false;
                 }
@@ -526,7 +566,8 @@ pub fn apply_restore_update(
                     match &outcome.positional {
                         Some(mark) if mark.code => {
                             b.restore.positional = 0;
-                            b.restore.code_positional = Some((mark.members, mark.comments));
+                            b.restore.code_positional =
+                                Some((mark.members, mark.comments, mark.titles));
                             b.restore.warnings =
                                 s7daemon::ops::write_build::online_restore::hints::warnings_for(
                                     &b.restore, origin,
@@ -542,10 +583,28 @@ pub fn apply_restore_update(
                         }
                     }
                 }
+                if let Some(su) = &outcome.source {
+                    for other in &su.with {
+                        if other.eq_ignore_ascii_case(block) {
+                            continue;
+                        }
+                        if let Some(row) = report
+                            .blocks
+                            .iter_mut()
+                            .find(|b| b.block.eq_ignore_ascii_case(other))
+                        {
+                            row.source.state = SourceState::Match;
+                            row.source.detail = format!("text matches (updated with {block})");
+                            if su.file.is_some() {
+                                row.source.file = su.file.clone();
+                            }
+                        }
+                    }
+                }
             }
             let mut summary = outcome.summary.clone();
             if let Some(backup) = &outcome.backup {
-                summary.push_str(&format!("; backup: {backup}"));
+                summary.push_str(&format!("; project backup: {backup}"));
             }
             *status = Some(RestoreStatus {
                 block: block.to_string(),
@@ -670,6 +729,7 @@ fn apply_name_written(
                 members: left,
                 backup: outcome.backup.clone(),
                 comments: 0,
+                titles: 0,
                 code: false,
             })
         };

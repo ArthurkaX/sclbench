@@ -35,6 +35,10 @@ pub struct StatusReport {
     /// When the name layer last changed by an acceptance or by an undo that
     /// gave an accepted name back (an undo of rejections only changes none).
     pub names_changed_at: Option<String>,
+    /// The blocks that differ after the last write and their decisions.
+    pub accept: crate::project::verify::accept::Overview,
+    /// Blocks whose original the user keeps.
+    pub kept: usize,
 }
 
 /// One document of the plant, as `status` counts it.
@@ -251,8 +255,26 @@ pub fn collect(path: &Path) -> Result<StatusReport, Failure> {
             .map_err(crate::project::display_failure)?,
         None => None,
     };
+    let accept = match &store {
+        Some(_) => crate::project::verify::accept::overview(path).unwrap_or_else(|failure| {
+            crate::project::verify::accept::Overview {
+                problem: Some(failure.message()),
+                ..Default::default()
+            }
+        }),
+        None => crate::project::verify::accept::Overview::default(),
+    };
+    let kept = match &store {
+        Some(store) => store
+            .keep_decisions()
+            .map_err(crate::project::display_failure)?
+            .len(),
+        None => 0,
+    };
     Ok(StatusReport {
         is_store: store.is_some(),
+        kept,
+        accept,
         names_changed_at,
         originals,
         symbol_table,
@@ -295,6 +317,9 @@ pub fn run(path: &Path, options: Options) -> Result<(), Failure> {
         )?;
     }
     outln!("symtable\t{}", report.symbol_table.line())?;
+    if report.kept > 0 {
+        outln!("keep\t{}\tkept as the original", report.kept)?;
+    }
     if report.programs.iter().map(|p| p.blocks).sum::<usize>() == 0 {
         outln!("warning\tproject is empty: no blocks in any live block folder")?;
     }
@@ -368,6 +393,7 @@ fn print_json(report: &StatusReport, path: &Path, options: Options) -> Result<()
     let view = crate::project::rendered::state(path);
     let mut json = serde_json::json!({
         "originals": originals, "runs": runs, "symbol_table": report.symbol_table, "programs": report.programs, "view": view,
+        "kept": report.kept,
         "io": report.io.iter().map(|(id, s)| serde_json::json!({"program": id, "summary": s})).collect::<Vec<_>>(),
         "documents": report.documents, "document_count": report.documents.len(),
         "panels": report.panels, "panel_count": report.panels.len(),
@@ -577,7 +603,7 @@ impl TableSummary {
     /// `93 symbols (DB 60, FB 20, FC 13; no I/Q/M), 0 with comments`.
     pub fn line(&self) -> String {
         if self.symbols == 0 {
-            return "no symbol table".to_owned();
+            return "no symbol table file; symbols are read from the blocks".to_owned();
         }
         let has = |area: &str| self.areas.iter().any(|a| a.area == area);
         let areas = match self.areas.as_slice() {
@@ -957,7 +983,10 @@ mod tests {
     #[test]
     fn the_symbol_table_is_counted_by_area() {
         let cases: [(&[(&str, bool)], &str); 4] = [
-            (&[], "no symbol table"),
+            (
+                &[],
+                "no symbol table file; symbols are read from the blocks",
+            ),
             (
                 &[("DB    15", false), ("DB    16", true), ("FB    10", false)],
                 "3 symbols (DB 2, FB 1; no I/Q/M), 1 with comments",

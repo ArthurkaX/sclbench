@@ -23,9 +23,9 @@ mod tests;
 
 pub use client::{Client, Events};
 pub use msg::{
-    Accepted, Cancel, Choose, Chosen, Event, Finished, Hello, Menu, MenuFor, MenuKind, MenuLine,
-    MenuReply, Op, Open, PROTO, Program, Progress, Project, Projects, Reply, Running, Show, Step,
-    Target, WriteBuild,
+    Accepted, Cancel, Choose, Chosen, Event, Finished, Hello, KeepOriginal, Menu, MenuFor,
+    MenuKind, MenuLine, MenuReply, Op, Open, PROTO, Program, Progress, Project, Projects, Reply,
+    Running, Show, Step, Target, WriteBuild,
 };
 pub use server::{Handler, Hub, serve, serve_conn};
 pub use transport::{Connector, Duplex, Listener};

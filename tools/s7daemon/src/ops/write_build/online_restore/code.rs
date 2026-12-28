@@ -177,6 +177,10 @@ pub fn list(req: NameRequest<'_>) -> Result<CodeListOutcome, String> {
     (req.progress)("reading the backup block…");
     let answer = run_answer(&exe, project_dir, req.block, &backup, folder.as_deref())?;
     let (list, _source, _names) = answer.into_list();
+    crate::ops::sclbench_exe::daemon_log(&format!(
+        "code names {}: merged source hash {}, backup {}",
+        req.block, list.hash, list.backup
+    ));
     Ok(CodeListOutcome {
         block: list.block.clone(),
         summary: list.summary_line(),
@@ -292,6 +296,7 @@ impl CodeOps for ProjectOps<'_> {
             self.block,
             Some(self.backup),
             self.out,
+            false,
         )
     }
 }
@@ -417,6 +422,7 @@ pub fn write(req: CodeWriteRequest<'_>) -> Result<RestoreOutcome, String> {
     let _held = WriteLock::system()
         .take(&Writer::new("s7daemon", &req.project.name))
         .map_err(|e| e.to_string())?;
+    crate::sync::refuse_keep_failed_beside(project_dir)?;
     if let Some(why) = match req.origin {
         Origin::Upload => checks::refusal(req.seen, true),
         Origin::Step7 => Some("the STEP 7 comparison cannot write a block".into()),
@@ -520,10 +526,13 @@ pub fn write(req: CodeWriteRequest<'_>) -> Result<RestoreOutcome, String> {
         stamp_pairs: None,
         stamp_failure: None,
     };
+    let sync_members = [req.block.to_string()];
     match super::update_sync(
         req.project,
+        project_dir,
         &program,
         req.block,
+        &sync_members,
         com.as_mut(),
         req.sclbench.clone(),
         &mut warnings,
@@ -634,10 +643,10 @@ pub fn write(req: CodeWriteRequest<'_>) -> Result<RestoreOutcome, String> {
 fn mark_from_backups(
     previous: Option<&PositionalMark>,
     fresh: Option<&Path>,
-    mut counts: impl FnMut(&Path) -> Option<(usize, usize)>,
+    mut counts: impl FnMut(&Path) -> Option<(usize, usize, usize)>,
 ) -> Option<PositionalMark> {
     let old = previous
-        .filter(|prev| prev.members > 0 || prev.comments > 0 || prev.code)
+        .filter(|prev| prev.members > 0 || prev.comments > 0 || prev.titles > 0 || prev.code)
         .and_then(|prev| prev.backup.as_deref())
         .map(PathBuf::from);
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -653,11 +662,12 @@ fn mark_from_backups(
         if !marks::path_exists(&backup) {
             continue;
         }
-        if let Some((members, comments)) = counts(&backup) {
+        if let Some((members, comments, titles)) = counts(&backup) {
             return Some(PositionalMark {
                 members,
                 backup: Some(backup.display().to_string()),
                 comments,
+                titles,
                 code: true,
             });
         }
@@ -688,8 +698,11 @@ pub fn mark_for_take(
             folder.as_deref(),
         )
         .ok()?;
-        let comments = answer.comments + answer.titles;
-        (answer.names > 0 || comments > 0).then_some((answer.names, comments))
+        (answer.names > 0 || answer.comments > 0 || answer.titles > 0).then_some((
+            answer.names,
+            answer.comments,
+            answer.titles,
+        ))
     })
 }
 
@@ -759,63 +772,69 @@ mod tests {
             members: 3,
             backup: Some(old_text.clone()),
             comments: 2,
+            titles: 1,
             code: true,
         };
         // both present: the previous backup is used when it still gives names or comments
         let mark = mark_from_backups(Some(&prev), Some(&fresh), |path| {
             if path == old {
-                Some((3, 2))
+                Some((3, 2, 1))
             } else {
-                Some((9, 1))
+                Some((9, 1, 0))
             }
         })
         .unwrap();
         assert_eq!(mark.backup.as_deref(), Some(old_text.as_str()));
-        assert_eq!((mark.members, mark.comments, mark.code), (3, 2, true));
+        assert_eq!(
+            (mark.members, mark.comments, mark.titles, mark.code),
+            (3, 2, 1, true)
+        );
         // the previous backup exists but gives no names or comments: the fresh backup is used
         let mark = mark_from_backups(Some(&prev), Some(&fresh), |path| {
-            if path == old { None } else { Some((4, 1)) }
+            if path == old { None } else { Some((4, 1, 0)) }
         })
         .unwrap();
         assert_eq!(mark.backup.as_deref(), Some(fresh_text.as_str()));
-        assert_eq!((mark.members, mark.comments), (4, 1));
+        assert_eq!((mark.members, mark.comments, mark.titles), (4, 1, 0));
         // the previous backup folder is gone: the fresh backup is used
         let lost = PositionalMark {
             members: 3,
             backup: Some(gone.display().to_string()),
             comments: 2,
+            titles: 0,
             code: true,
         };
         let mut asked = Vec::new();
         let mark = mark_from_backups(Some(&lost), Some(&fresh), |path| {
             asked.push(path.to_path_buf());
-            Some((5, 2))
+            Some((5, 2, 0))
         })
         .unwrap();
         assert_eq!(mark.backup.as_deref(), Some(fresh_text.as_str()));
-        assert_eq!((mark.members, mark.comments), (5, 2));
+        assert_eq!((mark.members, mark.comments, mark.titles), (5, 2, 0));
         assert_eq!(asked, vec![fresh.clone()]);
         // the previous mark holds no names or comments: the fresh backup is used
         let empty = PositionalMark {
             members: 0,
             backup: Some(old_text.clone()),
             comments: 0,
+            titles: 0,
             code: false,
         };
         let mark = mark_from_backups(Some(&empty), Some(&fresh), |path| {
             if path == old {
-                Some((1, 1))
+                Some((1, 1, 0))
             } else {
-                Some((6, 0))
+                Some((6, 0, 0))
             }
         })
         .unwrap();
         assert_eq!(mark.backup.as_deref(), Some(fresh_text.as_str()));
-        assert_eq!((mark.members, mark.comments), (6, 0));
+        assert_eq!((mark.members, mark.comments, mark.titles), (6, 0, 0));
         // nothing missing in either backup: no mark
         assert!(mark_from_backups(Some(&prev), Some(&fresh), |_| None).is_none());
         // neither backup is there: no mark
-        assert!(mark_from_backups(Some(&lost), Some(&gone), |_| Some((1, 1))).is_none());
+        assert!(mark_from_backups(Some(&lost), Some(&gone), |_| Some((1, 1, 0))).is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -844,6 +863,7 @@ mod tests {
                 members: 3,
                 backup: Some(backup_text.clone()),
                 comments: 2,
+                titles: 0,
                 code: true,
             }),
         )
@@ -854,7 +874,7 @@ mod tests {
         assert_eq!(
             err,
             format!(
-                "the backup before the take is not found ({backup_text}): no names to propose, no guess"
+                "the project backup before the take is not found ({backup_text}): no names to propose, no guess"
             )
         );
         let _ = std::fs::remove_dir_all(&base);
@@ -874,7 +894,7 @@ mod tests {
         assert_eq!(
             err,
             format!(
-                "the backup before the take is not found ({gone_text}): no names to propose, no guess"
+                "the project backup before the take is not found ({gone_text}): no names to propose, no guess"
             )
         );
         let root = base.with_file_name(format!(
@@ -888,6 +908,7 @@ mod tests {
                 members: 2,
                 backup: Some(gone_text.clone()),
                 comments: 1,
+                titles: 0,
                 code: true,
             }),
         )
@@ -896,7 +917,7 @@ mod tests {
         assert_eq!(
             err,
             format!(
-                "the backup before the take is not found ({gone_text}): no names to propose, no guess"
+                "the project backup before the take is not found ({gone_text}): no names to propose, no guess"
             )
         );
         let _ = std::fs::remove_dir_all(&base);

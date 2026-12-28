@@ -84,6 +84,7 @@ pub struct AbPanel {
     message: Option<String>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+    _tasks: Vec<Task<()>>,
 }
 
 impl AbPanel {
@@ -92,12 +93,8 @@ impl AbPanel {
             let placeholder = placeholder.to_owned();
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
-        let key_input = input("ab-key.tsv of the sheet (ab.md beside it)", window, cx);
-        let votes_input = input(
-            "votes file (default: ab-votes.tsv beside the key)",
-            window,
-            cx,
-        );
+        let key_input = input("key file (ab-key.tsv)", window, cx);
+        let votes_input = input("votes (default: beside key)", window, cx);
         let note = input("note on this item (optional)", window, cx);
         let subscriptions = vec![
             cx.subscribe_in(&key_input, window, open_on_enter),
@@ -128,6 +125,7 @@ impl AbPanel {
             message: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
+            _tasks: Vec::new(),
         };
         if key.is_some() {
             panel.open(window, cx);
@@ -301,6 +299,38 @@ fn set(entity: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut A
     });
 }
 
+impl AbPanel {
+    /// `Browse...` on the key or votes field: one file, its path put in the field.
+    fn browse(&mut self, key: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let text = path.display().to_string();
+            this.update_in(cx, |this, window, cx| {
+                let input = if key {
+                    this.key_input.clone()
+                } else {
+                    this.votes_input.clone()
+                };
+                set(&input, &text, window, cx);
+                cx.notify();
+            })
+            .ok();
+        });
+        self._tasks.push(task);
+    }
+}
+
 impl Render for AbPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let done = self
@@ -332,20 +362,57 @@ impl Render for AbPanel {
 }
 
 impl AbPanel {
-    fn render_files(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_files(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
         h_flex()
             .gap_2()
             .px_3()
             .py_2()
             .items_center()
+            .flex_wrap()
             .border_b_1()
             .border_color(border)
-            .child(div().w(px(360.)).child(Input::new(&self.key_input).small()))
             .child(
-                div()
-                    .w(px(300.))
-                    .child(Input::new(&self.votes_input).small()),
+                h_flex()
+                    .gap_1()
+                    .flex_1()
+                    .min_w(px(220.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.key_input).small()),
+                    )
+                    .child(
+                        Button::new("ab-browse-key")
+                            .label("Browse...")
+                            .small()
+                            .ghost()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.browse(true, window, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_1()
+                    .min_w(px(220.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.votes_input).small()),
+                    )
+                    .child(
+                        Button::new("ab-browse-votes")
+                            .label("Browse...")
+                            .small()
+                            .ghost()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.browse(false, window, cx)),
+                            ),
+                    ),
             )
             .child(
                 Button::new("ab-open")

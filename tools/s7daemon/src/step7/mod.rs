@@ -21,6 +21,7 @@ use sclbench_link::lock::Held;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub mod language;
 pub mod meta;
 pub mod online;
 pub mod plcsim;

@@ -4,7 +4,7 @@
 
 mod assets;
 pub mod highlight;
-mod html;
+pub(crate) mod html;
 pub mod pipeline;
 pub mod reconcile;
 pub mod status;
@@ -37,6 +37,14 @@ pub struct ReportData {
     pub status: StatusReport,
     pub programs: Vec<ProgramReport>,
     pub runs: Vec<pipeline::RecordedRun>,
+    /// Decisions accepting blocks that still differ as currently written.
+    pub accepted: Vec<sclbench_db::AcceptDecision>,
+    /// Stored decisions whose block or copy has changed since; no longer valid.
+    pub no_longer_valid: Vec<sclbench_db::AcceptDecision>,
+    /// The written copy could not be read: decisions were not checked.
+    pub accept_problem: Option<String>,
+    /// Blocks whose original the user keeps.
+    pub kept: Vec<sclbench_db::KeepDecision>,
 }
 
 /// Per-program block inventory, lift summary, and per-block viewer payloads.
@@ -155,6 +163,18 @@ pub fn collect(path: &Path, proposed: bool) -> Result<ReportData, Failure> {
     let anon_view = ProjectView::open_as(path, Some(&empty)).map_err(Failure::input)?;
     let named_view = context::open(path, proposed)?;
     let runs = pipeline::load_runs(path)?;
+    let (decisions, kept) = match sclbench_db::Store::open(path) {
+        Ok(store) => (
+            store
+                .accept_decisions()
+                .map_err(|e| Failure::input(e.to_string()))?,
+            store
+                .keep_decisions()
+                .map_err(|e| Failure::input(e.to_string()))?,
+        ),
+        Err(_) => (Vec::new(), Vec::new()),
+    };
+    let (accepted, no_longer_valid, accept_problem) = classify_decisions(decisions, &status.accept);
 
     let mut programs = Vec::with_capacity(named_view.programs.len());
     let keys = pipeline::program_keys(&named_view);
@@ -181,7 +201,55 @@ pub fn collect(path: &Path, proposed: bool) -> Result<ReportData, Failure> {
         status,
         programs,
         runs,
+        accepted,
+        no_longer_valid,
+        accept_problem,
+        kept,
     })
+}
+
+/// Splits stored decisions into those that still hold and those no longer
+/// valid. A copy that cannot be read leaves every decision unchecked.
+fn classify_decisions(
+    decisions: Vec<sclbench_db::AcceptDecision>,
+    overview: &crate::project::verify::accept::Overview,
+) -> (
+    Vec<sclbench_db::AcceptDecision>,
+    Vec<sclbench_db::AcceptDecision>,
+    Option<String>,
+) {
+    use crate::project::verify::accept::State;
+    if let Some(problem) = &overview.problem {
+        return (Vec::new(), Vec::new(), Some(problem.clone()));
+    }
+    if decisions.is_empty() {
+        return (Vec::new(), Vec::new(), None);
+    }
+    if overview.copy.is_none() {
+        return (
+            Vec::new(),
+            Vec::new(),
+            Some("no written copy is recorded".into()),
+        );
+    }
+    let (mut valid, mut invalid) = (Vec::new(), Vec::new());
+    for decision in decisions {
+        let holds = overview.rows.iter().any(|row| {
+            row.folder == decision.folder
+                && row.block == decision.block
+                && row.state == State::Accepted
+                && row.original_hash == decision.original_hash
+                && row.new_hash == decision.new_hash
+                && row.hash_version == decision.hash_version
+                && row.fields == decision.fields
+        });
+        if holds {
+            valid.push(decision);
+        } else {
+            invalid.push(decision);
+        }
+    }
+    (valid, invalid, None)
 }
 
 fn collect_program(

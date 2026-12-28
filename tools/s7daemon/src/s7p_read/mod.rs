@@ -42,6 +42,10 @@ pub struct BlockSnap {
     pub compile_sig: String,
     /// Latest code/interface timestamp (`TIMESTAMP1`/`TIMESTAMP2`) in ms since 1984-01-01 local time.
     pub timestamp_ms: Option<i64>,
+    /// Content fingerprint of the block's own subblock (`MC5CODE`, `SSBPART`, local data):
+    /// MC7 code and interface for a code block, values and layout for a DB, text for a UDT;
+    /// `None` when only COM metadata was read or the block lacks its content subblock.
+    pub content: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,13 +400,73 @@ pub fn compared_folder_from_files(
         })
 }
 
-fn raw_program_blocks(dir: &Path, program: &ProgramRef) -> Result<Vec<Block>, String> {
+fn program_from_s7(prog: &S7Program) -> ProgramRef {
+    ProgramRef {
+        name: decode_field(&prog.name),
+        parent: prog
+            .placement
+            .as_ref()
+            .map(|p| decode_field(&p.cpu))
+            .unwrap_or_default(),
+    }
+}
+
+fn raw_program_blocks_and_ref(
+    dir: &Path,
+    program: &ProgramRef,
+) -> Result<(ProgramRef, Vec<Block>), String> {
     let files = load_shared_files(dir)?;
     let project = Project::from_files(files).map_err(|e| e.to_string())?;
     let programs = project.programs();
     let prog = find_program(&programs, program)
         .ok_or_else(|| format!("{}: no program {}", dir.display(), program.name))?;
-    (project.blocks(prog.blocks.as_deref())).map_err(|e| e.to_string())
+    let program = program_from_s7(prog);
+    let blocks = project
+        .blocks(prog.blocks.as_deref())
+        .map_err(|e| e.to_string())?;
+    Ok((program, blocks))
+}
+
+fn raw_program_blocks(dir: &Path, program: &ProgramRef) -> Result<Vec<Block>, String> {
+    Ok(raw_program_blocks_and_ref(dir, program)?.1)
+}
+
+/// A block's content fingerprint: its own subblock's MC7 code (a DB's values image), interface
+/// (SSBPART layout) and local data length. Time stamps, names and comments are left out, so a
+/// recompile or copy that keeps the content keeps the fingerprint and an edit changes it.
+fn content_fingerprint(b: &Block) -> Option<String> {
+    let kind = sclbench_s7p::SubblockKind::code_of(b.kind).or_else(|| {
+        sclbench_s7p::SubblockKind::text_of(b.kind).filter(|_| b.kind == BlockType::Udt)
+    })?;
+    let sub = b.subblocks.iter().find(|s| s.kind == kind)?;
+    let mut h = Sha256::new();
+    h.update_u32(b.kind.code());
+    h.update_u32(b.number);
+    h.update_u32(sub.kind.code());
+    h.update_u32(sub.local_data_length);
+    h.update_len_bytes(&sub.code);
+    h.update_len_bytes(&sub.interface);
+    Some(format!("s7p:{}", h.finish_hex()))
+}
+
+/// The content fingerprints of every block of `program` in the project folder `dir`, by
+/// upper-cased block name, and the program as the project's files name it. A block whose
+/// content subblock cannot be read is left out.
+pub fn block_fingerprints(
+    dir: &Path,
+    program: &ProgramRef,
+) -> Result<(ProgramRef, BTreeMap<String, String>), String> {
+    let (program, raw) = raw_program_blocks_and_ref(dir, program)?;
+    let mut out = BTreeMap::new();
+    for b in &raw {
+        let Some(name) = any_block_name(b) else {
+            continue;
+        };
+        if let Some(fingerprint) = content_fingerprint(b) {
+            out.insert(name.to_ascii_uppercase(), fingerprint);
+        }
+    }
+    Ok((program, out))
 }
 
 /// Whether `block` in `program` here differs from the block of that name in `program` of
@@ -558,6 +622,7 @@ fn read_program_blocks(
         let stamp = block_stamp(b, symbol.as_deref());
         let compile_sig = block_compile_sig(b);
         let timestamp_ms = block_timestamp_ms(b);
+        let content = content_fingerprint(b);
         blocks.insert(
             bname.clone(),
             BlockSnap {
@@ -572,6 +637,7 @@ fn read_program_blocks(
                 stamp,
                 compile_sig,
                 timestamp_ms,
+                content,
             },
         );
     }
@@ -587,13 +653,7 @@ pub fn read_project_from_files(files: Files) -> Result<ProjectSnap, String> {
     let single_program = programs.len() == 1;
     let mut out = Vec::with_capacity(programs.len());
     for prog in &programs {
-        let name = decode_field(&prog.name);
-        let parent = prog
-            .placement
-            .as_ref()
-            .map(|p| decode_field(&p.cpu))
-            .unwrap_or_default();
-        let program_ref = ProgramRef { name, parent };
+        let program_ref = program_from_s7(prog);
 
         let ProgramSymbols {
             block_to_sym: block_symbols,
@@ -1290,6 +1350,92 @@ mod tests {
         for name in ["FC1", "FB10"] {
             assert_eq!(p.blocks[name].stamp, plain.programs[0].blocks[name].stamp);
         }
+    }
+
+    #[test]
+    fn content_fingerprint_ignores_time_stamps_and_tracks_code_and_interface() {
+        let sub = |kind, code: &[u8], interface: &[u8], stamp: &[u8]| sclbench_s7p::Subblock {
+            kind,
+            attributes: 0,
+            instance_access: None,
+            language: Language::Stl,
+            code: code.to_vec(),
+            interface: interface.to_vec(),
+            extra: Vec::new(),
+            lengths: [code.len(), interface.len(), 0],
+            local_data_length: 0,
+            password: 0,
+            timestamp1: stamp.to_vec(),
+            timestamp2: stamp.to_vec(),
+            author: Vec::new(),
+            family: Vec::new(),
+            name: Vec::new(),
+            version: Vec::new(),
+        };
+        let block = |sub| Block {
+            problems: Vec::new(),
+            id: String::new(),
+            kind: BlockType::Fc,
+            number: 1,
+            language: Language::Stl,
+            family: Vec::new(),
+            name: Vec::new(),
+            author: Vec::new(),
+            version: Vec::new(),
+            subblocks: vec![sub],
+        };
+        let a = content_fingerprint(&block(sub(
+            sclbench_s7p::SubblockKind::FcCode,
+            b"code",
+            b"iface",
+            b"t1",
+        )))
+        .unwrap();
+        let other_time = content_fingerprint(&block(sub(
+            sclbench_s7p::SubblockKind::FcCode,
+            b"code",
+            b"iface",
+            b"t2",
+        )))
+        .unwrap();
+        assert_eq!(a, other_time);
+        let other_code = content_fingerprint(&block(sub(
+            sclbench_s7p::SubblockKind::FcCode,
+            b"code2",
+            b"iface",
+            b"t1",
+        )))
+        .unwrap();
+        assert_ne!(a, other_code);
+        let other_iface = content_fingerprint(&block(sub(
+            sclbench_s7p::SubblockKind::FcCode,
+            b"code",
+            b"iface2",
+            b"t1",
+        )))
+        .unwrap();
+        assert_ne!(a, other_iface);
+        // A DB's values image is in the DbData subblock's code.
+        let db = Block {
+            kind: BlockType::Db,
+            number: 1,
+            subblocks: vec![sub(
+                sclbench_s7p::SubblockKind::DbData,
+                b"values1",
+                b"layout",
+                b"t1",
+            )],
+            ..block(sub(
+                sclbench_s7p::SubblockKind::FcCode,
+                b"unused",
+                b"unused",
+                b"t1",
+            ))
+        };
+        let db_values = content_fingerprint(&db).unwrap();
+        let mut db2 = db.clone();
+        db2.subblocks[0].code = b"values2".to_vec();
+        assert_ne!(db_values, content_fingerprint(&db2).unwrap());
     }
 
     #[test]

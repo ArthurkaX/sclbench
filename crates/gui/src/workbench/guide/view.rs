@@ -8,7 +8,9 @@ use crate::guide::state::{self, Reconstruction};
 use crate::guide::{ShellRequest, Shown, Standing, Step, StepId, first_open, io};
 use crate::process::cli_binary;
 use crate::summary::{Reading, group_reasons, original_kind};
+use crate::sys::daemon;
 use crate::sys::text::{file_name, plural};
+use crate::tree::language_label;
 use crate::workbench::guide_state::typed_path;
 use crate::workbench::guide_state::{ManualSteps, VerifyReport, Way, manual_steps};
 use crate::workbench::job::Ended;
@@ -23,7 +25,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use sclbench_cli::project::view::Status;
+use sclbench_cli::project::verify::accept;
+use sclbench_cli::project::view::{Language, Status};
 use std::path::PathBuf;
 
 const STEPPER_WIDTH: f32 = 300.;
@@ -31,7 +34,11 @@ const STEPPER_WIDTH: f32 = 300.;
 const LISTED: usize = 400;
 
 impl Workbench {
-    pub fn render_guide(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_guide(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let steps = state::steps(&self.guide_facts(cx));
         let chosen = self.guide.selected.unwrap_or_else(|| first_open(&steps));
         // read again when another folder is typed: the files shown are
@@ -78,6 +85,24 @@ impl Workbench {
                     .map(|(i, step)| self.step_row(i, step, step.id == chosen, cx)),
             );
         let step = steps.iter().find(|s| s.id == chosen).cloned();
+        if chosen == StepId::Save {
+            let sclb = self.project.path.display().to_string();
+            let key = daemon::keep_state(cx)
+                .and_then(|(_, card)| card.for_project(&sclb))
+                .and_then(|card| card.scroll_key());
+            if key != self.guide.keep_scroll_seen {
+                self.guide.keep_scroll_seen = key.clone();
+                self.guide.keep_scroll_pending = key.is_some();
+            }
+            if self.guide.keep_scroll_pending && key.is_some() {
+                self.guide.keep_scroll_pending = false;
+                self.guide.keep_anchor.scroll_to(window, cx);
+                // the anchor's callback only moves the offset; notify right after it so the
+                // next frame is drawn at the new offset
+                let view = cx.entity_id();
+                window.on_next_frame(move |_, cx| cx.notify(view));
+            }
+        }
         h_flex().flex_1().min_h_0().child(stepper).child(
             div()
                 .id("guide-card")
@@ -85,11 +110,14 @@ impl Workbench {
                 .min_w_0()
                 .h_full()
                 .overflow_y_scroll()
+                .track_scroll(&self.guide.guide_scroll)
                 .p_4()
+                .pb_8()
                 .child(
                     v_flex()
                         .gap_3()
                         .max_w(px(920.))
+                        .pb_8()
                         .when_some(step, |card, step| card.child(self.card(&step, cx))),
                 ),
         )
@@ -365,7 +393,7 @@ impl Workbench {
                 "SCL not reconstructed yet: kept as they are",
             ));
         if r.waiting > 0 {
-            // each block lifted draws the card again: the bar moves block by block
+            // each block lifted draws the card again: the bar shows the blocks done
             let share = (total - r.waiting) as f32 * 100.0 / total.max(1) as f32;
             counts = counts.child(busy(
                 "lift-busy",
@@ -375,6 +403,7 @@ impl Workbench {
                     total - r.waiting
                 ),
                 Some(share),
+                cx,
             ));
         }
         let mut why = section("Why blocks are not reconstructed yet", cx);
@@ -420,7 +449,7 @@ impl Workbench {
             .iter()
             .flat_map(|p| p.blocks.iter())
             .filter(|b| wanted(self.status(b.key)))
-            .map(|b| (b.key, b.name.clone(), b.symbol.clone()))
+            .map(|b| (b.key, b.name.clone(), b.symbol.clone(), b.language))
             .collect();
         let more = rows.len().saturating_sub(LISTED);
         let list = self.block_rows(rows, cx);
@@ -447,10 +476,7 @@ impl Workbench {
                         cx,
                     )),
             )
-            .child(muted(
-                "A click opens the block with its STL and SCL side by side.",
-                cx,
-            ))
+            .child(muted(Self::list_hint(shown), cx))
             .child(
                 div()
                     .id("guide-blocks")
@@ -466,50 +492,70 @@ impl Workbench {
             })
     }
 
-    /// The first `LISTED` of `rows` (key, name, symbol), each opening its
-    /// block side by side.
+    /// The hint under step 3's block list, fitting the blocks the chosen tab shows.
+    fn list_hint(shown: Shown) -> &'static str {
+        match shown {
+            Shown::Kept => {
+                "A click opens the block in its own language; STL, LAD and FBD blocks are kept as they are."
+            }
+            Shown::NotYet => {
+                "A click opens the block with its STL and, side by side, why it is not SCL yet."
+            }
+            Shown::Scl => "A click opens the block with its STL and SCL side by side.",
+        }
+    }
+
+    /// The reason column of step 3's block list.
+    fn block_reason(status: Option<&Status>) -> String {
+        match status {
+            Some(Status::Unsupported(reason)) => reason.clone(),
+            Some(Status::Native) => "kept as it is: not SCL".into(),
+            _ => String::new(),
+        }
+    }
+
+    /// The first `LISTED` of `rows` (key, name, symbol, language), each with its
+    /// language and reason, opening its block.
     fn block_rows(
         &self,
-        rows: Vec<(BlockKey, String, Option<String>)>,
+        rows: Vec<(BlockKey, String, Option<String>, Language)>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let theme = cx.theme().clone();
-        let list = rows
-            .into_iter()
-            .take(LISTED)
-            .enumerate()
-            .map(|(i, (key, name, symbol))| {
-                let reason = match self.status(key) {
-                    Some(Status::Unsupported(reason)) => reason.clone(),
-                    _ => String::new(),
-                };
-                h_flex()
-                    .id(("guide-block", i))
-                    .px_2()
-                    .gap_3()
-                    .text_sm()
-                    .cursor_pointer()
-                    .hover(|row| row.bg(theme.accent))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_side_by_side(key, window, cx)
-                    }))
-                    .child(div().w(px(70.)).flex_none().child(name))
-                    .child(
-                        div()
-                            .w(px(180.))
-                            .flex_none()
-                            .truncate()
-                            .child(symbol.unwrap_or_default()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted_foreground)
-                            .child(reason),
-                    )
-            });
+        let list =
+            rows.into_iter()
+                .take(LISTED)
+                .enumerate()
+                .map(|(i, (key, name, symbol, language))| {
+                    let reason = Self::block_reason(self.status(key));
+                    h_flex()
+                        .id(("guide-block", i))
+                        .px_2()
+                        .gap_3()
+                        .text_sm()
+                        .cursor_pointer()
+                        .hover(|row| row.bg(theme.accent))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_side_by_side(key, window, cx)
+                        }))
+                        .child(div().w(px(70.)).flex_none().child(name))
+                        .child(div().w(px(50.)).flex_none().child(language_label(language)))
+                        .child(
+                            div()
+                                .w(px(180.))
+                                .flex_none()
+                                .truncate()
+                                .child(symbol.unwrap_or_default()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme.muted_foreground)
+                                .child(reason),
+                        )
+                });
         list.collect()
     }
 }
@@ -667,45 +713,64 @@ impl Workbench {
         let folder = field_text(&self.guide.verify_folder, cx);
         let new_folder = field_text(&self.guide.verify_new_folder, cx);
         let orig = self.project.path.clone();
-        let record = self.project.keeps_names().then(|| orig.clone());
+        let is_store = self.project.keeps_names();
+        let record = is_store.then(|| orig.clone());
+        let checked = PathBuf::from(new_dir);
         let args = crate::workbench::guide_state::verify_args(
             &orig,
-            std::path::Path::new(new_dir),
+            &checked,
             Some(&folder),
             Some(&new_folder),
             record.as_deref(),
         );
+        let project = orig.clone();
         self.guide.verify_running = true;
         self.guide.verify_result = None;
         cx.notify();
 
         let task = cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, checked_copy) = cx
                 .background_executor()
                 .spawn(async move {
-                    let out = std::process::Command::new(cli_binary())
+                    let result = match std::process::Command::new(cli_binary())
                         .args(&args)
                         .output()
-                        .map_err(|e| e.to_string())?;
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    match crate::workbench::guide_state::VerifyReport::parse(&stdout) {
-                        Ok(report) => Ok(report),
-                        Err(parse_err) => {
-                            let stderr = String::from_utf8_lossy(&out.stderr);
-                            let msg = stderr.trim();
-                            if msg.is_empty() {
-                                Err(parse_err)
-                            } else {
-                                Err(msg.to_owned())
+                    {
+                        Ok(out) => {
+                            let stdout = String::from_utf8_lossy(&out.stdout);
+                            match crate::workbench::guide_state::VerifyReport::parse(&stdout) {
+                                Ok(report) => Ok(report),
+                                Err(parse_err) => {
+                                    let stderr = String::from_utf8_lossy(&out.stderr);
+                                    let msg = stderr.trim();
+                                    if msg.is_empty() {
+                                        Err(parse_err)
+                                    } else {
+                                        Err(msg.to_owned())
+                                    }
+                                }
                             }
                         }
-                    }
+                        Err(error) => Err(error.to_string()),
+                    };
+                    let checked_copy = is_store
+                        && result.is_ok()
+                        && accept::is_written_copy(&project, &checked).unwrap_or(false);
+                    (result, checked_copy)
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.guide.verify_running = false;
+                let missing = match (&result, checked_copy) {
+                    (Ok(report), true) => report.missing_blocks.clone(),
+                    _ => Vec::new(),
+                };
                 this.guide.verify_result = Some(result);
                 this.refresh_tree(cx);
+                if checked_copy {
+                    this.close_missing_views(&missing, cx);
+                    this.read_summary(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -981,5 +1046,31 @@ impl Workbench {
                     ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Workbench;
+    use crate::guide::Shown;
+    use crate::tree::language_label;
+    use sclbench_cli::project::view::{Language, Status};
+
+    #[test]
+    fn kept_blocks_have_a_reason_and_a_fitting_hint() {
+        assert_eq!(
+            Workbench::block_reason(Some(&Status::Native)),
+            "kept as it is: not SCL"
+        );
+        assert_eq!(
+            Workbench::block_reason(Some(&Status::Unsupported("no code".into()))),
+            "no code"
+        );
+        assert!(!Workbench::list_hint(Shown::Kept).contains("STL and SCL"));
+        assert!(Workbench::list_hint(Shown::Scl).contains("STL and SCL"));
+        assert!(!Workbench::list_hint(Shown::NotYet).contains("STL and SCL"));
+        assert_eq!(language_label(Language::Stl), "STL");
+        assert_eq!(language_label(Language::Lad), "LAD");
+        assert_eq!(language_label(Language::Fbd), "FBD");
     }
 }

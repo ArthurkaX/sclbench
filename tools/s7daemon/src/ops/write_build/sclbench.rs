@@ -189,7 +189,6 @@ impl Verified {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
     use std::path::PathBuf;
 
     /// A `sclbench` that logs its arguments and answers as the real one does.
@@ -214,18 +213,7 @@ esac
 "#,
             log = dir.join("cli.log").display()
         );
-        std::fs::write(&exe, script).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // a test thread forking meanwhile holds the script's write handle until its exec: the
-        // exec fails with ETXTBSY (26) until then
-        for _ in 0..200 {
-            match std::process::Command::new(&exe).arg("probe").output() {
-                Err(e) if e.raw_os_error() == Some(26) => {
-                    std::thread::sleep(std::time::Duration::from_millis(10))
-                }
-                _ => break,
-            }
-        }
+        crate::util::test_script::write_script(&exe, &script);
         let _ = std::fs::remove_file(dir.join("cli.log"));
         exe
     }

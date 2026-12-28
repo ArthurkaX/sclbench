@@ -9,6 +9,7 @@ pub(in crate::project) mod stl_calls;
 pub(in crate::project) mod stl_instance_inputs;
 pub(in crate::project) mod stl_members;
 pub(in crate::project) mod stl_staging;
+pub mod sysif;
 use self::stl_members::{Accesses, Touched, db_accesses};
 use super::core::subblocks::{
     block_info, code_subblock, declaration_text_subblock, editor_record, holds_code, network_table,
@@ -136,8 +137,9 @@ pub fn diff_text(
     let p = super::open(project)?;
     let mut symbols = SymbolTable::for_project(&p);
     let mut blocks = super::blocks_in(&p, folder)?;
-    let target_had_no_text =
-        super::find_block(&blocks, block).is_some_and(|b| declaration_text_subblock(b).is_none());
+    let had_stored_text =
+        super::find_block(&blocks, block).is_some_and(|b| declaration_text_subblock(b).is_some());
+    let target_had_no_text = !had_stored_text;
     let names_list: Vec<String> = names_from.into_iter().map(str::to_owned).collect();
     if let Some(applied) = super::apply_names_from_used(&p, &mut blocks, &names_list)? {
         applied.print_pairs(|name| name.eq_ignore_ascii_case(block));
@@ -156,7 +158,8 @@ pub fn diff_text(
     let b = super::find_block(&blocks, block).ok_or_else(|| Failure::input("block not found"))?;
     if b.kind == BlockType::Db {
         let s = code_subblock(b).ok_or_else(|| Failure::input("block has no subblock"))?;
-        let (text, initial_values) = selection.db_diff_text(b, s, without_initial_values);
+        let (text, initial_values) =
+            selection.db_diff_text(b, s, without_initial_values, had_stored_text);
         let name = format!("{}{}", b.kind, b.number);
         let text = format!(
             "{text}\n// BEGIN actual values are not shown here: equal DB texts can still differ in \
@@ -215,6 +218,39 @@ pub fn run_diff_text(
     } else {
         outln!("{}", answer.text)
     }
+}
+
+/// Renders the SFCs and SFBs of one folder for the Standard Library table
+/// (`sclbench sysif build`), exactly as `project stl --folder F --out DIR`
+/// renders them; a block that fails to decode is skipped as it writes no
+/// file there.
+pub(crate) fn render_library_blocks(
+    project_path: &Path,
+    project: &sclbench_s7p::Project,
+    folder: &str,
+) -> Result<Vec<(BlockType, u32, String)>, Failure> {
+    let symbols = SymbolTable::for_project(project);
+    let (blocks, _) = super::named_blocks_in_used(project, Some(folder), &[])?;
+    let udts = udt_texts_for_project_many(project, Some(folder), &[])?;
+    let names = super::program_names(project_path, project, Some(folder))?;
+    let selection = Selection::new(&blocks, &udts, &symbols, &names);
+    let annotations = Annotations {
+        offsets: false,
+        registers: false,
+        exact_reals: false,
+        ignore_label_names: false,
+        written_calls: true,
+    };
+    let mut out = Vec::new();
+    for b in &blocks {
+        if !matches!(b.kind, BlockType::Sfc | BlockType::Sfb) {
+            continue;
+        }
+        if let Ok(text) = render(b, &selection, &annotations) {
+            out.push((b.kind, b.number, text));
+        }
+    }
+    Ok(out)
 }
 
 /// Every block into `dir/NAME.awl` (FC12.awl, DB5.awl), a status line
@@ -413,8 +449,14 @@ impl<'a> Selection<'a> {
 
     /// DB `b`'s difference text (attributes, structure/types, initial values if available,
     /// never the `BEGIN` actual values).
-    fn db_diff_text(&self, b: &Block, code: &Subblock, without_initial: bool) -> (String, bool) {
-        db_source::diff_text(b, code, &self.instances, without_initial)
+    fn db_diff_text(
+        &self,
+        b: &Block,
+        code: &Subblock,
+        without_initial: bool,
+        had_stored_text: bool,
+    ) -> (String, bool) {
+        db_source::diff_text(b, code, &self.instances, without_initial, had_stored_text)
     }
 
     /// The selection's symbols with those a block's editor record keeps.

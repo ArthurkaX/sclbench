@@ -3,7 +3,7 @@
 //! declaration's name and the spans of the path segments of `BEGIN`
 //! assignments.
 
-use crate::project::core::layout::{Node, ParsedText, unquote_name};
+use sclbench_mc7::layout::{Node, ParsedText, unquote_name};
 use std::collections::BTreeMap;
 
 /// Formats a new member name for a declaration and its references.
@@ -121,18 +121,12 @@ fn check_duplicates(nodes: &[Node], names: &BTreeMap<String, String>) -> Result<
     Ok(())
 }
 
-/// A current field path's leaf, indexes excluded.
-pub fn positional_name(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    upper
-        .strip_prefix("STAT")
-        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-}
+pub use sclbench_mc7::db_match::positional_name;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::core::layout::{fields, parse_declarations_text};
+    use sclbench_mc7::layout::{fields, parse_declarations_text};
 
     const SRC: &str = "DATA_BLOCK DB 1\nVERSION : 0.1\nSTRUCT\n\
         s : STRUCT\n a : INT ;\n b : BOOL ; // keep this\nEND_STRUCT ;\n\

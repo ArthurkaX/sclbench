@@ -11,7 +11,8 @@ use crate::desktop::branches::{Branches, refusal};
 use crate::desktop::evidence;
 use crate::desktop::evidence::{AddLine, DocKept, IoKept, Kept, ResultLine};
 use crate::desktop::menu::{
-    Absence, Action, Busy, Command, Freshness, Linked, ProjectInfo, unavailable,
+    Absence, Action, Busy, Command, Freshness, Linked, ProjectInfo, RunResult, unavailable,
+    upload_unavailable,
 };
 use crate::desktop::partner;
 use crate::desktop::title::{ProjectRef, last_component};
@@ -108,6 +109,8 @@ pub struct Page {
     pub sclbench_pending: bool,
     /// What is selected in the Manager, or what keeps it from writing.
     pub note: Option<String>,
+    /// The text report of the last failed run, when a click on `note` opens it.
+    pub report: Option<String>,
     pub rows: Vec<Row>,
     /// The rows of `0 More`.
     pub more: Vec<Row>,
@@ -159,25 +162,13 @@ fn action_row(
     )
 }
 
-/// Why `U Compare with upload…` cannot run now: it needs a project folder and a sync folder
-/// (where `upload =` is remembered), and no run going on.
-pub fn upload_unavailable(info: &ProjectInfo, busy: &Busy) -> Option<String> {
-    if info.project.path.is_none() {
-        return Some("the window title gave no project folder".into());
-    }
-    if info.sync.is_none() {
-        return Some("no sync folder".into());
-    }
-    busy.running
-        .as_ref()
-        .map(|what| format!("wait: {what} is running"))
-}
-
 /// `U Compare with upload…`: the remembered upload's folder name in the hint, else how to
 /// choose one; greyed like the menu's other rows.
 fn upload_row(i: usize, info: &ProjectInfo, busy: &Busy) -> Row {
     let hint = match info.upload.as_deref() {
-        Some(upload) => format!("upload {}", crate::util::folder_name(Path::new(upload))),
+        Some(upload) => {
+            crate::desktop::online_diff::upload_label(&crate::util::folder_name(Path::new(upload)))
+        }
         None => "pick the upload project (.s7p)".into(),
     };
     greyed(
@@ -226,19 +217,32 @@ fn selection_list(info: &ProjectInfo) -> Option<String> {
     Some(c.items_label(3))
 }
 
-fn page_note(info: &ProjectInfo, busy: &Busy) -> Option<String> {
+fn page_result<'a>(info: &ProjectInfo, busy: &'a Busy) -> Option<&'a RunResult> {
+    busy.result
+        .as_ref()
+        .filter(|r| r.project.as_deref().is_none_or(|k| k == info.project.key()))
+}
+
+fn page_note(info: &ProjectInfo, busy: &Busy) -> (Option<String>, Option<String>) {
     if busy.manager {
-        Some("SIMATIC Manager shows a dialog: no writing".into())
+        (
+            Some("SIMATIC Manager shows a dialog: no writing".into()),
+            None,
+        )
     } else if let Some(line) = busy.running_line() {
-        Some(line)
-    } else if let Some(result) = &busy.result {
-        Some(result.line())
+        (Some(line), None)
+    } else if let Some(result) = page_result(info, busy) {
+        let open = (!result.ok).then(|| result.open.clone()).flatten();
+        (Some(result.line()), open)
     } else if let Some(note) = busy.silent_note() {
-        Some(note)
+        (Some(note), None)
     } else {
-        info.context
-            .as_ref()
-            .map(|c| format!("selected: {}", c.describe()))
+        (
+            info.context
+                .as_ref()
+                .map(|c| format!("selected: {}", c.describe())),
+            None,
+        )
     }
 }
 
@@ -385,7 +389,7 @@ fn more_rows(i: usize, info: &ProjectInfo, busy: &Busy, linked: Option<&Linked>)
 /// The page of project `i` of the menu's list.
 pub fn page(i: usize, info: &ProjectInfo, busy: &Busy) -> Page {
     let (changed, tone) = changed(info);
-    let note = page_note(info, busy);
+    let (note, report) = page_note(info, busy);
     let linked = info.sclbench.as_ref();
     let hint = import_hint(info, linked);
     let mut rows = primary_rows(i, info, busy, hint);
@@ -408,6 +412,7 @@ pub fn page(i: usize, info: &ProjectInfo, busy: &Busy) -> Page {
         sclbench: linked.map(|l| l.line()).unwrap_or_default(),
         sclbench_pending: linked.is_some_and(|l| l.pending > 0),
         note,
+        report,
         rows,
         more,
         index: i,
@@ -441,6 +446,7 @@ fn absent_page(why: Absence, busy: &Busy) -> Page {
         sclbench_pending: false,
         // a run goes on without the Manager too (a sync it started): its line follows it here
         note: busy.running_line(),
+        report: None,
         rows,
         more: Vec::new(),
         index: 0,
@@ -516,10 +522,7 @@ impl Note {
 /// each a checkout on disk, refused while the disk holds uncommitted changes. Its note says why
 /// rows are greyed, or that some branches are left out.
 pub fn branch_rows(b: &Branches, busy: &Busy) -> (Vec<Row>, Option<Note>) {
-    let wait = busy
-        .running
-        .as_ref()
-        .map(|what| format!("wait: {what} is running"));
+    let wait = busy.running.as_ref().map(|_| "wait: busy".to_string());
     let dirty = (!b.uncommitted.is_empty()).then(|| refusal(b.uncommitted.len()));
     let rows = b
         .names
@@ -585,7 +588,10 @@ pub fn settings_note(s: &Settings) -> Note {
     match &s.reloaded {
         Some(said) if s.hotkey_problem.is_some() => Note::warn(format!("read again: {said}")),
         Some(said) => Note::info(format!("read again: {said}")),
-        None => Note::info(format!("{} · 7 opens it, 8 reads it again", s.ini)),
+        None => Note::info(format!(
+            "{} · Enter opens it in Notepad · 8 reads it again",
+            s.ini
+        )),
     }
 }
 
@@ -648,8 +654,35 @@ pub fn settings_rows(s: &Settings) -> Vec<Row> {
             '6',
             "Menu",
             match c.menu {
-                Menu::Window => "this window".into(),
+                Menu::Window => "quick window".into(),
                 Menu::Classic => "Win32 menu, at the next start".into(),
+            },
+        ),
+        open(
+            'T',
+            "Ignore time stamps",
+            if c.ignore_time {
+                "on".into()
+            } else {
+                "off".into()
+            },
+        ),
+        open(
+            'L',
+            "Ignore label names",
+            if c.ignore_label_names {
+                "on".into()
+            } else {
+                "off".into()
+            },
+        ),
+        open(
+            'C',
+            "Ignore comments",
+            if c.ignore_comments {
+                "on".into()
+            } else {
+                "off".into()
             },
         ),
         open('7', "Open s7daemon.ini", "in Notepad".into()),
@@ -857,12 +890,10 @@ impl EvidenceState {
 }
 
 fn wait_reason(busy: &Busy, ev: &EvidenceState) -> Option<String> {
-    if let Some(what) = &busy.running {
-        return Some(format!("wait: {what} is running"));
+    if busy.running.is_some() {
+        return Some("wait: busy".into());
     }
-    ev.busy
-        .as_ref()
-        .map(|what| format!("wait: {what} is running"))
+    ev.busy.as_ref().map(|_| "wait: busy".to_string())
 }
 
 /// The rows of the evidence page: A, I, D, O, C and (without a `.sclb`) N; the reasons are the
@@ -938,7 +969,7 @@ pub fn evidence_rows(
         ),
     ];
     if ev.sclb.is_none() {
-        let create_reason = if info.sync.is_none() {
+        let create_reason = if info.sync.is_none() || info.branch.is_empty() {
             Some("2 creates it".to_string())
         } else if info.project.path.is_none() {
             Some("the window title gave no project folder".to_string())
@@ -1072,10 +1103,7 @@ mod tests {
         let p = page(0, &i, &busy);
         let u = keyed(&p.rows, 'U');
         assert!(!u.enabled());
-        assert_eq!(
-            u.unavailable.as_deref(),
-            Some("wait: Compare of plant is running")
-        );
+        assert_eq!(u.unavailable.as_deref(), Some("wait: busy"));
     }
 
     #[test]
@@ -1098,6 +1126,7 @@ mod tests {
         );
         let busy = Busy {
             running: Some("Compare of plant".into()),
+            running_id: None,
             running_s: 12,
             manager: false,
             silent: false,
@@ -1118,11 +1147,7 @@ mod tests {
             Some("running: Compare of plant · Reading blocks from STEP 7 · 120 of 446 · 12 s")
         );
         for k in ['1', '2', '3', '5'] {
-            assert_eq!(
-                keyed(&p.rows, k).hint,
-                "wait: Compare of plant is running",
-                "{k}"
-            );
+            assert_eq!(keyed(&p.rows, k).hint, "wait: busy", "{k}");
         }
         assert!(keyed(&p.more, '7').enabled());
         // the Manager busy in the run's COM call: the window opens all the same and says so
@@ -1138,10 +1163,7 @@ mod tests {
         );
         let s = keyed(&p.more, 'S');
         assert_eq!(s.act, Act::Run(Command::Run(3, Action::ExportSelection)));
-        assert_eq!(
-            keyed(&p.more, '4').hint,
-            "wait: Compare of plant is running"
-        );
+        assert_eq!(keyed(&p.more, '4').hint, "wait: busy");
         assert!(!s.enabled());
         let p = page(
             0,
@@ -1213,7 +1235,7 @@ mod tests {
         };
         assert_eq!(
             keyed(&page(0, &info(0, true), &running).rows, '6').hint,
-            "wait: Disk → STEP 7 of plant is running"
+            "wait: busy"
         );
         // sclbench opens the project folder itself: no sync folder needed
         let nine = keyed(&p.rows, '9');
@@ -1314,7 +1336,7 @@ mod tests {
             ..Busy::default()
         };
         let (rows, _) = branch_rows(&branches(Some("a"), &["a", "b"], 0), &busy);
-        assert_eq!(rows[1].hint, "wait: Export of plant is running");
+        assert_eq!(rows[1].hint, "wait: busy");
 
         let names: Vec<String> = (0..12).map(|i| format!("b{i}")).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -1340,7 +1362,7 @@ mod tests {
         };
         let rows = settings_rows(&s);
         let keys: String = rows.iter().map(|r| r.key).collect();
-        assert_eq!(keys, "12345678");
+        assert_eq!(keys, "123456TLC78");
         let hints: Vec<&str> = rows.iter().map(|r| r.hint.as_str()).collect();
         assert_eq!(
             hints,
@@ -1351,16 +1373,19 @@ mod tests {
                 "git on PATH",
                 "s7com32.exe, else s7read32/s7write32",
                 "Win32 menu, at the next start",
+                "on",
+                "on",
+                "on",
                 "in Notepad",
                 "read again, the key with it",
             ]
         );
         assert!(
-            rows[..7]
+            rows[..10]
                 .iter()
                 .all(|r| r.act == Act::Run(Command::OpenSettings))
         );
-        assert_eq!(rows[7].act, Act::Run(Command::ReloadSettings));
+        assert_eq!(rows[10].act, Act::Run(Command::ReloadSettings));
         let d = settings_rows(&Settings {
             ini: String::new(),
             config: Config::default(),
@@ -1376,6 +1401,48 @@ mod tests {
                 "s7com32.exe, else s7read32/s7write32"
             )
         );
+        assert_eq!(
+            (
+                d[5].hint.as_str(),
+                d[6].hint.as_str(),
+                d[7].hint.as_str(),
+                d[8].hint.as_str()
+            ),
+            ("quick window", "on", "on", "on")
+        );
+        let off = Config {
+            ignore_time: false,
+            ignore_label_names: false,
+            ignore_comments: false,
+            ..Config::default()
+        };
+        let rows = settings_rows(&Settings {
+            ini: String::new(),
+            config: off,
+            hotkey_problem: None,
+            reloaded: None,
+            sclbench: Ok(PathBuf::from(r"C:\bin\sclbench.exe")),
+        });
+        assert_eq!(
+            (
+                rows[6].hint.as_str(),
+                rows[7].hint.as_str(),
+                rows[8].hint.as_str()
+            ),
+            ("off", "off", "off")
+        );
+        assert_eq!(
+            (
+                rows[6].label.as_str(),
+                rows[7].label.as_str(),
+                rows[8].label.as_str()
+            ),
+            (
+                "Ignore time stamps",
+                "Ignore label names",
+                "Ignore comments"
+            )
+        );
     }
 
     #[test]
@@ -1389,7 +1456,7 @@ mod tests {
         };
         assert_eq!(
             settings_note(&s),
-            Note::info(r"C:\bin\s7daemon.ini · 7 opens it, 8 reads it again")
+            Note::info(r"C:\bin\s7daemon.ini · Enter opens it in Notepad · 8 reads it again")
         );
         s.reloaded = Some("hotkey Alt+Q, over SIMATIC Manager".into());
         assert_eq!(
@@ -1426,6 +1493,15 @@ mod tests {
         let mut no_sync = p.info.clone();
         no_sync.sync = None;
         let rows = evidence_rows(&no_sync, &p.busy, &ev, tool);
+        assert_eq!(keyed(&rows, 'N').hint, "2 creates it");
+        assert!(!keyed(&rows, 'N').enabled());
+        // a project folder that names a sync folder which does not exist yet (no git branch):
+        // the daemon gives the folder's path, the state says `new: 2 creates it`
+        let mut unsynced = p.info.clone();
+        unsynced.branch.clear();
+        unsynced.status = "new: 2 creates it".into();
+        unsynced.synced = false;
+        let rows = evidence_rows(&unsynced, &p.busy, &ev, tool);
         assert_eq!(keyed(&rows, 'N').hint, "2 creates it");
         assert!(!keyed(&rows, 'N').enabled());
         let rows = evidence_rows(
@@ -1511,7 +1587,7 @@ mod tests {
             ..Busy::default()
         };
         let rows = evidence_rows(&p.info, &running, &ev, tool);
-        assert_eq!(keyed(&rows, 'A').hint, "wait: Export of plant is running");
+        assert_eq!(keyed(&rows, 'A').hint, "wait: busy");
     }
 
     #[test]
@@ -1626,18 +1702,24 @@ mod tests {
             what: "Export of plant".into(),
             ok: true,
             text: "written 3, kept 1\nClick for the report.".into(),
+            project: None,
+            open: None,
         };
         assert_eq!(result.line(), "ok: Export of plant · written 3, kept 1");
         let failed = RunResult {
             what: "Import of plant".into(),
             ok: false,
             text: "problems:\nrefused 1".into(),
+            project: None,
+            open: Some(r"C:\plant\.git\s7sync\reports\import-1.txt".into()),
         };
         assert_eq!(failed.line(), "failed: Import of plant · problems:");
         let empty = RunResult {
             what: "Commit of plant".into(),
             ok: true,
             text: String::new(),
+            project: None,
+            open: None,
         };
         assert_eq!(empty.line(), "ok: Commit of plant");
         let i = info(1, true);
@@ -1653,9 +1735,23 @@ mod tests {
             result: Some(failed),
             ..Busy::default()
         };
+        let failed_page = page(0, &i, &busy);
         assert_eq!(
-            page(0, &i, &busy).note.as_deref(),
+            failed_page.note.as_deref(),
             Some("failed: Import of plant · problems:")
         );
+        assert_eq!(
+            failed_page.report.as_deref(),
+            Some(r"C:\plant\.git\s7sync\reports\import-1.txt")
+        );
+        // a result of another project does not show on this project's page
+        let busy = Busy {
+            result: Some(RunResult {
+                project: Some("another".into()),
+                ..failed_page.busy.result.clone().unwrap()
+            }),
+            ..Busy::default()
+        };
+        assert!(page(0, &i, &busy).note.is_none());
     }
 }

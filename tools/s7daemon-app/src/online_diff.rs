@@ -67,6 +67,7 @@ pub trait Host {
         block: &str,
         keep_startup: bool,
         update_source: bool,
+        source_only: bool,
     ) -> Result<(), String>;
     /// The merge a DB take would write, read before the confirmation: `(kept, from_cpu)`, the
     /// project's startup values that would be kept and those that would come from the CPU.
@@ -134,6 +135,7 @@ pub struct OnlineDiffView {
     /// Search text above the list (`Ctrl+F` or `/` opens the field); filters by block name.
     search: String,
     search_open: bool,
+    search_select_all: bool,
     focus: FocusHandle,
     list: UniformListScrollHandle,
     details: ScrollHandle,
@@ -194,6 +196,7 @@ impl OnlineDiffView {
             selected: 0,
             search: String::new(),
             search_open: false,
+            search_select_all: false,
             focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
             details: ScrollHandle::new(),
@@ -249,8 +252,9 @@ impl OnlineDiffView {
 
     pub fn update_from(&mut self, project: String, origin: Origin, state: State) {
         let same = self.project == project && self.origin == origin;
+        let clears = clears_status_for(same, &state);
         self.origin = origin;
-        if !same {
+        if clears {
             self.restore = RestoreUi::Idle;
             self.status = None;
             self.keep_selected = None;
@@ -403,6 +407,7 @@ impl OnlineDiffView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.diffs.clear();
         self.reset_diff_view();
+        self.status = None;
         self.host.refresh();
         cx.notify();
     }
@@ -487,18 +492,23 @@ impl OnlineDiffView {
 
     /// Starts the confirmation for the selected differing / only-CPU block ("Take from CPU").
     /// A DB of the project first reads the merge of its startup values, so the confirmation
-    /// says what would be kept before anything is written.
+    /// says what would be kept before anything is written. A block equal to the CPU/upload
+    /// whose source is stale gets the reduced "Update source" confirmation (no block copy).
     fn ask_restore(&mut self, cx: &mut Context<Self>) {
         if self.origin == Origin::Step7 || self.restore != RestoreUi::Idle {
             return;
         }
-        let Some(block) = self
-            .selected_block()
-            .filter(|b| self.sides(b).is_some())
-            .cloned()
-        else {
+        let Some(block) = self.selected_block().cloned() else {
             return;
         };
+        if self.sides(&block).is_none() {
+            if block.can_update_source_only(self.origin) {
+                self.restore_scroll.set_offset(point(px(0.), px(0.)));
+                self.restore = RestoreUi::confirm_source(&block);
+                cx.notify();
+            }
+            return;
+        }
         self.restore_scroll.set_offset(point(px(0.), px(0.)));
         if block.restore.db && block.restore.in_project {
             self.restore = RestoreUi::Preparing {
@@ -725,12 +735,13 @@ impl OnlineDiffView {
     }
 
     fn confirm_restore(&mut self, cx: &mut Context<Self>) {
+        let source_only = self.restore.is_source_only();
         let Some((block, keep_startup, update_source)) = self.restore.start() else {
             return;
         };
-        if let Err(why) = self
-            .host
-            .restore_from_cpu(&block, keep_startup, update_source)
+        if let Err(why) =
+            self.host
+                .restore_from_cpu(&block, keep_startup, update_source, source_only)
         {
             self.restore.finish();
             self.status = Some(RestoreStatus {
@@ -775,16 +786,19 @@ impl OnlineDiffView {
         if let RestoreState::NameList { list } = &state {
             let ui = TakeNameUi::new(list.clone());
             let mut summary = take_list_summary(list);
-            if list.members.is_empty() {
+            let empty = list.members.is_empty() && !list.sync_only;
+            if empty {
                 summary = list
                     .reason
                     .clone()
                     .or_else(|| list.first_difference.clone())
                     .unwrap_or_else(|| "no member matches the backup".into());
             }
-            self.take = Some(ui);
+            self.take = (!empty).then_some(ui);
             self.take_scroll.set_offset(point(px(0.), px(0.)));
-            self.scroll_take_cursor();
+            if !empty {
+                self.scroll_take_cursor();
+            }
             self.status = Some(RestoreStatus {
                 block: block.to_string(),
                 summary,
@@ -1048,6 +1062,7 @@ impl OnlineDiffView {
     /// Opens the search field above the list; the current text stays for editing.
     fn open_search(&mut self) {
         self.search_open = true;
+        self.search_select_all = false;
     }
 
     /// Rebuilds the list, keeping the selected block when it is still shown.
@@ -1093,30 +1108,24 @@ impl OnlineDiffView {
     fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = event.keystroke.key.to_ascii_lowercase();
         match key.as_str() {
-            "escape" => {
-                self.search.clear();
-                self.search_open = false;
-                self.refilter_search();
-                cx.notify();
-            }
-            "backspace" => {
-                if self.search.pop().is_some() {
-                    self.refilter_search();
-                }
-                cx.notify();
-            }
             "up" | "down" | "home" | "end" => {
                 self.move_selection(&key);
                 cx.notify();
             }
             "enter" => self.show_selected(cx),
             _ => {
-                if let Some(ch) = typed_char(&event.keystroke)
-                    && !ch.is_control()
-                {
-                    self.search.push(ch);
-                    self.refilter_search();
-                    cx.notify();
+                let ch = typed_char(&event.keystroke).filter(|c| !c.is_control());
+                match search_text_action(&mut self.search, &mut self.search_select_all, &key, ch) {
+                    SearchEdit::Close => {
+                        self.search_open = false;
+                        self.refilter_search();
+                        cx.notify();
+                    }
+                    SearchEdit::Changed => {
+                        self.refilter_search();
+                        cx.notify();
+                    }
+                    SearchEdit::None => {}
                 }
             }
         }
@@ -1129,6 +1138,10 @@ impl OnlineDiffView {
             return;
         }
         if k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
+            if search_control_key(&key, self.search_open, &mut self.search_select_all) {
+                cx.notify();
+                return;
+            }
             if key == "f"
                 && self.take.is_none()
                 && self.code.is_none()
@@ -1208,9 +1221,13 @@ impl OnlineDiffView {
     }
 
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
-        if matches!(self.restore, RestoreUi::Confirm { .. }) {
+        if matches!(
+            self.restore,
+            RestoreUi::Confirm { .. } | RestoreUi::ConfirmSource { .. }
+        ) {
             self.restore = RestoreUi::Idle;
         }
+        leave_search(&mut self.search_open, &mut self.search_select_all);
         if i < self.visible().len() && i != self.selected {
             self.selected = i;
             self.details.set_offset(point(px(0.), px(0.)));
@@ -1243,6 +1260,79 @@ fn names_header_note(names_from_offline: bool, interface_differs: bool) -> Optio
         (true, _) => Some("names from offline"),
         (false, true) => Some("interface differs: no names applied"),
         (false, false) => None,
+    }
+}
+
+/// A new comparison (another project, or the loading state of a fresh compare) starts with
+/// no old status line hanging under it.
+fn clears_status_for(same: bool, state: &State) -> bool {
+    !same || matches!(state, State::Loading)
+}
+
+/// A click on a row takes the focus out of Search: the filter stays, the next key is a
+/// window key (for example M) again.
+fn leave_search(search_open: &mut bool, select_all: &mut bool) {
+    *search_open = false;
+    *select_all = false;
+}
+
+/// Ctrl+A inside Search: true when it selected the field's whole text.
+fn search_control_key(key: &str, search_open: bool, select_all: &mut bool) -> bool {
+    if search_open && key == "a" {
+        *select_all = true;
+        return true;
+    }
+    false
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchEdit {
+    None,
+    Changed,
+    Close,
+}
+
+/// Edits the search text: Esc clears and closes, Backspace deletes the selection or one
+/// character, any other printable character (including `/`) is typed, replacing a selection.
+fn search_text_action(
+    search: &mut String,
+    select_all: &mut bool,
+    key: &str,
+    ch: Option<char>,
+) -> SearchEdit {
+    match key {
+        "escape" => {
+            search.clear();
+            *select_all = false;
+            SearchEdit::Close
+        }
+        "backspace" => {
+            if *select_all {
+                *select_all = false;
+                if search.is_empty() {
+                    SearchEdit::None
+                } else {
+                    search.clear();
+                    SearchEdit::Changed
+                }
+            } else if search.pop().is_some() {
+                SearchEdit::Changed
+            } else {
+                SearchEdit::None
+            }
+        }
+        _ => {
+            if let Some(ch) = ch {
+                if *select_all {
+                    search.clear();
+                    *select_all = false;
+                }
+                search.push(ch);
+                SearchEdit::Changed
+            } else {
+                SearchEdit::None
+            }
+        }
     }
 }
 

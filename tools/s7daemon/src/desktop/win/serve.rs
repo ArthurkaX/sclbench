@@ -72,9 +72,12 @@ impl Handler for Tray {
 
     fn call(&self, op: &Op) -> Result<Reply, String> {
         match op {
-            Op::Projects | Op::Show(_) | Op::WriteBuild(_) | Op::Menu(_) | Op::Choose(_) => {
-                self.ask(op.clone())
-            }
+            Op::Projects
+            | Op::Show(_)
+            | Op::WriteBuild(_)
+            | Op::KeepOriginal(_)
+            | Op::Menu(_)
+            | Op::Choose(_) => self.ask(op.clone()),
             // the run's own flag: no need of the tray's thread, which may be in a menu
             Op::Cancel(c) => super::write::cancel(c),
             Op::Open(_) => Err("open goes to sclbench-gui, not to s7daemon".into()),
@@ -128,6 +131,13 @@ pub(super) fn answer(hwnd: HWND, lparam: LPARAM) {
             let started = super::write::start(hwnd, w);
             if let Err(why) = &started {
                 log(&format!("channel: write_build refused: {why}"));
+            }
+            started
+        }
+        Op::KeepOriginal(k) => {
+            let started = super::write::start_keep(hwnd, k);
+            if let Err(why) = &started {
+                log(&format!("channel: keep_original refused: {why}"));
             }
             started
         }

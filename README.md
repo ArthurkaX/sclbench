@@ -8,7 +8,7 @@ copy of the project in STEP 7, and shows block by block what is equal to the ori
 is not.
 
 <p align="center"><img src="img/sclbench-demo.gif"
-alt="A tour of the sclbench window on a test project: open an uploaded STEP 7 project, 303 of 335 code blocks come back as SCL, FB51 shown as SCL beside its STL, a model proposes 84 names that are reviewed and accepted, the same block now readable, then the sources for STEP 7 and the HTML report"
+alt="A tour on a made-up boiler house project: the s7daemon menu over SIMATIC Manager, the project compared with an upload, three changed timer values of FC232 taken into the project; then an upload without sources: 68 of 73 SCL blocks come back as SCL, a pump block gets its names, the result is written into STEP 7, 128 of 134 blocks equal the original and one of the six differences is looked at and accepted"
 width="100%"></p>
 
 This is an independent MIT-licensed tool, not a Siemens product.

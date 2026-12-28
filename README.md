@@ -1,18 +1,34 @@
 # sclbench
 
-Readable SCL back from SIMATIC S7-300/400 blocks whose sources are lost.
+Recover and maintain SIMATIC S7-300/400 projects whose sources are lost or no longer match the PLC.
 
-You have a STEP 7 V5.x project, often an upload from a running PLC, that holds the compiled
-blocks but not the S7-SCL sources they were compiled from. sclbench reads that project
-without changing it, turns the FCs and FBs compiled from S7-SCL back into SCL, lets a
-language model or your own agent propose names and comments for the variables, and writes
-sources, a symbol table and a compile order that your STEP 7 compiles into the same program.
+sclbench reads a STEP 7 V5.x project or an upload without changing it, turns the blocks compiled
+from S7-SCL back into readable SCL, helps to name the variables, writes the result into a new
+copy of the project in STEP 7, and shows block by block what is equal to the original and what
+is not.
 
 <p align="center"><img src="img/sclbench-demo.gif"
 alt="A tour of the sclbench window on a test project: open an uploaded STEP 7 project, 303 of 335 code blocks come back as SCL, FB51 shown as SCL beside its STL, a model proposes 84 names that are reviewed and accepted, the same block now readable, then the sources for STEP 7 and the HTML report"
 width="100%"></p>
 
 This is an independent MIT-licensed tool, not a Siemens product.
+
+## When you need it
+
+1. **There is a project, but the PLC runs something else.** Compare the project with the CPU
+   or with an upload, see both texts of a block side by side, and take single blocks into the
+   project. It is backed up before each take, and names and comments that a taken block lost
+   come back from the backup where the code is the same.
+2. **There is no project, only an upload.** SCL comes back from the machine code, the other
+   blocks are shown as STL. An IO list, a WinCC flexible panel backup, the plant's documents
+   and older projects with matching blocks serve as evidence for the names, which you, your
+   agent or a language model propose. The result is a complete STEP 7 project again.
+3. **There is an upload and only some of the sources.** The rest is reconstructed. Where a
+   block does not compile to the same bytes, you compare the two and either accept the
+   difference or keep the original block.
+
+Afterwards the same project file serves for maintenance: edit a block, write only the changes
+into STEP 7, and keep the history.
 
 ## What it does
 
@@ -40,6 +56,8 @@ This is an independent MIT-licensed tool, not a Siemens product.
   CPU or with an upload, and takes single blocks from either (see below).
 - **Evidence for the names.** Tags, alarms and screens of WinCC flexible panel backups, and
   the names of an older offline project whose blocks match the upload.
+- **Changes after the recovery.** An edited block is kept with its history, and only the changes
+  are written into STEP 7. `project stamps` lists the time stamp conflicts STEP 7 would report.
 - **A report for colleagues:** one self-contained HTML file with the summary, every block
   with its STL and SCL, and the names.
 

@@ -10,7 +10,7 @@
 //! list at `0x1c + 2` (as the old script did) lands on the high half of the
 //! last offset and the count, giving bogus LCIDs 0x0000/0x0001.
 
-use crate::error::Error;
+use crate::Error;
 
 pub struct StringStore<'a> {
     data: &'a [u8],
@@ -165,6 +165,18 @@ pub fn lcid_name(lcid: u16) -> Option<&'static str> {
         0x0409 => Some("en-US"),
         0x0415 => Some("pl-PL"),
         0x0419 => Some("ru-RU"),
+        _ => None,
+    }
+}
+
+/// The LCID of a language name recorded in a project database. Only names
+/// that [`lcid_name`] knows are mapped; any other name stays unproven.
+pub fn lcid_from_name(name: &str) -> Option<u16> {
+    match name {
+        "de-DE" => Some(0x0407),
+        "en-US" => Some(0x0409),
+        "pl-PL" => Some(0x0415),
+        "ru-RU" => Some(0x0419),
         _ => None,
     }
 }

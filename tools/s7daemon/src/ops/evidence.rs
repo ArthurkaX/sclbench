@@ -94,6 +94,7 @@ fn add_one(exe: &Path, sclb: &str, file: &Path, name: &str) -> Result<AddLine, S
     Ok(AddLine::Kept {
         replaced: field("action") == Some("replaced"),
         name: field("name").unwrap_or(name).to_string(),
+        format: field("format").unwrap_or_default().to_string(),
         device: field("device").unwrap_or_default().to_string(),
         tags: count("tags"),
         connections: count("connections"),
@@ -102,8 +103,8 @@ fn add_one(exe: &Path, sclb: &str, file: &Path, name: &str) -> Result<AddLine, S
 
 /// Whether sclbench refused because the name is kept already.
 fn kept_already(why: &str) -> bool {
-    why.to_ascii_lowercase()
-        .contains("holds an hmi panel named")
+    let why = why.to_ascii_lowercase();
+    why.contains("holds an hmi panel named") || why.contains("holds an hmi project database named")
 }
 
 /// Adds `files` one by one, each with its own `sclbench hmi add --json`, so that one bad file
@@ -270,6 +271,71 @@ fn json_count(value: &serde_json::Value, key: &str) -> usize {
         .unwrap_or(0) as usize
 }
 
+/// A refused `io import --json`: its list of `{row, column, reason}` becomes the first
+/// errors and their count.
+fn refusal_text(ran: &Ran) -> Option<String> {
+    let value: Vec<serde_json::Value> = serde_json::from_str(ran.stdout.trim()).ok()?;
+    if value.is_empty() {
+        return None;
+    }
+    let errors: Vec<String> = value
+        .iter()
+        .take(3)
+        .map(|item| {
+            let row = item
+                .get("row")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let column = item
+                .get("column")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("header");
+            let why = item
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("refused");
+            format!("row {row}: {column}: {why}")
+        })
+        .collect();
+    let mut text = format!(
+        "refused, {} error{}: {}",
+        value.len(),
+        if value.len() == 1 { "" } else { "s" },
+        errors.join("; ")
+    );
+    if value.len() > 3 {
+        text += &format!("; and {} more", value.len() - 3);
+    }
+    Some(text)
+}
+
+/// What `io import --json` counted, in words: the rows and the names proposed always, the
+/// rest when there are any.
+fn io_counts(value: &serde_json::Value) -> String {
+    let counts = value.get("counts").cloned().unwrap_or_default();
+    let of = |key: &str| json_count(&counts, key);
+    let mut text = format!(
+        "{} rows, {} names proposed",
+        json_count(value, "rows"),
+        of("proposed")
+    );
+    let others = [
+        (of("already"), "named so already"),
+        (of("descriptions"), "add a description"),
+        (of("blank"), "not filled in"),
+        (of("name_needed"), "need a name by hand"),
+        (of("conflicts"), "in conflict with another name"),
+        (of("duplicates"), "a second row for one address"),
+        (of("skipped"), "without an address read"),
+        (of("truncated"), "with the comment cut to 80 characters"),
+        (json_count(value, "blocks_left_out"), "of blocks left out"),
+    ];
+    for (n, words) in others.into_iter().filter(|(n, _)| *n > 0) {
+        text += &format!(", {n} {words}");
+    }
+    text
+}
+
 /// Imports each IO list with its own `sclbench io import --json`, so one bad file does not
 /// stop the others, then refreshes the export and reads the lists again.
 pub fn io_add_and_refresh(exe: &Path, sclb: &str, files: &[PathBuf]) -> ExtraOutcome {
@@ -289,10 +355,8 @@ pub fn io_add_and_refresh(exe: &Path, sclb: &str, files: &[PathBuf]) -> ExtraOut
             }
         };
         if ran.code != Some(0) {
-            out.lines.push(ResultLine::warn(format!(
-                "{label}: {}",
-                reason(&ran, "io import")
-            )));
+            let text = refusal_text(&ran).unwrap_or_else(|| reason(&ran, "io import"));
+            out.lines.push(ResultLine::warn(format!("{label}: {text}")));
             continue;
         }
         let value: serde_json::Value = match serde_json::from_str(ran.stdout.trim()) {
@@ -304,20 +368,8 @@ pub fn io_add_and_refresh(exe: &Path, sclb: &str, files: &[PathBuf]) -> ExtraOut
                 continue;
             }
         };
-        let counts = value.get("counts").cloned().unwrap_or_default();
-        let rows = json_count(&value, "rows");
-        let blocks = json_count(&value, "blocks_left_out");
-        out.lines.push(ResultLine::info(format!(
-            "{label}: {rows} IO rows, proposed {}, already {}, name needed {}, conflicts {}, duplicates {}, skipped {}, blank {}, truncated {}, blocks left out {blocks}",
-            json_count(&counts, "proposed"),
-            json_count(&counts, "already"),
-            json_count(&counts, "name_needed"),
-            json_count(&counts, "conflicts"),
-            json_count(&counts, "duplicates"),
-            json_count(&counts, "skipped"),
-            json_count(&counts, "blank"),
-            json_count(&counts, "truncated"),
-        )));
+        out.lines
+            .push(ResultLine::info(format!("{label}: {}", io_counts(&value))));
         out.changed = true;
     }
     finish_extra(exe, sclb, out)
@@ -717,7 +769,7 @@ if [ "$1" = hmi ] && [ "$2" = add ]; then
     exit 1
   fi
   echo "$file" > "{dir}/added"
-  printf '{{"kept":1,"replaced":0,"panels":[{{"action":"kept","name":"%s","device":"PanelOne","tags":5,"connections":2}}],"notice":"x"}}\n' "$name"
+  printf '{{"kept":1,"replaced":0,"panels":[{{"action":"kept","name":"%s","format":"hmi-panel","device":"PanelOne","tags":5,"connections":2}}],"notice":"x"}}\n' "$name"
   exit 0
 fi
 if [ "$1" = export ]; then
@@ -732,7 +784,7 @@ fi
 if [ "$1" = io ] && [ "$2" = import ]; then
   file="$4"
   case "$file" in
-    *bad*) echo "not an IO list" >&2; exit 1;;
+    *bad*) printf '[{{"row":3,"column":"Address","reason":"bad address"}},{{"row":4,"column":"Type","reason":"wrong width"}},{{"row":5,"column":"Device","reason":"text only"}},{{"row":6,"column":"Address","reason":"twice"}}]\n'; exit 1;;
   esac
   name=$(basename "$file")
   if grep -qx "$file" "{dir}/io_present" 2>/dev/null; then
@@ -826,6 +878,7 @@ exit 1
             AddLine::Kept {
                 replaced: false,
                 name: "good".into(),
+                format: "hmi-panel".into(),
                 device: "PanelOne".into(),
                 tags: 5,
                 connections: 2
@@ -881,6 +934,58 @@ exit 1
         assert!(out.added);
         assert_eq!(out.export_error.as_deref(), Some("disk full"));
         assert_eq!(out.panels.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn hmi_project_list_and_add_parse_as_kept() {
+        let dir = tmp("hmi-project");
+        let exe = fake(&dir);
+        std::fs::write(
+            dir.join("list.json"),
+            r#"{"panels":[{"name":"PROJECT_1.hmi","format":"hmi-project","device":"WinCC flexible .hmi project database","tags":4,"alarms":2,"text_lists":1,"imported_at":"2026-12-19T10:00:00Z"}],"count":1}"#,
+        )
+        .unwrap();
+        let panels = list(&exe, r"D:\S7\plant.sclb").unwrap();
+        assert_eq!(
+            panels,
+            [Kept {
+                name: "PROJECT_1.hmi".into(),
+                device: "WinCC flexible .hmi project database".into(),
+                date: "2026-12-19".into()
+            }]
+        );
+        // The fake add answer does not carry format hmi-project; a real one does.
+        let added = add_one(
+            &exe,
+            r"D:\S7\plant.sclb",
+            Path::new("PROJECT_1.hmi"),
+            "PROJECT_1",
+        )
+        .unwrap();
+        assert_eq!(
+            added,
+            AddLine::Kept {
+                replaced: false,
+                name: "PROJECT_1".into(),
+                format: "hmi-panel".into(),
+                device: "PanelOne".into(),
+                tags: 5,
+                connections: 2
+            }
+        );
+        assert_eq!(
+            AddLine::Kept {
+                replaced: false,
+                name: "P".into(),
+                format: "hmi-project".into(),
+                device: "WinCC flexible .hmi project database".into(),
+                tags: 7,
+                connections: 0
+            }
+            .text(),
+            "P · WinCC flexible .hmi project database · 7 tags"
+        );
+        assert!(crate::desktop::evidence::FILTER.contains("*.hmi"));
     }
 
     #[test]
@@ -1058,12 +1163,15 @@ exit 1
         assert!(
             out.lines[0]
                 .text
-                .contains("good.csv: 3 IO rows, proposed 2, already 1"),
+                .contains("good.csv: 3 rows, 2 names proposed, 1 named so already"),
             "{}",
             out.lines[0].text
         );
         assert!(out.lines[1].warn, "{:?}", out.lines[1]);
-        assert_eq!(out.lines[1].text, "bad.csv: not an IO list");
+        assert_eq!(
+            out.lines[1].text,
+            "bad.csv: refused, 4 errors: row 3: Address: bad address; row 4: Type: wrong width; row 5: Device: text only; and 1 more"
+        );
         assert!(out.changed);
         assert_eq!(out.export_error, None);
         assert!(out.lists.is_some());
@@ -1078,7 +1186,9 @@ exit 1
         // a second import reports what was already proposed and still refreshes the export
         let again = io_add_and_refresh(&exe, r"D:\S7\plant.sclb", &[good]);
         assert!(
-            again.lines[0].text.contains("proposed 0, already 3"),
+            again.lines[0]
+                .text
+                .contains("0 names proposed, 3 named so already"),
             "{}",
             again.lines[0].text
         );

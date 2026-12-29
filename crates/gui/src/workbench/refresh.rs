@@ -171,6 +171,7 @@ impl Workbench {
         let path = self.project.path.clone();
         let is_store = self.project.keeps_names();
         self.summary.start();
+        self.guide.evidence.changed();
         self.tick_reads(cx);
         self.summary_task = Some(cx.spawn(async move |this, cx| {
             let (report, keeps, stamp) = cx

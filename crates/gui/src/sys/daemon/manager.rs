@@ -140,7 +140,7 @@ fn offer(index: usize, q: &Project, exists: &dyn Fn(&Path) -> bool) -> Offer {
     }
 }
 
-/// The offers of step 1's "Offline project (optional)": every project of the Manager but this
+/// The offers of step 2's "PLC projects": every project of the Manager but this
 /// project file's own original (`original`, its folder) and its working copies (linked to
 /// `store`); none when the daemon has nothing to offer.
 pub fn offline_offers(seen: &Seen, store: &Path, original: Option<&str>) -> Vec<Offer> {

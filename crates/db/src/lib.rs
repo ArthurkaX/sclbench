@@ -98,6 +98,9 @@ pub enum OriginalKind {
     /// A WinCC flexible panel project (PDATA.FWX), kept whole byte for byte,
     /// including the user administration sclbench never reads.
     HmiPanel,
+    /// A WinCC flexible project database (`.hmi`), kept whole byte for byte,
+    /// including the user administration sclbench never reads.
+    HmiProject,
 }
 
 impl OriginalKind {
@@ -108,6 +111,7 @@ impl OriginalKind {
             OriginalKind::IoList => "io-list",
             OriginalKind::Document => "document",
             OriginalKind::HmiPanel => "hmi-panel",
+            OriginalKind::HmiProject => "hmi-project",
         }
     }
 
@@ -118,8 +122,14 @@ impl OriginalKind {
             "io-list" => Some(OriginalKind::IoList),
             "document" => Some(OriginalKind::Document),
             "hmi-panel" => Some(OriginalKind::HmiPanel),
+            "hmi-project" => Some(OriginalKind::HmiProject),
             _ => None,
         }
+    }
+
+    /// Whether this original is an HMI panel or project database.
+    pub fn is_hmi(self) -> bool {
+        matches!(self, Self::HmiPanel | Self::HmiProject)
     }
 }
 
@@ -140,11 +150,25 @@ pub struct IoList {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HmiPanel {
     pub id: i64,
+    /// `hmi-panel` or `hmi-project`.
+    pub kind: OriginalKind,
     /// The panel's name in the project.
     pub name: String,
     pub imported_from: String,
     pub imported_at: String,
     pub bytes: Vec<u8>,
+}
+
+/// One HMI original (panel or project database) as the store lists it, without
+/// loading its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HmiOriginal {
+    pub id: i64,
+    pub kind: OriginalKind,
+    pub name: String,
+    pub imported_from: String,
+    pub imported_at: String,
+    pub bytes: u64,
 }
 
 /// A document as stored: the file's bytes whole, as they came, and where
@@ -189,6 +213,20 @@ pub enum Error {
     /// The project holds an HMI panel of this name; only `--replace` keeps a
     /// new one in its place.
     HmiPanelExists(String),
+    /// The project holds an HMI project database of this name; only `--replace`
+    /// keeps a new one in its place.
+    HmiProjectExists(String),
+    /// The name is kept by the other HMI kind; `--name` picks another name.
+    HmiOtherKind {
+        name: String,
+        kept: OriginalKind,
+        asked: OriginalKind,
+    },
+    /// More than one HMI original of one name was found on reading.
+    DuplicateHmiName {
+        name: String,
+        rows: Vec<(i64, OriginalKind)>,
+    },
     /// No proposal waits under this id.
     NoProposal(i64),
     /// A stored merge decision carries a choice this version does not know.
@@ -224,7 +262,33 @@ impl fmt::Display for Error {
                 write!(f, "the project holds a document named {name} already")
             }
             Error::HmiPanelExists(name) => {
-                write!(f, "the project holds an HMI panel named {name} already")
+                write!(
+                    f,
+                    "the project holds an HMI panel named {name}; pass --replace to replace it"
+                )
+            }
+            Error::HmiProjectExists(name) => {
+                write!(
+                    f,
+                    "the project holds an HMI project database named {name}; pass --replace to replace it"
+                )
+            }
+            Error::HmiOtherKind { name, kept, asked } => write!(
+                f,
+                "the project holds {} named {name}, not {}; pass --name NAME to keep this one under another name",
+                kept.code(),
+                asked.code()
+            ),
+            Error::DuplicateHmiName { name, rows } => {
+                let rows = rows
+                    .iter()
+                    .map(|(id, kind)| format!("#{id} {}", kind.code()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(
+                    f,
+                    "the HMI name `{name}` is kept more than once ({rows}); no one is picked"
+                )
             }
             Error::NoProposal(id) => write!(f, "no proposal #{id} waits for a decision"),
             Error::UnknownMergeChoice {
@@ -553,10 +617,10 @@ impl Store {
         self.keep_named_original(OriginalKind::Document, name, existing, from, bytes)
     }
 
-    /// Keeps an HMI panel: its bytes whole under `name`. A panel of that
-    /// name is refused, or with `replace` taken out and this one kept in its
-    /// place. `from` is recorded as where it came from; an id and whether an
-    /// earlier panel made way.
+    /// Keeps an HMI panel: its bytes whole under `name`. A name kept by
+    /// either HMI kind is unique over both; `--replace` replaces only the
+    /// same kind. `from` is recorded as where it came from; an id and whether
+    /// an earlier panel of the same kind made way.
     pub fn add_hmi_panel(
         &mut self,
         name: &str,
@@ -564,11 +628,115 @@ impl Store {
         bytes: &[u8],
         replace: bool,
     ) -> Result<(i64, bool), Error> {
-        let existing = self.find_named_original(OriginalKind::HmiPanel, name)?;
-        if existing.is_some() && !replace {
-            return Err(Error::HmiPanelExists(name.to_owned()));
+        self.add_hmi_named(OriginalKind::HmiPanel, name, from, bytes, replace)
+    }
+
+    /// Keeps an HMI project database: its bytes whole under `name`, the same
+    /// name rules as [`Self::add_hmi_panel`].
+    pub fn add_hmi_project(
+        &mut self,
+        name: &str,
+        from: &Path,
+        bytes: &[u8],
+        replace: bool,
+    ) -> Result<(i64, bool), Error> {
+        self.add_hmi_named(OriginalKind::HmiProject, name, from, bytes, replace)
+    }
+
+    fn add_hmi_named(
+        &mut self,
+        kind: OriginalKind,
+        name: &str,
+        from: &Path,
+        bytes: &[u8],
+        replace: bool,
+    ) -> Result<(i64, bool), Error> {
+        if !kind.is_hmi() {
+            unreachable!("add_hmi_named is only for HMI kinds");
         }
-        self.keep_named_original(OriginalKind::HmiPanel, name, existing, from, bytes)
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = {
+            let mut select = tx.prepare(
+                "SELECT o.id, o.kind FROM original o JOIN original_file f ON f.original = o.id
+                 WHERE f.path = ?1 AND o.kind IN (?2, ?3) ORDER BY o.id",
+            )?;
+            let mut rows = select.query([
+                name,
+                OriginalKind::HmiPanel.code(),
+                OriginalKind::HmiProject.code(),
+            ])?;
+            let mut found = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let code: String = row.get(1)?;
+                if let Some(found_kind) = OriginalKind::from_code(&code) {
+                    found.push((id, found_kind));
+                }
+            }
+            found
+        };
+        if existing.len() > 1 {
+            return Err(Error::DuplicateHmiName {
+                name: name.to_owned(),
+                rows: existing,
+            });
+        }
+        let replaced = match existing.first().copied() {
+            Some((_old_id, old_kind)) if old_kind != kind => {
+                return Err(Error::HmiOtherKind {
+                    name: name.to_owned(),
+                    kept: old_kind,
+                    asked: kind,
+                });
+            }
+            Some((_old_id, _)) if !replace => {
+                return Err(match kind {
+                    OriginalKind::HmiPanel => Error::HmiPanelExists(name.to_owned()),
+                    OriginalKind::HmiProject => Error::HmiProjectExists(name.to_owned()),
+                    _ => unreachable!("add_hmi_named is only for HMI kinds"),
+                });
+            }
+            Some((old_id, _)) => {
+                tx.execute("DELETE FROM original_file WHERE original = ?1", [old_id])?;
+                tx.execute("DELETE FROM original WHERE id = ?1", [old_id])?;
+                true
+            }
+            None => false,
+        };
+        tx.execute(
+            "INSERT INTO original (kind, imported_from) VALUES (?1, ?2)",
+            params![kind.code(), from.display().to_string()],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO original_file (original, path, bytes) VALUES (?1, ?2, ?3)",
+            params![id, name, bytes],
+        )?;
+        let hash = sha256_hex(bytes);
+        let action = match replaced {
+            true => "replace",
+            false => "import",
+        };
+        tx.execute(
+            "INSERT INTO history (source, action, detail) VALUES ('user', ?1, ?2)",
+            params![
+                action,
+                format!(
+                    "{} {name} from {} ({} bytes, sha256 {hash}){}",
+                    kind.code(),
+                    from.display(),
+                    bytes.len(),
+                    match replaced {
+                        true => ", in place of the one kept before",
+                        false => "",
+                    },
+                )
+            ],
+        )?;
+        tx.commit()?;
+        Ok((id, replaced))
     }
 
     /// The id of the original of `kind` kept under `name`, when there is one.
@@ -633,8 +801,115 @@ impl Store {
         Ok((id, replaced))
     }
 
-    /// The HMI panels, oldest first, each under the name it was kept as.
+    /// The HMI originals (both kinds), oldest first, without loading bytes.
+    /// Two rows of one name are an error naming both.
+    pub fn hmi_originals(&self) -> Result<Vec<HmiOriginal>, Error> {
+        let mut select = self.conn.prepare(
+            "SELECT o.id, o.kind, f.path, o.imported_from, o.imported_at, LENGTH(f.bytes)
+             FROM original o JOIN original_file f ON f.original = o.id
+             WHERE o.kind IN (?1, ?2) ORDER BY o.id",
+        )?;
+        let rows = select.query_map(
+            [
+                OriginalKind::HmiPanel.code(),
+                OriginalKind::HmiProject.code(),
+            ],
+            |row| {
+                let code: String = row.get(1)?;
+                let Some(kind) = OriginalKind::from_code(&code) else {
+                    return Ok(None);
+                };
+                Ok(Some(HmiOriginal {
+                    id: row.get(0)?,
+                    kind,
+                    name: row.get(2)?,
+                    imported_from: row.get(3)?,
+                    imported_at: row.get(4)?,
+                    bytes: u64::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                }))
+            },
+        )?;
+        let originals: Vec<HmiOriginal> = rows
+            .collect::<Result<Vec<Option<_>>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        let mut by_name: BTreeMap<&str, Vec<(i64, OriginalKind)>> = BTreeMap::new();
+        for original in &originals {
+            by_name
+                .entry(original.name.as_str())
+                .or_default()
+                .push((original.id, original.kind));
+        }
+        if let Some((name, rows)) = by_name.into_iter().find(|(_, rows)| rows.len() > 1) {
+            return Err(Error::DuplicateHmiName {
+                name: name.to_owned(),
+                rows,
+            });
+        }
+        Ok(originals)
+    }
+
+    /// The bytes of one HMI original by id; no other blob is loaded.
+    pub fn hmi_original_bytes(&self, id: i64) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT f.bytes FROM original o JOIN original_file f ON f.original = o.id
+                 WHERE o.id = ?1 AND o.kind IN (?2, ?3) LIMIT 1",
+                params![
+                    id,
+                    OriginalKind::HmiPanel.code(),
+                    OriginalKind::HmiProject.code()
+                ],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// One HMI original by id, with its bytes.
+    pub fn hmi_original(&self, id: i64) -> Result<Option<HmiPanel>, Error> {
+        let originals = self.hmi_originals()?;
+        let Some(meta) = originals.into_iter().find(|o| o.id == id) else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.hmi_original_bytes(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(HmiPanel {
+            id: meta.id,
+            kind: meta.kind,
+            name: meta.name,
+            imported_from: meta.imported_from,
+            imported_at: meta.imported_at,
+            bytes,
+        }))
+    }
+
+    /// One HMI original by name across both kinds, with its bytes; a duplicate
+    /// name is an error naming both rows.
+    pub fn hmi_named(&self, name: &str) -> Result<Option<HmiPanel>, Error> {
+        let originals = self.hmi_originals()?;
+        let Some(meta) = originals.into_iter().find(|o| o.name == name) else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.hmi_original_bytes(meta.id)? else {
+            return Ok(None);
+        };
+        Ok(Some(HmiPanel {
+            id: meta.id,
+            kind: meta.kind,
+            name: meta.name,
+            imported_from: meta.imported_from,
+            imported_at: meta.imported_at,
+            bytes,
+        }))
+    }
+
+    /// The HMI panels (PDATA.FWX only), oldest first, each under the name it
+    /// was kept as. A duplicate HMI name of either kind is an error.
     pub fn hmi_panels(&self) -> Result<Vec<HmiPanel>, Error> {
+        let _ = self.hmi_originals()?;
         let mut select = self.conn.prepare(
             "SELECT o.id, f.path, o.imported_from, o.imported_at, f.bytes
              FROM original o JOIN original_file f ON f.original = o.id
@@ -643,6 +918,7 @@ impl Store {
         let rows = select.query_map([OriginalKind::HmiPanel.code()], |row| {
             Ok(HmiPanel {
                 id: row.get(0)?,
+                kind: OriginalKind::HmiPanel,
                 name: row.get(1)?,
                 imported_from: row.get(2)?,
                 imported_at: row.get(3)?,
@@ -718,6 +994,13 @@ impl Store {
             )
             .optional()?)
     }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(bytes);
+    format!("{:x}", hash.finalize())
 }
 
 #[cfg(test)]
@@ -828,6 +1111,163 @@ mod tests {
             [OriginalKind::HmiPanel, OriginalKind::HmiPanel]
         );
         assert_eq!(store.documents().unwrap(), []);
+    }
+
+    /// An HMI project database is its own kind: names are unique over both
+    /// HMI kinds, replace is only the same kind, and the receipt carries the
+    /// SHA-256 of the kept bytes.
+    #[test]
+    fn an_hmi_project_is_kept_with_its_kind_name_rules_and_hash() {
+        let mut store = Store::in_memory().unwrap();
+        let bytes = b"hmi project bytes";
+        let (id, replaced) = store
+            .add_hmi_project("Project1", Path::new("/in/PROJECT_1.hmi"), bytes, false)
+            .unwrap();
+        assert!(!replaced);
+        let originals = store.hmi_originals().unwrap();
+        assert_eq!(
+            originals
+                .iter()
+                .map(|o| (o.id, o.kind, o.name.as_str(), o.bytes))
+                .collect::<Vec<_>>(),
+            [(id, OriginalKind::HmiProject, "Project1", bytes.len() as u64)]
+        );
+        let loaded = store.hmi_named("Project1").unwrap().unwrap();
+        assert_eq!(loaded.bytes, bytes);
+        assert_eq!(loaded.kind, OriginalKind::HmiProject);
+        assert_eq!(store.hmi_panels().unwrap(), []);
+        assert_eq!(store.hmi_original_bytes(id).unwrap().unwrap(), bytes);
+        let history = store
+            .conn
+            .query_row(
+                "SELECT detail FROM history WHERE action = 'import' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap();
+        assert!(history.contains("hmi-project"), "{history}");
+        assert!(history.contains(&sha256_hex(bytes)), "{history}");
+        assert!(history.contains("17 bytes"), "{history}");
+        // same kind needs replace; the earlier row makes way
+        assert!(matches!(
+            store.add_hmi_project("Project1", Path::new("/in/PROJECT_1.hmi"), b"new", false),
+            Err(Error::HmiProjectExists(name)) if name == "Project1"
+        ));
+        let (_, replaced) = store
+            .add_hmi_project("Project1", Path::new("/in/PROJECT_1.hmi"), b"new", true)
+            .unwrap();
+        assert!(replaced);
+        let history = store
+            .conn
+            .query_row(
+                "SELECT detail FROM history WHERE action = 'replace' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap();
+        assert!(
+            history.contains("hmi-project") && history.contains("in place of"),
+            "{history}"
+        );
+        // the other HMI kind shares the name space and does not replace
+        assert!(matches!(
+            store.add_hmi_panel("Project1", Path::new("/in/PDATA.FWX"), b"fwx", false),
+            Err(Error::HmiOtherKind { name, kept, asked })
+                if name == "Project1"
+                    && kept == OriginalKind::HmiProject
+                    && asked == OriginalKind::HmiPanel
+        ));
+        assert!(matches!(
+            store.add_hmi_panel("Project1", Path::new("/in/PDATA.FWX"), b"fwx", true),
+            Err(Error::HmiOtherKind {
+                kept: OriginalKind::HmiProject,
+                ..
+            })
+        ));
+        store
+            .add_hmi_panel("Panel1", Path::new("/in/PDATA.FWX"), b"fwx", false)
+            .unwrap();
+        assert!(matches!(
+            store.add_hmi_project("Panel1", Path::new("/in/PROJECT_1.hmi"), b"hmi", true),
+            Err(Error::HmiOtherKind {
+                kept: OriginalKind::HmiPanel,
+                ..
+            })
+        ));
+        // both kinds are listed by metadata, and only FWX panels by hmi_panels
+        assert_eq!(
+            store
+                .hmi_originals()
+                .unwrap()
+                .iter()
+                .map(|o| (o.name.as_str(), o.kind))
+                .collect::<Vec<_>>(),
+            [
+                ("Project1", OriginalKind::HmiProject),
+                ("Panel1", OriginalKind::HmiPanel)
+            ]
+        );
+        assert_eq!(
+            store
+                .hmi_panels()
+                .unwrap()
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Panel1"]
+        );
+    }
+
+    /// Two rows of one HMI name are refused, naming both rows; a kind a
+    /// newer version wrote is skipped by the older reader's metadata views.
+    #[test]
+    fn duplicate_hmi_names_are_refused_and_unknown_kinds_are_skipped() {
+        let store = Store::in_memory().unwrap();
+        for (kind, name) in [
+            (OriginalKind::HmiPanel, "Same"),
+            (OriginalKind::HmiProject, "Same"),
+        ] {
+            let tx = store.conn.unchecked_transaction().unwrap();
+            tx.execute(
+                "INSERT INTO original (kind, imported_from) VALUES (?1, ?2)",
+                params![kind.code(), format!("/in/{name}")],
+            )
+            .unwrap();
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO original_file (original, path, bytes) VALUES (?1, ?2, ?3)",
+                params![id, name, b"x".as_slice()],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        for result in [
+            store.hmi_originals().map(|_| ()),
+            store.hmi_panels().map(|_| ()),
+            store.hmi_named("Same").map(|_| ()),
+        ] {
+            assert!(
+                matches!(&result, Err(Error::DuplicateHmiName { name, rows })
+                    if name == "Same" && rows.len() == 2 && rows[0].0 != rows[1].0),
+                "{result:?}"
+            );
+        }
+        let store = Store::in_memory().unwrap();
+        let tx = store.conn.unchecked_transaction().unwrap();
+        tx.execute(
+            "INSERT INTO original (kind, imported_from) VALUES ('hmi-future', '/in/x')",
+            [],
+        )
+        .unwrap();
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO original_file (original, path, bytes) VALUES (?1, 'x', ?2)",
+            params![id, b"x".as_slice()],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        assert_eq!(store.originals().unwrap(), []);
+        assert_eq!(store.hmi_originals().unwrap(), []);
     }
 
     /// A document is an original of its own kind, one per name: the same

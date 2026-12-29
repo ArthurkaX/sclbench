@@ -5,7 +5,7 @@ use super::docs::BrowseFor;
 use crate::guide::JobKind;
 use crate::guide::save::{self, PlcFiles};
 use crate::guide::state::{self, Reconstruction};
-use crate::guide::{ShellRequest, Shown, Standing, Step, StepId, first_open, io};
+use crate::guide::{ShellRequest, Shown, Standing, Step, StepId, first_open};
 use crate::process::cli_binary;
 use crate::summary::{Reading, group_reasons, original_kind};
 use crate::sys::daemon;
@@ -13,9 +13,8 @@ use crate::sys::text::{file_name, plural};
 use crate::tree::language_label;
 use crate::workbench::guide_state::typed_path;
 use crate::workbench::guide_state::{ManualSteps, VerifyReport, Way, manual_steps};
-use crate::workbench::job::Ended;
 use crate::workbench::widgets::field_text;
-use crate::workbench::widgets::{bar, busy, field_row, heading, label_row, muted, section};
+use crate::workbench::widgets::{bar, busy, heading, label_row, muted, section};
 use crate::workbench::{BlockKey, View, Workbench};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
@@ -55,8 +54,9 @@ impl Workbench {
         if chosen == StepId::Review {
             self.refresh_review_if_stale(cx);
         }
-        if chosen == StepId::Symbols {
+        if chosen == StepId::Evidence {
             self.open_symbols_preview(cx);
+            self.refresh_evidence(cx);
         }
         // step 5 reads the count too: an agent proposing while it is open
         // brings its rows and numbers up to date without leaving it
@@ -185,7 +185,7 @@ impl Workbench {
             .child(muted(step.detail.clone(), cx));
         let body = match step.id {
             StepId::Project => self.project_card(cx),
-            StepId::Symbols => self.symbols_card(cx),
+            StepId::Evidence => self.evidence_card(cx),
             StepId::Reconstruction => self.reconstruction_card(cx),
             StepId::Names => self.names_card(cx),
             StepId::Review => self.review_card(cx),
@@ -261,112 +261,6 @@ impl Workbench {
                             .on_click(cx.listener(|this, _, _, cx| this.switch_project(cx))),
                     ),
             )
-            .children(self.offline_section(cx))
-    }
-
-    fn symbols_card(&self, cx: &mut Context<Self>) -> Div {
-        let mut found = section("Found in the project", cx);
-        if let Reading::Ready(report) = &self.summary.reading {
-            found = found.child(label_row("Symbol table", report.symbol_table.line()));
-            for (program, s) in &report.io {
-                found = found.child(label_row(
-                    &format!("IO list ({program})"),
-                    format!(
-                        "{} lists, {} entries: {} accepted, {} proposed",
-                        s.lists, s.entries, s.accepted, s.proposed
-                    ),
-                ));
-            }
-        }
-        let border = cx.theme().border;
-        let preview = (!self.project.programs.is_empty()).then(|| {
-            div()
-                .h(px(300.))
-                .border_1()
-                .border_color(border)
-                .rounded_md()
-                .overflow_hidden()
-                .child(self.symbols.clone())
-        });
-        v_flex()
-            .gap_3()
-            .child(muted(
-                "Optional. The tags and descriptions of an IO list are proposed as names and \
-                 comments of the symbols at their addresses; nothing is taken until you \
-                 review it (step 5).",
-                cx,
-            ))
-            .child(found)
-            .children(preview)
-            .child(self.template_form(cx))
-            .child(self.io_form(cx))
-            .child(self.docs_form(cx))
-    }
-
-    fn io_form(&self, cx: &mut Context<Self>) -> Div {
-        let running = self.guide.job.as_ref().map(|j| j.kind);
-        let typed = typed_path(&self.guide.io_file, cx);
-        let refusal = typed.as_deref().and_then(io::refusal);
-        let warning = cx.theme().warning;
-        let mut form = section("Read an IO list", cx)
-            .child(muted(
-                ".csv, .tsv or .txt with a header row (address, name, comment), or a STEP 7 \
-                 symbol table export (.sdf). An Excel file: Save As CSV in Excel first.",
-                cx,
-            ))
-            .child(field_row(
-                &self.guide.io_file,
-                [
-                    Button::new("guide-io-browse")
-                        .label("Browse...")
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.browse_into(BrowseFor::IoFile, window, cx)
-                        })),
-                    Button::new("guide-io-run")
-                        .label("Read IO list")
-                        .primary()
-                        .small()
-                        .disabled(running.is_some() || typed.is_none() || refusal.is_some())
-                        .on_click(cx.listener(|this, _, window, cx| this.read_io(window, cx))),
-                ],
-            ))
-            .when_some(
-                refusal.filter(|_| typed.as_ref().is_some_and(|p| p.extension().is_some())),
-                |form, why| form.child(div().text_sm().text_color(warning).child(why)),
-            );
-        if let Some(program) = self.io_program_name(cx) {
-            form = form.child(muted(format!("into program {program}"), cx));
-        }
-        form = form.children(self.running_row(JobKind::Io, cx));
-        match self.guide.ended_of(JobKind::Io) {
-            Some(end) if end.ok => form.child(self.io_outcome(end, cx)),
-            Some(end) => form.child(self.failure(end, cx)),
-            None => form,
-        }
-    }
-
-    fn io_outcome(&self, end: &Ended, cx: &mut Context<Self>) -> Div {
-        let outcome = io::outcome(&end.output);
-        let mut out = v_flex().gap_1().text_sm();
-        if let Some(summary) = outcome.summary {
-            out = out.child(div().child(summary));
-        }
-        for (words, n) in outcome.counts {
-            out = out.child(label_row(&n.to_string(), words));
-        }
-        if !outcome.problems.is_empty() {
-            out = out.child(muted("Rows to look at:", cx)).child(
-                v_flex()
-                    .font_family("monospace")
-                    .text_xs()
-                    .children(outcome.problems.into_iter().map(|p| div().child(p))),
-            );
-        }
-        if outcome.more_problems > 0 {
-            out = out.child(muted(format!("and {} more", outcome.more_problems), cx));
-        }
-        out
     }
 
     fn reconstruction_card(&self, cx: &mut Context<Self>) -> Div {

@@ -1,6 +1,7 @@
 //! Small widgets shared by the views: headings, sections, label rows and
 //! the stacked bar. A leaf module: it imports no panel.
 
+use crate::guide::evidence::Kept;
 use crate::sys::text::elapsed;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
@@ -105,6 +106,12 @@ pub(crate) fn label_row(label: &str, value: impl Into<SharedString>) -> Div {
         .text_sm()
         .child(div().w(px(LABEL_WIDTH)).flex_none().child(label.to_owned()))
         .child(div().flex_1().min_w_0().child(value.into()))
+}
+
+/// The files kept of one kind, each with what it gave.
+pub(crate) fn kept_rows(kept: &[Kept]) -> Vec<Div> {
+    let row = |k: &Kept| label_row(&k.name, k.gave.clone());
+    kept.iter().map(row).collect()
 }
 
 /// A table cell `width` wide; a longer text is cut.

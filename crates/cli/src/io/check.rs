@@ -6,7 +6,7 @@
 //! peripheral area (`PIW 256` is `IW 256`), naming the rule that matched.
 
 use super::{
-    Stored,
+    EARLIER_NOTE, Stored,
     address::{IO_AREAS, MatchRule, Span},
     stored,
 };
@@ -28,6 +28,8 @@ struct Entry {
     span: Span,
     tag: String,
     comment: String,
+    device: String,
+    sheet: String,
     from: String,
 }
 
@@ -46,6 +48,8 @@ fn entries(lists: &[Stored]) -> Vec<Entry> {
                     span,
                     tag: row.tag.clone(),
                     comment: row.comment.clone(),
+                    device: row.device.clone(),
+                    sheet: row.sheet.clone(),
                     from: format!("{}:{}", stored.file, row.line),
                 },
             );
@@ -134,7 +138,7 @@ fn users(s: &Symbol) -> String {
 pub fn check(path: &Path, folder: Option<&str>, json: bool) -> Result<(), Failure> {
     let store = naming::open(path)?;
     let lists = stored(&store)?;
-    if lists.is_empty() {
+    if lists.read.is_empty() && lists.earlier.is_empty() {
         return Err(Failure::input(
             "no IO list in the project (see `sclbench io import`)",
         ));
@@ -143,18 +147,27 @@ pub fn check(path: &Path, folder: Option<&str>, json: bool) -> Result<(), Failur
     let rows = store.names(None).map_err(naming::failure)?;
     let names = Names::of_rows(&rows, &scope.program, &[NameStatus::Accepted]);
     let symbols = symbols(&scope, &names)?;
-    let entries = entries(&lists);
+    let entries = entries(&lists.read);
     let found = compare(&symbols, &entries);
     let missing_names = found.code_only.iter().filter(|s| unnamed(s)).count();
+    let earlier_note = match lists.earlier.is_empty() {
+        true => String::new(),
+        false => format!("; {EARLIER_NOTE}: {}", lists.earlier.join(", ")),
+    };
     let summary = format!(
-        "io check: {} list entries ({} lists), {} IO addresses used in code; in code, not in the list: {} ({missing_names} unnamed); in the list, not in code: {}",
+        "io check: {} list entries ({} lists), {} IO addresses used in code; in code, not in the list: {} ({missing_names} unnamed); in the list, not in code: {}{earlier_note}",
         entries.len(),
-        lists.len(),
+        lists.read.len(),
         found.used,
         found.code_only.len(),
         found.list_only.len(),
     );
     let rule_counts = |rule: MatchRule| rule_count(&found, rule);
+    let earlier_json = lists
+        .earlier
+        .iter()
+        .map(|file| serde_json::json!({"file": file, "note": EARLIER_NOTE}))
+        .collect::<Vec<_>>();
     if json {
         let code_only = found.code_only.iter().map(|s| {
             serde_json::json!({
@@ -164,7 +177,8 @@ pub fn check(path: &Path, folder: Option<&str>, json: bool) -> Result<(), Failur
         });
         let list_only = found.list_only.iter().map(|e| {
             serde_json::json!({
-                "address": e.key, "tag": e.tag, "comment": e.comment, "from": e.from,
+                "address": e.key, "tag": e.tag, "comment": e.comment,
+                "device": e.device, "sheet": e.sheet, "from": e.from,
             })
         });
         let matches = found.matches.iter().map(|m| {
@@ -173,6 +187,8 @@ pub fn check(path: &Path, folder: Option<&str>, json: bool) -> Result<(), Failur
                 "list": m.entry.key,
                 "tag": m.entry.tag,
                 "comment": m.entry.comment,
+                "device": m.entry.device,
+                "sheet": m.entry.sheet,
                 "from": m.entry.from,
                 "rule": m.rule.key(),
                 "rule_text": m.rule.label(),
@@ -181,11 +197,12 @@ pub fn check(path: &Path, folder: Option<&str>, json: bool) -> Result<(), Failur
         return outln!(
             "{}",
             serde_json::json!({
-                "entries": entries.len(), "lists": lists.len(), "used": found.used,
+                "entries": entries.len(), "lists": lists.read.len(), "used": found.used,
                 "unnamed_unlisted": missing_names,
                 "code_only": code_only.collect::<Vec<_>>(),
                 "list_only": list_only.collect::<Vec<_>>(),
                 "matches": matches.collect::<Vec<_>>(),
+                "earlier": earlier_json,
                 "rule_counts": {
                     "exact": rule_counts(MatchRule::Exact),
                     "peripheral": rule_counts(MatchRule::Peripheral),
@@ -194,6 +211,9 @@ pub fn check(path: &Path, folder: Option<&str>, json: bool) -> Result<(), Failur
                 },
             })
         );
+    }
+    for file in &lists.earlier {
+        outln!("earlier\t{file}\t{EARLIER_NOTE}")?;
     }
     for m in found.matches.iter().filter(|m| m.rule != MatchRule::Exact) {
         let comment = match m.entry.comment.is_empty() {
@@ -240,6 +260,9 @@ pub fn check(path: &Path, folder: Option<&str>, json: bool) -> Result<(), Failur
 pub struct Summary {
     pub lists: usize,
     pub entries: usize,
+    /// Kept lists from an earlier version, not read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
     /// Names given from the list: accepted, waiting.
     pub accepted: usize,
     pub proposed: usize,
@@ -254,8 +277,12 @@ pub struct Summary {
 
 impl Summary {
     pub fn line(&self) -> String {
+        let earlier = match self.earlier.is_empty() {
+            true => String::new(),
+            false => format!("; {EARLIER_NOTE}: {}", self.earlier.join(", ")),
+        };
         format!(
-            "{} entries in {} lists; names from it: accepted {}, proposed {}; code IO {}: not in the list {} ({} unnamed), list entries not in code {}",
+            "{} entries in {} lists; names from it: accepted {}, proposed {}; code IO {}: not in the list {} ({} unnamed), list entries not in code {}{earlier}",
             self.entries,
             self.lists,
             self.accepted,
@@ -277,11 +304,11 @@ pub fn summary(
     names: &Names,
 ) -> Result<Option<Summary>, Failure> {
     let lists = stored(store)?;
-    if lists.is_empty() {
+    if lists.read.is_empty() && lists.earlier.is_empty() {
         return Ok(None);
     }
     let symbols = program_symbols(project, program, names)?;
-    let entries = entries(&lists);
+    let entries = entries(&lists.read);
     let found = compare(&symbols, &entries);
     let from_list = |status: NameStatus| {
         rows.iter()
@@ -294,8 +321,9 @@ pub fn summary(
             .count()
     };
     Ok(Some(Summary {
-        lists: lists.len(),
+        lists: lists.read.len(),
         entries: entries.len(),
+        earlier: lists.earlier.clone(),
         accepted: from_list(NameStatus::Accepted),
         proposed: from_list(NameStatus::Proposed),
         used: found.used,

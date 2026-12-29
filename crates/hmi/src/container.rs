@@ -5,7 +5,7 @@
 //! read; SECURITY_MONITO carries only an access level around a target action,
 //! never passwords.
 
-use crate::error::Error;
+use crate::Error;
 use crate::record::SkippedRecord;
 use crate::strings::read_utf16z;
 use std::collections::BTreeMap;

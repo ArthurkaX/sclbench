@@ -26,6 +26,9 @@ clap = { version = "4", features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 regex = "1"
+# the IO table as .xlsx: zip container (MIT) and small XML DOM (MIT/Apache)
+roxmltree = "0.21"
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # a source's creation time is kept in UTC, block times in local time
 chrono = { workspace = true, features = ["clock"] }
 sha2 = "0.10"
@@ -33,8 +36,16 @@ similar = "2.7"
 # the model client of `name`: blocking, rustls for an https endpoint
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
+[dev-dependencies]
+# synthetic .hmi project databases for integration tests (invented data)
+sclbench-hmi = { workspace = true, features = ["testdb"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
+
+[[test]]
+name = "evidence"
+path = "tests/io/evidence.rs"
 
 [[test]]
 name = "io"
@@ -47,6 +58,18 @@ path = "tests/io/roundtrip.rs"
 [[test]]
 name = "names_from"
 path = "tests/names/from.rs"
+
+[[test]]
+name = "hmi_project"
+path = "tests/names/hmi_project.rs"
+
+[[test]]
+name = "hmi_propose"
+path = "tests/names/hmi_propose.rs"
+
+[[test]]
+name = "hmi_diff"
+path = "tests/names/hmi_diff.rs"
 
 [[test]]
 name = "names_seed"

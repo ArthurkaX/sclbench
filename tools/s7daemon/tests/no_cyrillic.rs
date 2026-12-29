@@ -12,7 +12,7 @@ fn repository_root() -> PathBuf {
 
 fn is_binary_fixture(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    lower.ends_with(".ico") || lower.ends_with(".gif")
+    [".ico", ".gif", ".xlsx"].iter().any(|e| lower.ends_with(e))
 }
 
 #[test]

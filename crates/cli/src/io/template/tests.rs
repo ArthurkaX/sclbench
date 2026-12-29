@@ -1,7 +1,7 @@
 //! The IO template: the rows from symbols, the CSV it is written as, and
 //! the round trip through `io import`'s reader. Synthetic, one row per case.
 
-use super::{HEADER, Row, csv, of, summary};
+use super::{ErrorKind, HEADER, Row, create, csv, fs, of, summary};
 use crate::project::globals::{Symbol, User};
 use crate::project::variables::Variable;
 
@@ -132,14 +132,14 @@ fn the_file_is_a_bom_crlf_csv_with_the_reference_columns_beside() {
     assert_eq!(
         bytes,
         [
-            "\u{feff}Address;Tag;Description;Type;Symbol now;Comment now;Used in\r\n",
-            "I 0.0;;;bit;Start;start button;FC923\r\n",
-            "IW 256;;;word;;;FC7\r\n",
+            "\u{feff}Address;Tag;Type;Description;Device;Sheet;Symbol now;Comment now;Used in\r\n",
+            "I 0.0;;BOOL;;;;Start;start button;FC923\r\n",
+            "IW 256;;WORD;;;;;;FC7\r\n",
         ]
         .concat()
         .as_bytes()
     );
-    // the header is the one `io import` reads back without --sheet-cols
+    // the header is the strict one `io import` reads back
     let header = lines(&bytes).remove(0);
     assert_eq!(header, HEADER.join(";"));
 }
@@ -158,7 +158,7 @@ fn a_field_holding_the_separator_a_quote_or_a_line_end_is_quoted() {
     let text = lines(&csv(&[row])).remove(1);
     assert_eq!(
         text,
-        "I 0.0;;;bit;\"Drive 1; enable\";\"says \"\"on\"\"\";FC1, FC2"
+        "I 0.0;;BOOL;;;;\"Drive 1; enable\";\"says \"\"on\"\"\";FC1, FC2"
     );
     // one row per case: (text, its field)
     let cases = [
@@ -205,4 +205,16 @@ fn the_summary_names_the_written_file_by_its_path() {
         text.contains("`sclbench io import plant.sclb io.csv`"),
         "{text}"
     );
+}
+
+#[test]
+fn a_new_file_is_never_written_over_one_made_meanwhile() {
+    let dir = std::env::temp_dir().join(format!("sclbench-template-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("io.csv");
+    create(&out, b"filled in").unwrap();
+    let again = create(&out, b"empty").unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&out).unwrap(), b"filled in");
+    fs::remove_dir_all(&dir).unwrap();
 }

@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod docs;
+pub mod evidence;
 pub mod io;
 pub mod model;
 pub mod open;
@@ -24,7 +25,8 @@ pub enum Mode {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StepId {
     Project,
-    Symbols,
+    /// Everything known of the plant besides the code.
+    Evidence,
     Reconstruction,
     Names,
     Review,
@@ -34,7 +36,7 @@ pub enum StepId {
 impl StepId {
     pub const ALL: [StepId; 6] = [
         StepId::Project,
-        StepId::Symbols,
+        StepId::Evidence,
         StepId::Reconstruction,
         StepId::Names,
         StepId::Review,
@@ -44,7 +46,7 @@ impl StepId {
     pub fn title(self) -> &'static str {
         match self {
             StepId::Project => "Project",
-            StepId::Symbols => "Symbols, IO, docs",
+            StepId::Evidence => "Evidence",
             StepId::Reconstruction => "Reconstruction STL \u{2192} SCL",
             StepId::Names => "Names and comments",
             StepId::Review => "Review names",
@@ -110,8 +112,14 @@ pub enum Shown {
 pub enum JobKind {
     /// `sclbench import --step7`: the project file from a STEP 7 folder.
     Import,
-    /// `sclbench io import`.
+    /// `sclbench io import` of an IO list.
     Io,
+    /// `sclbench io import` of a symbol table exported by STEP 7.
+    Symbols,
+    /// `sclbench hmi add`: a panel's backup or project.
+    Panel,
+    /// `sclbench hmi propose`: names from a kept panel's tags.
+    PanelNames,
     /// `sclbench io template`: the IO table to fill.
     Template,
     /// `sclbench docs add`: manuals kept as documents.
@@ -126,4 +134,26 @@ pub enum JobKind {
     OfflineImport,
     /// `sclbench merge build`.
     MergeBuild,
+}
+
+impl JobKind {
+    /// The step to stay on once this command runs, when the user chose none:
+    /// step 2 is done after its first file, and following [`first_open`] then
+    /// would hide what the file gave and the fields for the next one.
+    pub fn stays_on(self) -> Option<StepId> {
+        match self {
+            JobKind::Io
+            | JobKind::Symbols
+            | JobKind::Panel
+            | JobKind::PanelNames
+            | JobKind::Template
+            | JobKind::Docs => Some(StepId::Evidence),
+            JobKind::Import
+            | JobKind::Build
+            | JobKind::Report
+            | JobKind::Export
+            | JobKind::OfflineImport
+            | JobKind::MergeBuild => None,
+        }
+    }
 }

@@ -139,7 +139,7 @@ stands beside `online`.
 | 4 | Switch branch | a page of the sync folder's local branches (most recent first, the one on disk marked ●); 1–9 or a click checks one out on disk with git. Refused while files are uncommitted (`N uncommitted on disk: 5 Commit first`). After a switch the header and row 1 show what the disk now holds against STEP 7 as at the last sync: 1 writes it into STEP 7 |
 | 7 | Open in git program | the sync folder in the configured git program (else in Explorer) |
 | 8 | Settings | a page with the hotkey (and why it does not work, if so), the diff and git programs, git, the way to STEP 7, the menu's kind (`quick window` or the Win32 menu), and the `ignore_time`, `ignore_label_names` and `ignore_comments` values in use (`T`, `L`, `C`); Enter on a row (or its own key) opens `s7daemon.ini` in Notepad (made with every setting commented out when there is none), 8 reads it again without a restart: the hotkey is registered anew, the page stays and its line says what was read (`read again: hotkey Alt+Q, over SIMATIC Manager`), the menu's kind changes at the next start |
-| E | Project evidence | the plant's evidence kept in the `.sclb`: HMI panel backups (`A`, `*.psb;*.fwx`, several), IO lists (`I`, `sclbench io import --json` one file at a time), text documents (`D`, `sclbench docs … add --json` one file at a time), an offline project to propose names from (`O`, `sclbench names-from --json` on a `.sclb` or a `.s7p`'s folder; proposals only), the first line counts panels, IO lists and documents, kept panels (`name · device · date`, from `sclbench hmi list --json`), IO lists (`name · bytes · date`) and documents (`name · encoding · lines · bytes`, both from `sclbench status --json`) are listed, after any change `sclbench export` refreshes the export beside the `.sclb` (a failure is said, what was kept stays kept), panel adds say once that the whole panel file is kept, its user administration included; `C Copy the line for an agent` puts the `.sclb` path, its export folder, `sclbench export`, `context … --only hmi`, `hmi propose --dry-run` and that names are proposed, not accepted, into the clipboard; without a `.sclb`, `A`, `I`, `D`, `O` and `C` are greyed `no .sclb linked` and `N Create .sclb for this project` runs `sclbench import --step7 PROJECT <parent>\<project>.sclb` after a confirmation (Enter/Esc) that names the file and says changed blocks are kept in it as edits too, never over an existing file (an existing `.sclb` of this project is offered to link after `sclbench status --json --paths` checks it; one of another project is refused), writes `sclb =` through the Settings code, and leaves neither a half-made `.sclb` nor a link on failure; without a sync folder `N` is greyed `2 creates it` |
+| E | Project evidence | the plant's evidence kept in the `.sclb`: HMI panel backups and `.hmi` project databases (`A`, `*.psb;*.fwx;*.hmi`, several), IO lists (`I`, `*.xlsx;*.csv;*.sdf;*.asc`, `sclbench io import --json` one file at a time, a refusal showing the first errors and count), text documents (`D`, `sclbench docs … add --json` one file at a time), an offline project to propose names from (`O`, `sclbench names-from --json` on a `.sclb` or a `.s7p`'s folder; proposals only), the first line counts panels, IO lists and documents, kept panels (`name · device · date`, from `sclbench hmi list --json`), IO lists (`name · bytes · date`) and documents (`name · encoding · lines · bytes`, both from `sclbench status --json`) are listed, after any change `sclbench export` refreshes the export beside the `.sclb` (a failure is said, what was kept stays kept), panel adds say once that the whole panel file or `.hmi` project database is kept, its user administration included (which may hold passwords); `C Copy the line for an agent` puts the `.sclb` path, its export folder, `sclbench export`, `context … --only hmi`, `hmi propose --dry-run` and that names are proposed, not accepted, into the clipboard; without a `.sclb`, `A`, `I`, `D`, `O` and `C` are greyed `no .sclb linked` and `N Create .sclb for this project` runs `sclbench import --step7 PROJECT <parent>\<project>.sclb` after a confirmation (Enter/Esc) that names the file and says changed blocks are kept in it as edits too, never over an existing file (an existing `.sclb` of this project is offered to link after `sclbench status --json --paths` checks it; one of another project is refused), writes `sclb =` through the Settings code, and leaves neither a half-made `.sclb` nor a link on failure; without a sync folder `N` is greyed `2 creates it` |
 | O | Open sync folder | the sync folder in Explorer |
 | S | STEP 7 → Disk, only the selected | the blocks or sources selected in the Manager's list, or the symbol table when `Symbols` is selected in the program's list (shown when something is selected) |
 | R | Record edits in sclbench | the edits queued for the linked `.sclb` recorded now, in order (shown while edits wait) |
@@ -165,16 +165,16 @@ opens the text report (`.git\s7sync\reports\<action>-<time>.txt`).
 (`2 HMI panels · 1 IO list · 3 documents`, or `nothing yet`) and the linked `.sclb` by name
 (`plant.sclb`); kept panels follow as `name · device · date` from `sclbench hmi list --json`,
 IO lists as `name · bytes · date` and documents as `name · encoding · lines · bytes` from
-`sclbench status --json` (no `P Panels` row). `A Add HMI panel backup…` opens the system's file
-dialog (several files, `*.psb;*.fwx`, owned by the window, not inside gpui's update; cancel
+`sclbench status --json` (no `P Panels` row). `A Add HMI panel…` opens the system's file
+dialog (several files, `*.psb;*.fwx;*.hmi`, owned by the window, not inside gpui's update; cancel
 changes nothing); each file gets its own `sclbench hmi add --json` in the background, so one
 bad file does not stop the others, and its result stays on the page: `name · device · tags
 tag(s) · connections connection(s)` or `name: reason`, the refusal in a warning colour (a
 name kept already: `kept already, not replaced`). `I Add IO list…` picks several lists
-(`*.csv;*.tsv;*.txt;*.sdf;*.asc`) and runs `sclbench io import --json` on each; its line gives
+(`*.xlsx;*.csv;*.sdf;*.asc`) and runs `sclbench io import --json` on each; its line gives
 the rows and counts (`proposed`, `already`, `name needed`, `conflicts`, `duplicates`,
-`skipped`, `blank`, `truncated`, `blocks left out`), a bad list is a warning and the others
-still go in, and an import repeated reports what is already there. `D Add documents…` picks
+`skipped`, `blank`, `truncated`, `blocks left out`), a refused list is a warning with
+its first errors and their count, and the others still go in, and an import repeated reports what is already there. `D Add documents…` picks
 several text files (`*.txt;*.md;*.csv;*.log;*.sdf;*.asc`) and runs `sclbench docs … add --json`
 on each; a kept or already-kept document is a plain line (`name: kept (encoding, lines, bytes)`
 or `name: already kept`), a refusal (a PDF, a word-processor file, a name kept with other
@@ -185,7 +185,7 @@ proposed, never accepted. At most 8 of each kind (panels, IO lists, documents, p
 other results) show, then `and N more`; when results are cut, warnings are shown before plain
 lines, so a refusal is never hidden behind a success. After any change the export beside the
 `.sclb` is made or refreshed with `sclbench export`; a failed export is said and what was kept
-stays kept. The page says once, after a panel add, that the whole panel file is kept in the
+stays kept. The page says once, after a panel add, that the whole panel file or `.hmi` project database is kept in the
 `.sclb`, its user administration included. `C Copy the line for an agent` copies one English
 text: the `.sclb` path, the export folder, the commands to start with (the paths quoted, so
 spaces work: `sclbench export "<sclb>" "<export>"`, `sclbench context "<sclb>" BLOCK --only

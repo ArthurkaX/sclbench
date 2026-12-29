@@ -15,7 +15,7 @@ use crate::workbench::widgets::set;
 use crate::workbench::{BlockKey, View, Workbench};
 use gpui_kit::*;
 use sclbench_cli::project::view::Status;
-use sclbench_db::{NameRow, NameSource, NameStatus};
+use sclbench_db::{NameRow, NameSource, NameStatus, OriginalKind};
 use std::path::PathBuf;
 
 impl EventEmitter<ShellRequest> for Workbench {}
@@ -44,11 +44,13 @@ impl Workbench {
                 .sum();
             facts.symbols = Some(report.symbol_table.symbols.max(in_programs));
             facts.io_lists = report.io.iter().map(|(_, s)| s.lists).sum();
-            facts.documents = report
-                .originals
-                .iter()
-                .filter(|o| o.kind == sclbench_db::OriginalKind::Document)
-                .count();
+            let kept = |kinds: &[OriginalKind]| {
+                let originals = report.originals.iter();
+                originals.filter(|o| kinds.contains(&o.kind)).count()
+            };
+            facts.documents = kept(&[OriginalKind::Document]);
+            facts.panels = kept(&[OriginalKind::HmiPanel, OriginalKind::HmiProject]);
+            facts.offline_projects = kept(&[OriginalKind::Step7Offline]);
             facts.names = Some(Names {
                 without: programs
                     .iter()
@@ -100,7 +102,7 @@ impl Workbench {
 
     pub fn choose_step(&mut self, id: StepId, _: &mut Window, cx: &mut Context<Self>) {
         self.guide.selected = Some(id);
-        if id == StepId::Symbols {
+        if id == StepId::Evidence {
             self.open_symbols_preview(cx);
         }
         cx.notify();
@@ -228,6 +230,7 @@ impl Workbench {
             return cx.notify();
         }
         self.guide.ended.retain(|e| e.kind != kind);
+        self.guide.selected = self.guide.selected.or(kind.stays_on());
         match Job::start(kind, &cli_binary(), &args) {
             Ok(job) => {
                 let watch = job.watch();
@@ -261,10 +264,18 @@ impl Workbench {
         match end.kind {
             // the list's tags are proposals now: the tree's marks, the
             // counts and the symbols follow
-            JobKind::Io if end.ok => {
-                set(&self.guide.io_file, "", window, cx);
+            JobKind::Io | JobKind::Symbols | JobKind::PanelNames if end.ok => {
+                match end.kind {
+                    JobKind::Io => set(&self.guide.io_file, "", window, cx),
+                    JobKind::Symbols => set(&self.guide.symbols_file, "", window, cx),
+                    _ => {}
+                }
                 let changed = Changed::by_proposals(self.project.preview);
                 self.reopen_changed(changed, window, cx);
+            }
+            JobKind::Panel if end.ok => {
+                set(&self.guide.panel_file, "", window, cx);
+                self.read_summary(cx);
             }
             JobKind::Docs => {
                 if end.ok {

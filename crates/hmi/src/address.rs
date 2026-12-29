@@ -74,7 +74,11 @@ impl fmt::Display for Address {
                     format!("DB{n}.DBB{}({}b)", self.byte, self.width_bits)
                 }
             }
-            Area::Memory | Area::Input | Area::Output => {
+            Area::Memory
+            | Area::Input
+            | Area::Output
+            | Area::PeripheralInput
+            | Area::PeripheralOutput => {
                 let pfx = self.area.prefix();
                 match self.width_bits {
                     1 => format!("{pfx} {}.{}", self.byte, self.bit),

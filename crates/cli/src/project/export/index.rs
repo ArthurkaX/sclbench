@@ -43,6 +43,7 @@ pub(super) struct Panel {
     pub file: String,
     /// The panel's name in the project.
     pub name: String,
+    pub format: crate::hmi::join::PanelFormat,
     pub lines: usize,
     pub addresses: usize,
 }
@@ -186,17 +187,33 @@ fn panels_md(panels: &[Panel]) -> String {
     if panels.is_empty() {
         return String::new();
     }
+    let projects = panels
+        .iter()
+        .any(|panel| panel.format == crate::hmi::join::PanelFormat::HmiProject);
+    let (heading, what) = match projects {
+        true => (
+            "HMI panels and project databases",
+            "WinCC flexible panel projects and `.hmi` project databases kept in the project \
+             (`sclbench hmi add`), {} in `hmi/`: connections, the evidence grouped by DB and \
+             address and then M/I/Q, named text lists and screens (not read for `.hmi`); each \
+             line names the panel and its place, and addresses in no block of the program are \
+             counted and listed.",
+        ),
+        false => (
+            "HMI panels",
+            "WinCC flexible panel projects kept in the project (`sclbench hmi add`), {} in \
+             `hmi/`: connections, the evidence grouped by DB and address and then M/I/Q, and screens; \
+             each line names the panel and its place, and addresses in no block of the program are \
+             counted and listed.",
+        ),
+    };
+    let count = match panels.len() {
+        1 => "1 panel".to_owned(),
+        n => format!("{n} panels"),
+    };
+    let what = what.replacen("{}", &count, 1);
     let mut out = format!(
-        "\n## HMI panels\n\n\
-         WinCC flexible panel projects kept in the project (`sclbench hmi add`), {} in \
-         `hmi/`: connections, the evidence grouped by DB and address and then M/I/Q, and screens; \
-         each line names the panel and its place, and addresses in no block of the program are \
-         counted and listed.\n\n\
-         | file | kept as | lines | addresses |\n|---|---|---|---|\n",
-        match panels.len() {
-            1 => "1 panel".to_owned(),
-            n => format!("{n} panels"),
-        },
+        "\n## {heading}\n\n{what}\n\n| file | kept as | lines | addresses |\n|---|---|---|---|\n",
     );
     for panel in panels {
         out += &format!(

@@ -8,4 +8,8 @@ publish.workspace = true
 
 # The parser reads bytes and returns typed data: no I/O and no other crate
 # (AGENTS.md, "Layout").
+[features]
+# Synthetic project databases for integration tests; no real project data.
+testdb = []
+
 [dependencies]

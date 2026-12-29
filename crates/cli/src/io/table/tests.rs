@@ -1,6 +1,6 @@
-//! IO lists as tables: one row per case, synthetic.
+//! Strict IO template and symbol tables: one row per case, synthetic.
 
-use super::{Columns, Found, Parsed, parse};
+use super::{Found, Parsed, parse};
 use crate::text::encoding_of;
 
 /// (key, tag, comment) of the rows read.
@@ -13,69 +13,103 @@ fn rows(parsed: &Parsed) -> Vec<(&str, &str, &str)> {
 }
 
 fn read(file: &str, bytes: &[u8]) -> Parsed {
-    parse(file, bytes, None).expect(file)
+    parse(file, bytes).expect(file)
 }
 
-/// The same two signals in the three languages the headers come in, with
-/// the delimiters a spreadsheet writes.
+const HEAD: &str = "Address;Tag;Type;Description;Device;Sheet;Symbol now;Comment now;Used in\n";
+
 #[test]
-fn a_header_in_any_language_and_any_delimiter_finds_the_columns() {
-    let want = [("I 0.0", "Start", "start button"), ("Q 4.1", "Lamp", "")];
-    let cases: [(&str, &str, &str); 7] = [
+fn the_header_is_exact_and_the_separator_comes_from_it() {
+    for (delimiter, format) in [(';', ";"), (',', ","), ('\t', "tab")] {
+        let header = format!(
+            "Address{delimiter}Tag{delimiter}Type{delimiter}Description{delimiter}Device{delimiter}Sheet"
+        );
+        let text = format!(
+            "{header}\nI 0.0{delimiter}Start{delimiter}BOOL{delimiter}start{delimiter}-B12{delimiter}7\n"
+        );
+        let parsed = read("io.csv", text.as_bytes());
+        assert_eq!(parsed.format, format);
+        assert_eq!(parsed.found, Found::Header);
+        assert_eq!(parsed.columns, "Address;Tag;Type;Description;Device;Sheet");
+        let row = &parsed.rows[0];
+        assert_eq!(
+            (row.key.as_str(), row.tag.as_str(), row.comment.as_str()),
+            ("I 0.0", "Start", "start")
+        );
+        assert_eq!((row.device.as_str(), row.sheet.as_str()), ("-B12", "7"));
+    }
+    // reference columns may be missing all or from the right
+    for refs in [0usize, 1, 2, 3] {
+        let extra = match refs {
+            0 => "",
+            1 => ";Symbol now",
+            2 => ";Symbol now;Comment now",
+            _ => ";Symbol now;Comment now;Used in",
+        };
+        let values = vec!["ref"; refs].join(";");
+        let row = match refs {
+            0 => "I 0.0;Start;BOOL;start;-B12;7".to_owned(),
+            _ => format!("I 0.0;Start;BOOL;start;-B12;7;{values}"),
+        };
+        let text = format!("Address;Tag;Type;Description;Device;Sheet{extra}\r\n{row};;\r\n");
+        let parsed = read("io.csv", text.as_bytes());
+        assert_eq!(parsed.rows[0].tag, "Start", "{extra}");
+        assert_eq!(parsed.rows[0].device, "-B12", "{extra}");
+    }
+}
+
+#[test]
+fn a_bad_header_shows_the_expected_header_and_the_first_differing_column() {
+    let cases: [(&str, &str, &str); 6] = [
         (
-            "en.csv",
-            "Address,Tag,Comment\nI 0.0,Start,start button\nQ 4.1,Lamp,\n",
-            ",",
+            "Address;Tag;Description;Type;Device;Sheet",
+            "Type",
+            "column 3",
         ),
         (
-            "en.csv",
-            "Address;Name;Description\nI0.0;Start;start button\n%Q4.1;Lamp;\n",
-            ";",
+            "address;Tag;Type;Description;Device;Sheet",
+            "Address",
+            "column 1",
+        ),
+        ("Address;Tag;Type;Description;Device", "Sheet", "column 6"),
+        (
+            "Adresse;Symbol;Typ;Beschreibung;Geraet;Blatt",
+            "Address",
+            "column 1",
         ),
         (
-            "de.txt",
-            "Adresse\tSymbol\tKommentar\nE 0.0\tStart\tstart button\nA 4.1\tLamp\t\n",
-            "tab",
+            "Address;Tag;Type;Description;Device;Sheet;Extra",
+            "Symbol now",
+            "column 7",
         ),
         (
-            "ru.csv",
-            "\u{410}\u{434}\u{440}\u{435}\u{441};\u{422}\u{435}\u{433};\u{41e}\u{43f}\u{438}\u{441}\u{430}\u{43d}\u{438}\u{435}\nI 0.0;Start;start button\nQ 4.1;Lamp;\n",
-            ";",
-        ),
-        (
-            "ru2.csv",
-            "\u{421}\u{438}\u{433}\u{43d}\u{430}\u{43b};\u{41e}\u{43f}\u{435}\u{440}\u{430}\u{43d}\u{434};\u{41a}\u{43e}\u{43c}\u{43c}\u{435}\u{43d}\u{442}\u{430}\u{440}\u{438}\u{439}\nStart;I0.0;start button\nLamp;Q4.1;\n",
-            ";",
-        ),
-        // a title above the header, and a quoted field holding the delimiter
-        (
-            "t.csv",
-            "Signal list;;\n;;\nOperand;Symbol;Comment\nI 0.0;Start;\"start; button\"\nQ 4.1;Lamp;\n",
-            ";",
-        ),
-        (
-            "q.csv",
-            "\"Address\",\"Tag\",\"Comment\"\n\"I 0.0\",\"Start\",\"start button\"\n\"Q 4.1\",\"Lamp\",\"\"\n",
-            ",",
+            "Address;Tag;Type;Description;Device;Sheet;Comment now",
+            "Symbol now",
+            "column 7",
         ),
     ];
-    for (file, text, delimiter) in cases {
-        let parsed = read(file, text.as_bytes());
-        assert_eq!(parsed.format, delimiter, "{file}");
-        let mut got = rows(&parsed);
-        if file == "t.csv" {
-            assert_eq!(got[0].2, "start; button");
-            got[0].2 = "start button";
-        }
-        assert_eq!(got, want, "{file}");
+    for (header, column, mention) in cases {
+        let text = format!("{header}\nI 0.0;Start;BOOL;start;;\n");
+        let error = parse("io.csv", text.as_bytes()).unwrap_err();
+        assert_eq!(error.errors.len(), 1, "{header}: {error}");
+        assert_eq!(error.errors[0].column, column, "{header}: {error}");
+        let message = error.to_string();
+        assert!(
+            message.contains("Address ; Tag ; Type ; Description ; Device ; Sheet"),
+            "{header}: {message}"
+        );
+        assert!(message.contains(mention), "{header}: {message}");
     }
+    let empty = parse("io.csv", b"").unwrap_err();
+    assert_eq!(empty.errors[0].column, "header");
+    assert!(empty.to_string().contains("no header row"), "{empty}");
 }
 
 /// Bytes as a spreadsheet saves them; the text is the same.
 #[test]
 fn the_encoding_is_found_from_the_bytes() {
-    let text = "\u{410}\u{434}\u{440}\u{435}\u{441};\u{422}\u{435}\u{433};\u{41e}\u{43f}\u{438}\u{441}\u{430}\u{43d}\u{438}\u{435}\nI 0.0;Start;\u{41a}\u{43d}\u{43e}\u{43f}\u{43a}\u{430} \u{43f}\u{443}\u{441}\u{43a}\n";
-    let german = "Adresse;Symbol;Kommentar\nE 0.0;Start;Förderband läuft\n";
+    let text = "Address;Tag;Type;Description;Device;Sheet\nI 0.0;Start;BOOL;\u{41a}\u{43e}\u{43d}\u{442}\u{440}\u{43e}\u{43b}\u{44c} \u{43f}\u{443}\u{441}\u{43a}\u{430};;\n";
+    let german = "Address;Tag;Type;Description;Device;Sheet\nE 0.0;Start;BOOL;Förderband läuft;;\n";
     let utf16: Vec<u8> = std::iter::once(0xFEFFu16)
         .chain(text.encode_utf16())
         .flat_map(u16::to_le_bytes)
@@ -85,25 +119,25 @@ fn the_encoding_is_found_from_the_bytes() {
             "utf8",
             text.as_bytes().to_vec(),
             "UTF-8",
-            "\u{41a}\u{43d}\u{43e}\u{43f}\u{43a}\u{430} \u{43f}\u{443}\u{441}\u{43a}",
+            "\u{41a}\u{43e}\u{43d}\u{442}\u{440}\u{43e}\u{43b}\u{44c} \u{43f}\u{443}\u{441}\u{43a}\u{430}",
         ),
         (
             "bom",
             [&[0xEF, 0xBB, 0xBF][..], text.as_bytes()].concat(),
             "UTF-8",
-            "\u{41a}\u{43d}\u{43e}\u{43f}\u{43a}\u{430} \u{43f}\u{443}\u{441}\u{43a}",
+            "\u{41a}\u{43e}\u{43d}\u{442}\u{440}\u{43e}\u{43b}\u{44c} \u{43f}\u{443}\u{441}\u{43a}\u{430}",
         ),
         (
             "1251",
             encoding_rs::WINDOWS_1251.encode(text).0.into_owned(),
             "windows-1251",
-            "\u{41a}\u{43d}\u{43e}\u{43f}\u{43a}\u{430} \u{43f}\u{443}\u{441}\u{43a}",
+            "\u{41a}\u{43e}\u{43d}\u{442}\u{440}\u{43e}\u{43b}\u{44c} \u{43f}\u{443}\u{441}\u{43a}\u{430}",
         ),
         (
             "utf16",
             utf16,
             "UTF-16LE",
-            "\u{41a}\u{43d}\u{43e}\u{43f}\u{43a}\u{430} \u{43f}\u{443}\u{441}\u{43a}",
+            "\u{41a}\u{43e}\u{43d}\u{442}\u{440}\u{43e}\u{43b}\u{44c} \u{43f}\u{443}\u{441}\u{43a}\u{430}",
         ),
         (
             "1252",
@@ -127,172 +161,167 @@ fn the_encoding_is_found_from_the_bytes() {
     assert_eq!(encoding_of(b"plain ascii").0, encoding_rs::UTF_8);
 }
 
+/// Every error is listed: bad address, duplicate, wrong width or unknown
+/// type, text in Device/Sheet only, and extra cells; nothing is parsed as
+/// a valid list when one error stands.
 #[test]
-fn rows_that_give_no_io_are_told_apart() {
-    let text = "Address;Tag;Comment\n\
-        I 0.0;A;first\n\
-        ;;\n\
-        Section two;;\n\
-        I 0.1;B;\n\
-        I 0.0;A2;again\n\
-        I 0.0;A;first\n\
-        FC 10;Block;a block\n\
-        I 0.8;Bad;bit 8\n\
-        Q 1.0;C;\"two\nlines\"\n";
-    let parsed = read("l.csv", text.as_bytes());
-    assert_eq!(
-        rows(&parsed),
-        [
-            ("I 0.0", "A", "first"),
-            ("I 0.1", "B", ""),
-            ("Q 1.0", "C", "two lines")
-        ]
+fn all_row_errors_are_listed() {
+    let text = format!(
+        "{HEAD}I 0.0;Start;BOOL;start;;\n\
+         I 0.0;Again;BOOL;duplicate;;\n\
+         IW 0;Word;REAL;wrong width;;\n\
+         IB 2;Byte;INT;unknown width;;\n\
+         Q 1.0;Lamp;BOOL;lamp;-B12;7;ref;ref;ref;extra;\n\
+         I 0.1;;BOOL;;-B12;7\n\
+         Bogus;Bad;BOOL;bad address;;\n\
+         FC 10;Block;BOOL;block;;\n\
+         I 0.2;Bad;NOPE;unknown type;;\n\
+         IW 4;NoType;;empty type;;\n"
     );
-    // (line, first row, same)
-    let duplicates: Vec<_> = parsed
-        .duplicates
+    let error = parse("io.csv", text.as_bytes()).unwrap_err();
+    let got: Vec<(usize, &str)> = error
+        .errors
         .iter()
-        .map(|d| (d.line, d.first, d.same))
+        .map(|e| (e.row, e.column.as_str()))
         .collect();
-    assert_eq!(duplicates, [(6, 2, false), (7, 2, true)]);
-    assert_eq!(parsed.blocks, 1);
-    let skipped: Vec<_> = parsed.skipped.iter().map(|s| s.line).collect();
-    assert_eq!(skipped, [4, 9]);
-    // the multi-line cell starts at its own line
-    assert_eq!(parsed.rows[2].line, 10);
+    assert_eq!(
+        got,
+        [
+            (3, "Address"),
+            (4, "Type"),
+            (5, "Type"),
+            (6, "column 10"),
+            (7, "Device"),
+            (8, "Address"),
+            (9, "Address"),
+            (10, "Type"),
+            (11, "Type"),
+        ],
+        "{error}"
+    );
+    let message = error.to_string();
+    for row in [3, 4, 5, 6, 7, 8, 9, 10, 11] {
+        assert!(message.contains(&format!("row {row}:")), "{message}");
+    }
+    assert!(message.contains("listed twice"), "{message}");
+    assert!(
+        message.contains("32 bits; address IW 0 is 16 bits"),
+        "{message}"
+    );
+    assert!(message.contains("unknown type \"NOPE\""), "{message}");
+    assert!(
+        message.contains("without a Tag or Description"),
+        "{message}"
+    );
+    assert!(message.contains("more cells than columns"), "{message}");
 }
 
-/// Without a header row the reader knows, the cells tell the columns: the
-/// one reading as addresses, a type column, one word a row for the name,
-/// several for the description. A row number column is neither.
+/// Blank rows are counted (kept with no tag or description), a spare
+/// address is kept, quoted cells and multiline descriptions read, and the
+/// reference columns are ignored.
 #[test]
-fn without_a_header_the_cells_tell_the_columns() {
-    // (file, text, columns found)
-    let cases = [
-        (
-            "no header",
-            "1\tStart\tI 0.0\tBOOL\tstart button pressed\n\
-             2\tLamp\tQ 4.1\tBOOL\tlamp on\n\
-             3\tSpeed\tIW 64\tINT\tspeed of the belt\n",
-            "address=3,name=2,comment=5,type=4",
-        ),
-        (
-            "a header in another language",
-            "Simbolo;Indirizzo;Tipo;Nota\n\
-             Start;I 0.0;BOOL;start button pressed\n\
-             Lamp;Q 4.1;BOOL;lamp on\n\
-             Speed;IW 64;INT;speed of the belt\n",
-            "address=2,name=1,comment=4,type=3",
-        ),
-        // a unit column repeats itself, the names do not
-        (
-            "a unit",
-            "I 0.0;Start;bar\nI 0.1;Stop;bar\n",
-            "address=1,name=2",
-        ),
-        // a description without a name
-        (
-            "comment only",
-            "Q 4.1,lamp on\nQ 4.2,lamp off\n",
-            "address=1,comment=2",
-        ),
-        // a symbol table exported as text: the blocks' rows, half of them
-        // here, turn neither the address nor the type column
-        (
-            "blocks beside the IO",
-            "Start\tI 0.0\tBOOL\tstart button pressed\n\
-             Lamp\tQ 4.1\tBOOL\tlamp on\n\
-             Cycle\tFC 100\tFC 100\tmain cycle\n\
-             Boiler\tFB 10\tFB 10\tone boiler\n",
-            "address=2,name=1,comment=4,type=3",
-        ),
-    ];
-    for (case, text, columns) in cases {
-        let parsed = read("l.csv", text.as_bytes());
-        assert_eq!(parsed.columns, columns, "{case}");
-        assert_eq!(parsed.found, Found::Cells, "{case}");
-        // a header row in another language is no skipped row
-        assert!(parsed.skipped.is_empty(), "{case}");
-    }
-    let parsed = read("l.csv", cases[0].1.as_bytes());
+fn blank_rows_spares_quotes_trailing_empty_cells_and_references() {
+    let text = format!(
+        "{HEAD}\
+         I 0.0;Start;BOOL;\"start; button\nsecond line\";-B12;7;Input 0;comment;FC1\r\n\
+         IW 2;;WORD;;; ;Symbol;C;Used;\r\n\
+         Q 9.1;Spare;BOOL;spare output;;\r\n\
+         Q 4.0;A;BYTE;not same width;;\r\n\
+         IB 3;Char;CHAR;char type;;\r\n"
+    );
+    let error = parse("io.csv", text.as_bytes()).unwrap_err();
+    assert_eq!(error.errors.len(), 1, "{error}");
+    assert_eq!(error.errors[0].row, 5, "{error}");
+    assert_eq!(error.errors[0].column, "Type", "{error}");
+
+    let clean = format!(
+        "{HEAD}\
+         I 0.0;Start;BOOL;\"start; button\nsecond line\";-B12;7;Input 0;comment;FC1\r\n\
+         IW 2;;WORD;;; ;Symbol;C;Used;;;\r\n\
+         Q 9.1;Spare;BOOL;spare output;;\r\n\
+         IB 3;Char;CHAR;char type;;\r\n"
+    );
+    let parsed = read("io.csv", clean.as_bytes());
     assert_eq!(
         rows(&parsed),
         [
-            ("I 0.0", "Start", "start button pressed"),
-            ("Q 4.1", "Lamp", "lamp on"),
-            ("IW 64", "Speed", "speed of the belt")
+            ("I 0.0", "Start", "start; button second line"),
+            ("Q 9.1", "Spare", "spare output"),
+            ("IB 3", "Char", "char type"),
         ]
     );
-    assert_eq!(parsed.rows[2].data_type, "INT");
-    // a header the reader knows still names them
-    let parsed = read("l.csv", b"Address;Tag\nI 0.0;Start\n");
-    assert_eq!(parsed.found, Found::Header);
-}
-
-/// When the cells do not tell the columns apart, the error gives the line
-/// to try, from what the cells looked like.
-#[test]
-fn cells_that_tell_nothing_give_the_line_to_try() {
-    // (case, text, part of the error)
-    let cases = [
-        (
-            "two word columns alike",
-            "I 0.0;Start;bar\nI 0.1;Stop;mA\n",
-            "try --sheet-cols address=1,name=2 (columns counted from 1)",
-        ),
-        (
-            "two address columns",
-            "I 0.0;Q 0.0;Start\nI 0.1;Q 0.1;Stop\n",
-            "columns 1 and 2 all read as addresses: try --sheet-cols address=1,name=3",
-        ),
-        (
-            "addresses in a few rows",
-            "I 0.0;Start\nnone;Stop\nnone;Run\n",
-            "column 1 in 1 of 3): try --sheet-cols address=1,name=2",
-        ),
-        (
-            "no address",
-            "Start;start button\nStop;stop button\n",
-            "--sheet-cols address=N,name=N,comment=N,type=N",
-        ),
-    ];
-    for (case, text, want) in cases {
-        let why = parse("l.csv", text.as_bytes(), None).unwrap_err();
-        assert!(why.contains(want), "{case}: {why}");
-    }
-    // the line given reads the list
-    let text = "I 0.0;Start;start\nQ 4.1;Lamp;\n";
-    let columns = Columns::parse("address=1,name=2,comment=3").unwrap();
-    let parsed = parse("l.csv", text.as_bytes(), Some(columns)).unwrap();
-    assert_eq!(parsed.found, Found::Given);
-    assert_eq!(
-        rows(&parsed),
-        [("I 0.0", "Start", "start"), ("Q 4.1", "Lamp", "")]
-    );
-    // a header row before the data is no skipped row
-    let text = "adr;tag\nI 0.0;Start\n";
-    let columns = Columns::parse("address=1,name=2").unwrap();
-    let parsed = parse("l.csv", text.as_bytes(), Some(columns)).unwrap();
-    assert_eq!((parsed.rows.len(), parsed.skipped.len()), (1, 0));
-    assert_eq!(columns.spec(), "address=1,name=2");
+    assert_eq!(parsed.blank, 1);
+    assert_eq!(parsed.rows[0].device, "-B12");
+    assert_eq!(parsed.rows[0].sheet, "7");
+    assert_eq!(parsed.rows[1].data_type, "");
+    assert_eq!(parsed.rows[2].data_type, "CHAR");
 }
 
 #[test]
-fn sheet_cols_must_be_whole() {
-    let bad = [
-        "name=2",
-        "address=0,name=1",
-        "address=1",
-        "address=x,name=2",
-        "adress=1,name=2",
-        "address",
+fn a_type_of_the_same_width_is_taken_and_another_width_is_refused() {
+    let cases: [(&str, &str, &str); 8] = [
+        ("INT", "PQW 256", "INT"),
+        ("int", "MW 12", "INT"),
+        (" Real ", "MD 20", "REAL"),
+        ("WORD", "PIW 256", ""),
+        ("WORD", "IW 4", ""),
+        ("BOOL", "I 0.0", ""),
+        ("BYTE", "IB 2", ""),
+        ("DWORD", "QD 8", ""),
     ];
-    for spec in bad {
-        assert!(Columns::parse(spec).is_err(), "{spec}");
+    let mut text = String::from(HEAD);
+    for (ty, address, _) in cases {
+        text += &format!("{address};X;{ty};x;;\n");
+    }
+    let parsed = read("io.csv", text.as_bytes());
+    let got: Vec<&str> = parsed.rows.iter().map(|r| r.data_type.as_str()).collect();
+    let want: Vec<&str> = cases.iter().map(|c| c.2).collect();
+    assert_eq!(got, want);
+    for (ty, address) in [
+        ("REAL", "I 0.0"),
+        ("INT", "IB 2"),
+        ("BYTE", "MW 4"),
+        ("NOPE", "I 0.0"),
+        ("", "I 0.0"),
+    ] {
+        let text = format!("{HEAD}{address};X;{ty};x;;\n");
+        let error = parse("io.csv", text.as_bytes()).unwrap_err();
+        assert_eq!(error.errors[0].column, "Type", "{ty} {address}: {error}");
     }
 }
 
-/// One line of STEP 7's fixed-width `Symbols.asc`, padded to its widths.
+#[test]
+fn csv_values_excel_made_of_minus_b12_are_refused_with_the_xlsx_advice() {
+    for (column, value, address) in [
+        ("Tag", "#NAME?", "I 0.0"),
+        ("Tag", "0", "I 0.1"),
+        ("Tag", "#REF!", "I 0.2"),
+        ("Device", "#NAME?", "I 0.3"),
+        ("Device", "0", "I 0.4"),
+        ("Device", "#REF!", "I 0.5"),
+    ] {
+        let (tag, device) = match column {
+            "Tag" => (value, "-B12"),
+            _ => ("Motor", value),
+        };
+        let text = format!(
+            "Address;Tag;Type;Description;Device;Sheet\n{address};{tag};BOOL;drive;{device};7\n"
+        );
+        let error = parse("io.csv", text.as_bytes()).unwrap_err();
+        assert_eq!(error.errors.len(), 1, "{text}: {error}");
+        assert_eq!(error.errors[0].column, column, "{error}");
+        assert_eq!(error.errors[0].row, 2, "{error}");
+        assert!(error.errors[0].reason.contains(".xlsx"), "{error}");
+    }
+}
+
+#[test]
+fn a_damaged_workbook_is_refused_not_read_as_text() {
+    let why = crate::io::read::read("l.xlsx", b"PK\x03\x04 rest").unwrap_err();
+    assert!(why.to_string().contains("damaged"), "{why}");
+    assert!(why.to_string().contains(".xlsx"), "{why}");
+}
+
 fn asc_line(name: &[u8], address: &[u8], data_type: &[u8], comment: &[u8]) -> Vec<u8> {
     let mut line = b"126,".to_vec();
     for (field, width) in [
@@ -310,8 +339,7 @@ fn asc_line(name: &[u8], address: &[u8], data_type: &[u8], comment: &[u8]) -> Ve
 }
 
 /// STEP 7's fixed-width `Symbols.asc` (prefix `126,`, name 24, address 12,
-/// type 10, comment 80) is read like an SDF export: block rows counted and
-/// left out, umlauts in cp1252 decoded, the comment kept.
+/// type 10, comment 80) is read like an SDF export.
 #[test]
 fn a_step7_fixed_width_symbols_asc_is_read() {
     let mut file = Vec::new();
@@ -325,26 +353,23 @@ fn a_step7_fixed_width_symbols_asc_is_read() {
     file.extend(asc_line(b"Lamp", b"A       4.1", b"BOOL", b""));
     file.extend(asc_line(b"Speed", b"MW     12", b"INT", b"speed"));
     file.extend(asc_line(b"", b"", b"", b""));
-    for columns in [None, Some(Columns::parse("address=9,name=1").unwrap())] {
-        let parsed = parse("Symbols.asc", &file, columns).unwrap();
-        assert_eq!(parsed.format, "asc");
-        assert_eq!(parsed.found, Found::Asc);
-        assert_eq!(parsed.encoding, "windows-1252");
-        assert_eq!(parsed.columns, "name,address,data type,comment");
-        assert_eq!(
-            rows(&parsed),
-            [
-                ("I 0.0", "Start", "F\u{00f6}rderband l\u{00e4}uft"),
-                ("Q 4.1", "Lamp", ""),
-                ("MW 12", "Speed", "speed")
-            ]
-        );
-        assert_eq!(parsed.rows[0].line, 2);
-        assert_eq!(parsed.rows[2].data_type, "INT");
-        assert_eq!(parsed.blocks, 1);
-        assert!(parsed.skipped.is_empty());
-    }
-    // a cp1251 table (Cyrillic name and comment) is decoded as Cyrillic
+    let parsed = read("Symbols.asc", &file);
+    assert_eq!(parsed.format, "asc");
+    assert_eq!(parsed.found, Found::Asc);
+    assert_eq!(parsed.encoding, "windows-1252");
+    assert_eq!(parsed.columns, "name,address,data type,comment");
+    assert_eq!(
+        rows(&parsed),
+        [
+            ("I 0.0", "Start", "F\u{00f6}rderband l\u{00e4}uft"),
+            ("Q 4.1", "Lamp", ""),
+            ("MW 12", "Speed", "speed")
+        ]
+    );
+    assert_eq!(parsed.rows[0].line, 2);
+    assert_eq!(parsed.rows[2].data_type, "INT");
+    assert_eq!(parsed.blocks, 1);
+    assert!(parsed.skipped.is_empty());
     let cyrillic = asc_line(
         b"\xcf\xf3\xf1\xea",
         b"I       0.0",
@@ -383,145 +408,43 @@ fn a_step7_symbol_table_export_is_read_as_one() {
         assert_eq!(parsed.rows[1].data_type, "INT");
         assert_eq!(parsed.blocks, 1);
     }
-    // four quoted columns under a header are a table, not an export
-    let csv = "\"Address\",\"Tag\",\"Type\",\"Comment\"\n\"I 0.0\",\"Start\",\"BOOL\",\"x\"\n";
-    assert_eq!(read("l.csv", csv.as_bytes()).format, ",");
-}
-
-/// A type column gives the address its data type when it names an
-/// elementary type other than the width the address has anyway: `INT` on
-/// a word does, `WORD` on a word, the template's `bit`, `word` and any
-/// other text (`4..20 mA`) do not. Found by its header, or by `type=N`.
-#[test]
-fn a_type_column_gives_a_data_type() {
-    // (cell, address, the type taken)
-    let cases: [(&str, &str, &str); 8] = [
-        ("INT", "PQW 256", "INT"),
-        ("int", "MW 12", "INT"),
-        (" Real ", "MD 20", "REAL"),
-        ("WORD", "PIW 256", ""),
-        ("word", "IW 4", ""),
-        ("bit", "I 0.0", ""),
-        ("BOOL", "Q 4.1", ""),
-        ("4..20 mA", "PIW 258", ""),
-    ];
-    for header in [
-        "Address;Tag;Type;Description",
-        "\u{410}\u{434}\u{440}\u{435}\u{441};\u{422}\u{435}\u{433};\u{422}\u{438}\u{43f};\u{41e}\u{43f}\u{438}\u{441}\u{430}\u{43d}\u{438}\u{435}",
-        "Adresse;Symbol;Datentyp;Kommentar",
-        "Address;Tag;Data type;Description",
-    ] {
-        let mut text = format!("{header}\n");
-        for (cell, address, _) in cases {
-            text += &format!("{address};X;{cell};x\n");
-        }
-        let parsed = read("io.csv", text.as_bytes());
-        assert_eq!(
-            parsed.columns, "address=1,name=2,comment=4,type=3",
-            "{header}"
-        );
-        let got: Vec<&str> = parsed.rows.iter().map(|r| r.data_type.as_str()).collect();
-        let want: Vec<&str> = cases.iter().map(|c| c.2).collect();
-        assert_eq!(got, want, "{header}");
-    }
-    // a list without a header: tag, address, type, description
-    let text = "PmpSpd\tPQW 256\tINT\tpump speed\nStart\tI 0.0\tBOOL\tstart\n";
-    let columns = Columns::parse("address=2,name=1,type=3,comment=4").unwrap();
-    assert_eq!(columns.spec(), "address=2,name=1,comment=4,type=3");
-    let parsed = parse("l.tsv", text.as_bytes(), Some(columns)).unwrap();
-    assert_eq!(parsed.rows[0].data_type, "INT");
-    assert_eq!(parsed.rows[1].data_type, "");
-    assert_eq!(rows(&parsed)[0], ("PQW 256", "PmpSpd", "pump speed"));
+    // quoted cells of the strict template are a table
+    let csv = "\"Address\";\"Tag\";\"Type\";\"Description\";\"Device\";\"Sheet\"\n\"I 0.0\";\"Start\";\"BOOL\";\"x\";\"\";\"\"\n";
+    let parsed = read("l.csv", csv.as_bytes());
+    assert_eq!(parsed.format, ";");
+    assert_eq!(parsed.rows[0].tag, "Start");
 }
 
 #[test]
-fn a_spreadsheet_is_not_read() {
-    let why = parse("l.xlsx", b"PK\x03\x04 rest", None).unwrap_err();
-    assert!(why.contains("soffice"), "{why}");
-}
-
-/// The template `sclbench io template` writes reads back without
-/// `--sheet-cols`: its header names `Address`, `Tag` and `Description`, and
-/// the reference columns beside them (`Symbol now`, `Comment now`) name no
-/// column of the list.
-#[test]
-fn the_io_templates_header_reads_back_without_sheet_cols() {
-    let text = "\u{feff}Address;Tag;Description;Type;Symbol now;Comment now;Used in\r\n\
-        I 0.0;Start;start button;bit;Input 0.0;Input switch;FC923\r\n\
-        IW 256;;;word;Coding;Coding, relevant bits;FC7, FC8\r\n";
-    let parsed = read("io.csv", text.as_bytes());
-    assert_eq!(parsed.columns, "address=1,name=2,comment=3,type=4");
-    assert_eq!(
-        rows(&parsed),
-        [("I 0.0", "Start", "start button"), ("IW 256", "", ""),]
+fn a_row_after_a_quoted_line_break_keeps_its_spreadsheet_number() {
+    let text = format!(
+        "{HEAD}\
+         I 0.0;Start;BOOL;\"line one\nline two\";;\r\n\
+         I 0.1;Bad;REAL;wrong width;;\r\n"
     );
-    assert!(parsed.skipped.is_empty(), "{:?}", parsed.skipped);
-}
-
-/// A header word begins a cell's words: a template's `Symbol now` and
-/// `Comment now` name no column, so the reference columns beside the
-/// user's stay ignored and the address and tag columns are the first ones.
-#[test]
-fn a_header_word_must_begin_the_cells_words() {
-    let text = "Address;Tag;Description;Symbol now;Comment now\n\
-        I 0.0;Start;start button;Input 0.0;a switch\n";
-    let parsed = read("io.csv", text.as_bytes());
-    assert_eq!(parsed.columns, "address=1,name=2,comment=3");
-    assert_eq!(rows(&parsed), [("I 0.0", "Start", "start button")]);
-    // the words a header cell starts with name it, in any case
-    let text = " adresse ; symbol ; Beschreibung \nE 0.0;Start;Taster\n";
-    let parsed = read("de.csv", text.as_bytes());
-    assert_eq!(parsed.columns, "address=1,name=2,comment=3");
-    assert_eq!(rows(&parsed), [("I 0.0", "Start", "Taster")]);
-}
-
-/// A header word may stand after another (`Tag description`, `PLC Address`,
-/// `I/O Address`, `Signal name`), and a template's reference columns name no
-/// column wherever they stand: the user's columns are found in any order.
-#[test]
-fn multi_word_headers_and_reference_columns_in_any_order() {
-    // (file, header, row, the columns found, 1-based)
-    let cases: [(&str, &str, &str, &str); 5] = [
-        (
-            "a.csv",
-            "PLC Address;Symbol;Tag description",
-            "I 0.0;Start;start button",
-            "address=1,name=2,comment=3",
-        ),
-        (
-            "b.csv",
-            "I/O Address;Signal name;Kommentar",
-            "I 0.0;Start;start button",
-            "address=1,name=2,comment=3",
-        ),
-        (
-            "c.csv",
-            "Address;Tag;Description;Type;Used in;Symbol now;Comment now",
-            "I 0.0;Start;start button;bit;FC1;Input 0.0;Input switch",
-            "address=1,name=2,comment=3,type=4",
-        ),
-        (
-            "d.csv",
-            "Type;Symbol now;Comment now;Used in;Address;Tag;Description",
-            "bit;Input 0.0;Input switch;FC1;I 0.0;Start;start button",
-            "address=5,name=6,comment=7,type=1",
-        ),
-        (
-            "e.csv",
-            "Comment now;Used in;Type;Symbol now;Address;Tag;Description",
-            "Input switch;FC1;bit;Input 0.0;I 0.0;Start;start button",
-            "address=5,name=6,comment=7,type=3",
-        ),
-    ];
-    for (file, header, row, columns) in cases {
-        let text = format!("{header}\n{row}\n");
-        let parsed = read(file, text.as_bytes());
-        assert_eq!(parsed.columns, columns, "{file}");
-        assert_eq!(
-            rows(&parsed),
-            [("I 0.0", "Start", "start button")],
-            "{file}"
-        );
-        assert!(parsed.skipped.is_empty(), "{file}: {:?}", parsed.skipped);
-    }
+    let error = parse("io.csv", text.as_bytes()).unwrap_err();
+    assert_eq!(error.errors.len(), 1, "{error}");
+    assert_eq!(error.errors[0].row, 3, "{error}");
+    let clean = format!(
+        "{HEAD}\
+         I 0.0;Start;BOOL;\"line one\nline two\";;\r\n\
+         I 0.1;Ack;BOOL;second;;\r\n"
+    );
+    let parsed = read("io.csv", clean.as_bytes());
+    assert_eq!(
+        parsed
+            .rows
+            .iter()
+            .map(|r| (r.line, r.key.as_str()))
+            .collect::<Vec<_>>(),
+        [(2, "I 0.0"), (3, "I 0.1")]
+    );
+    let width = parse(
+        "io.csv",
+        b"Address;Tag;Type;Description;Device;Sheet\nI 0.4;A;REAL;;;\n",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(width.contains("address I 0.4 is 1 bit"), "{width}");
+    assert!(!width.contains("1 bits"), "{width}");
 }

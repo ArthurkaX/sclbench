@@ -113,12 +113,106 @@ Rank 4 is not built beyond what `merge` does with sources (see "Not built").
 
 For supported OP277 ProSave flash-image backups (`.psb`), `sclbench hmi extract`
 reconstructs the complete PDATA.FWX and `sclbench hmi show` recognizes the backup
-by its contents. Other panel types and other ProSave formats are refused, and a
-raw WinCC flexible `.hmi` project database from `HmiEs` is not supported. The
+by its contents. Other panel types and other ProSave formats are refused. For a
+raw WinCC flexible `.hmi` project database from `HmiEs` (SQL Server data file
+version 611 or 782), `sclbench hmi show FILE.hmi [--json]` reads and lists its tags (name, PLC address in the `.fwx`
+reader's normal form, data type, length/array count, connection and comment), its
+project languages by LCID (from `HmiProjectLanguageTable` and the language
+object's own locale name; an unprovable LCID is printed as `language N`), its
+bit alarms (number, class, trigger and acknowledge tag/bit with PLC address, and
+default text per project language), and its text lists (name, each value/range
+with text per project language), by contents rather than extension and read
+only; a database of another version (not 611 or 782) or without the flexible
+tables is refused with a clear reason. Screens are not read yet, Siemens system message texts are
+counted only, analog and controller alarms are counted and named as not read when
+present, and user administration is never read. `sclbench hmi add PLANT.sclb
+FILE.hmi` keeps the whole `.hmi` file byte for byte as an original of kind
+`hmi-project` (schema stays 11), its user administration included (it may hold
+passwords; sclbench never reads or shows that part, so share the `.sclb`
+accordingly); `hmi-panel` remains FWX-only. Names are unique over both HMI
+kinds inside the write transaction: `--replace` replaces only the same kind,
+the other kind is refused with `--name` as the way out, and two rows of one
+name found when reading are an error naming both rows, never one picked. Every
+file of a batch is parsed before anything is written, so a bad last file keeps
+nothing. The kind is recognised by contents, not extension. The receipt (text
+and JSON) and `hmi list` (text and JSON) give the format, size, SHA-256 and for
+a `.hmi` its counts of tags, tags with comments, alarms, text lists, not
+understood rows and warnings; `hmi list` shows both kinds with format. `hmi show
+PLANT.sclb --panel NAME` shows a kept `.hmi` exactly as the file itself (the
+same JSON) and status and the HTML report count it as `hmi-project` with its
+tags, alarms and text lists, never `unknown device` or `0 connections`. Reading
+names or one panel loads no other blob. `export` and `context` use a kept
+`.hmi` through the one address matcher as a `.fwx`: a `.hmi` gives typed tag
+and alarm observations, keeping each connection's GUID with a fixed per-panel
+index over the ids in use (equal labels are shown apart and every line names
+its own connection), quoting a tag comment as rank 6 evidence with its tag,
+connection and address, counting a comment repeated on several distinct
+addresses, and never giving a word's comment to its bits. Where `.fwx` and
+`.hmi` both give an address with another tag name, type or alarm text, both
+stay quoted under their own names and each line says they differ, without a
+claim about which is newer or runs. `export` writes `hmi/NAME.md` with
+connections, evidence by DB and address and M/I/Q, alarms with trigger and
+acknowledge and texts per language, named text lists apart (no guessed tag
+link), tags not understood with reason, warnings and `screens: not read`
+(never `0 screens`), and DB files point to it as for a `.fwx`; quoted text
+(comments, names and texts) is escaped so a line break or Markdown sign makes
+no new row or heading. `context ... --only hmi` (text and JSON) shows the same
+evidence at the addresses used, with the tag's comment quoted; its limit stays
+20 and says how many hits were left out, including how many of those carry a
+difference. `propose` reads a kept `.hmi` through the same checks as a `.fwx` and
+shows each tag's comment beside its line (never proposing a name or comment
+from it), its `.hmi` reason naming panel, format, tag, address, connection and
+the first 12 hex digits of the kept file's SHA-256 (a `.fwx` reason keeps its
+old text and gains the SHA-256 prefix); `dump` and `extract` still
+name a kept `.hmi` as kept and not used by that command, while FWX panels
+beside it continue as before. The
 extractor infers the file chain from ascending live clusters starting at
 the directory entry, skipping absent cluster numbers. It checks section
 bounds and screen checksums and requires zero skipped records. The exported
 file includes user administration as opaque data.
+
+`sclbench hmi diff A B [--json] [--all]` compares two files (each a WinCC
+flexible `.hmi` project database, a PDATA.FWX `.fwx` or a supported OP277
+ProSave `.psb` backup, recognised by contents as `hmi show` does), read only,
+writing nothing and needing no `.sclb`. Both formats are brought into one small
+common model first, then one comparison runs for every pair of formats. The
+first lines name both files with their format and how many tags they share
+(`179 of 190 / 181 tags in both`), saying that they look like different projects
+when fewer than half of the smaller tag set is common. Tags are paired by exact
+name; the rest are paired by address and type (plus connection where both know
+it) only when each side has exactly one candidate, shown as `renamed` and
+counted as a difference. The rest are `only in A` or `only in B`, or `address
+differs`, `type differs`, `connection differs`; internal panel tags (no PLC
+address, such as `Screen Number`) are marked `internal`, listed apart, and not
+counted as differences when only the panel backup has them. Alarms are paired
+by number in order (two alarms of one number on one side pair in order; what is
+left over is only in A or only in B): only in A/B, trigger bit, acknowledge bit
+and text per language; an alarm bit's connection is compared when both sides
+know it (a side that gives no connection is no difference), and a text that
+differs only in spaces is counted apart as `spaces only` and still counts as a
+difference. Text lists are paired by their entries (ranges and texts); every
+entry of a repeated range is kept and compared by count and texts: equal
+entries are the same list, the single best near match is shown as `probably
+NAME` with its differing entries only when it is unique on both sides (a named
+list already taken by another list's near match is not claimed again), and for
+two unnamed sides as `probably the same list`; the rest are `not paired` (no
+name is claimed) and are counted as a difference, as are `probably` near
+matches, for every pair of formats. An unnamed list may appear several times
+in a backup (one per use). Languages and connection names (with connection
+parameters only when both sides hold them) are compared, and for two panels
+screens (by number, then name), limits and recipes are compared too; what only
+one format holds (comments, alarm classes, text list types/ranges in a `.hmi`;
+screens, limits, recipes, events, pictures, dynamic links, area pointers, system
+areas, LED assignments, connection parameters and tag cycle times in a panel)
+is said once as `not compared: ... (only in A|B)`, and what both hold but is not
+compared as `not compared yet: ...`. Rows the reader did not understand are
+listed as `not understood`, with their reason and number, and never count as
+equal or different. Text output prints counts per section first, then rows,
+cutting a section to 20 rows with `and N more (--all)`; JSON is always complete.
+Exit 0 only when everything compared is equal; 1 when anything compared
+differs (including renamed tags, `probably` near matches, `not paired` lists,
+`spaces only` text differences and only-in rows) or an input cannot be read
+(like the other compare commands); 2 on parse diagnostics.
 
 Panel projects (WinCC flexible `PDATA.FWX`, `sclbench hmi add`) are evidence of
 rank 6 like documents: their tags, alarm texts, text lists (value to text), screen
@@ -135,7 +229,7 @@ addresses a block or symbol uses, capped with the number left out. When a panel 
 more than one PLC connection every line names its connection and none is assumed to
 be this CPU. The whole file is kept, its user administration included; sclbench
 never reads or shows that part.
-`hmi add` accepts a supported OP277 ProSave `.psb` backup by content and stores only its extracted, checked PDATA.FWX, recording the backup's path as its origin (a `.hmi` project database is refused); `--json` reports kept/replaced, name, device, tags, connections and the notice (the text output stays). s7daemon's quick window has the page `E Project evidence`: its first line says what is kept (HMI panels, IO lists, documents) and the `.sclb` by name, the panels are listed from `hmi list --json` and the IO lists (`kind` `io-list`) and documents from `status --json`; `A` picks one or several backups (`*.psb;*.fwx`, the panel name from the file stem or, for `PDATA.FWX`, its folder) and runs one `hmi add` per file so one bad file does not stop the others (a kept name is reported, not replaced); `I` picks one or several IO lists (`*.csv;*.tsv;*.txt;*.sdf;*.asc`) and runs one `io import --json` per file, showing its row and count summary (a bad list is a warning, repeated imports report what is already there); `D` picks one or several text files (`*.txt;*.md;*.csv;*.log;*.sdf;*.asc`) and runs one `docs … add --json` per file, a kept or already-kept document a plain line and a refusal a warning without stopping the others; `O` picks one offline project (`.sclb`, or `.s7p` whose folder is passed) and runs `names-from --json`, showing the proposed, already, refused and unread counts, only proposing names and never accepting them; after any change it refreshes `sclbench export` (a failure is said, what was kept stays kept) and a panel add says once that the whole panel file is kept, user administration included; `C` copies one English text for an agent restoring the plant with the `.sclb`, export folder, `sclbench export`, `context … --only hmi`, `hmi propose --dry-run` (paths quoted for spaces), and that names are proposed, not accepted; the page shows at most 8 of each kind (panels, IO lists, documents, panel results, other results) then `and N more`, warnings before plain lines when cut so a refusal is never hidden behind a success. The last operation and its result are kept per project folder across shows and refreshes, a second start is refused with its reason, and while `N` imports the STEP 7/sync rows wait and Enter on its confirmation checks again. Without a `.sclb`, `A`, `I`, `D`, `O` and `C` are greyed `no .sclb linked`; `N Create .sclb for this project` asks first (Enter/Esc), imports into a fresh temporary file beside the target, puts it in place only while the target is still absent (never deleting a file that appeared meanwhile), runs only while no run goes and the Manager shows no dialog, writes `sclb =` through the Settings code, never overwrites an existing file (an existing `.sclb` of this project is offered to link after `status --json --paths` checks it, another project's is refused), and leaves neither a half-made `.sclb` nor a link on failure, removing only its own file and SQLite sidecars; without a sync folder (no git branch yet) it is greyed `2 creates it`. Classic menu/pipe rows that are only quick-window pages are greyed with that reason and `choose --dry-run` refuses likewise; the classic menu also lists `U Compare with upload…`, shows `&0  More` with its mnemonic, and puts a greyed row's reason into the Win32 menu text (`&U  Compare with upload… — wait: busy`). A failed run's notification gives the source and first compile error (`fc100: line 1: …`, cut at the end when long), and the quick window keeps that line for the same project on the next show until the next run or Esc on it, Enter/click opening the report; the Commit message prompt drops the line of the last run. A cancel during the import is remembered: the import finishes, its ledger stays, the run stops before verify with `end: cancelled`, `ok` false and `written into <copy>, not compared: cancelled by the user`.
+`hmi add` accepts a supported OP277 ProSave `.psb` backup by content and stores only its extracted, checked PDATA.FWX, recording the backup's path as its origin; it also keeps a WinCC flexible `.hmi` project database whole as `hmi-project`; `--json` reports kept/replaced, name, format, SHA-256, device or project counts and the notice (the text output stays). s7daemon's quick window has the page `E Project evidence`: its first line says what is kept (HMI panels and project databases, IO lists, documents) and the `.sclb` by name, the panels and project databases are listed from `hmi list --json` (a project line shows its tags and no connections) and the IO lists (`kind` `io-list`) and documents from `status --json`; `A` picks one or several backups or project databases (`*.psb;*.fwx;*.hmi`, the panel name from the file stem or, for `PDATA.FWX`, its folder) and runs one `hmi add` per file so one bad file does not stop the others (a kept name is reported, not replaced); `I` picks one or several IO lists (`*.xlsx;*.csv;*.sdf;*.asc`) and runs one `io import --json` per file, showing its row and count summary (a refusal shows its first errors and count as a warning, repeated imports report what is already there); `D` picks one or several text files (`*.txt;*.md;*.csv;*.log;*.sdf;*.asc`) and runs one `docs … add --json` per file, a kept or already-kept document a plain line and a refusal a warning without stopping the others; `O` picks one offline project (`.sclb`, or `.s7p` whose folder is passed) and runs `names-from --json`, showing the proposed, already, refused and unread counts, only proposing names and never accepting them; after any change it refreshes `sclbench export` (a failure is said, what was kept stays kept) and a panel add says once that the whole panel file or `.hmi` project database is kept, user administration included (which may hold passwords, so share the `.sclb` accordingly); `C` copies one English text for an agent restoring the plant with the `.sclb`, export folder, `sclbench export`, `context … --only hmi`, `hmi propose --dry-run` (paths quoted for spaces), and that names are proposed, not accepted; the page shows at most 8 of each kind (panels, IO lists, documents, panel results, other results) then `and N more`, warnings before plain lines when cut so a refusal is never hidden behind a success. The last operation and its result are kept per project folder across shows and refreshes, a second start is refused with its reason, and while `N` imports the STEP 7/sync rows wait and Enter on its confirmation checks again. Without a `.sclb`, `A`, `I`, `D`, `O` and `C` are greyed `no .sclb linked`; `N Create .sclb for this project` asks first (Enter/Esc), imports into a fresh temporary file beside the target, puts it in place only while the target is still absent (never deleting a file that appeared meanwhile), runs only while no run goes and the Manager shows no dialog, writes `sclb =` through the Settings code, never overwrites an existing file (an existing `.sclb` of this project is offered to link after `status --json --paths` checks it, another project's is refused), and leaves neither a half-made `.sclb` nor a link on failure, removing only its own file and SQLite sidecars; without a sync folder (no git branch yet) it is greyed `2 creates it`. Classic menu/pipe rows that are only quick-window pages are greyed with that reason and `choose --dry-run` refuses likewise; the classic menu also lists `U Compare with upload…`, shows `&0  More` with its mnemonic, and puts a greyed row's reason into the Win32 menu text (`&U  Compare with upload… — wait: busy`). A failed run's notification gives the source and first compile error (`fc100: line 1: …`, cut at the end when long), and the quick window keeps that line for the same project on the next show until the next run or Esc on it, Enter/click opening the report; the Commit message prompt drops the line of the last run. A cancel during the import is remembered: the import finishes, its ledger stays, the run stops before verify with `end: cancelled`, `ok` false and `written into <copy>, not compared: cancelled by the user`.
 
 `sclbench hmi propose PLANT.sclb` turns a panel's tags into proposals of source `hmi` for
 the thing at the tag's address: a DB member at an exact match (same byte range and type
@@ -143,7 +237,13 @@ width) or an M/I/Q symbol of the same address and width. A tag named like an add
 disguise or a default name (`Tag_12`) is no evidence; a tag inside a wider member, a
 wider tag, an overlap or a bit in a word is skipped with its reason. Names pass the
 program's existing checks, the original spelling stays in the reason beside the panel,
-tag and address, and nothing is accepted. Two tags naming one target differently, one
+tag, address, connection (the connection is always named for a `.hmi` project
+database), and the SHA-256 prefix (a `.hmi` reason also names its format), and
+nothing
+is accepted. A kept `.hmi` project database goes through the same checks: tags not
+understood and tags without a resolved connection are skipped with the reason,
+and a tag's comment is shown beside its line in text and JSON, never proposed as a
+name or a comment. Two tags naming one target differently, one
 name for two targets in a scope, an existing accepted, symbol-table or original name,
 and several PLC connections without `--connection N` make no proposal and are listed as
 conflicts with both sides; a second run stores no second copy, and a rejected or
@@ -339,14 +439,31 @@ Right after an upload is opened, sclbench asks the user for two things a
 reverse run cannot recover from the bytes:
 
 - **The IO table to fill.** `io template` writes every I/Q/PI/PQ address the
-  code uses, one row each, with `Tag` and `Description` empty for the user, and
-  reference columns (`Type`, `Symbol now`, `Comment now`, `Used in`). The user
-  fills it from wiring diagrams, the panel builder's IO list or the plant
-  itself and gives it back with `io import`: the same header reads back without
-  `--sheet-cols`, a row left empty is no skipped row and no row that needs a
-  name, and the reference columns are ignored. The file is CSV with `;`, a
-  UTF-8 BOM, CRLF line ends and a field quoted when it holds the separator, so
-  Excel opens it with Cyrillic and umlauts intact.
+  code uses, one row each, with `Tag`, `Description`, `Device` and `Sheet`
+  empty for the user, `Type` filled from the width (`BOOL`, `BYTE`, `WORD`,
+  `DWORD`; a type of the same width such as `INT` or `REAL` may be written),
+  and reference columns (`Symbol now`, `Comment now`, `Used in`). By extension
+  `.xlsx` writes a workbook: one `IO` sheet, header bold and frozen, widths,
+  the six fill columns formatted as text down the column (column style), the
+  reference columns greyed, and a Type data-validation list by each row's
+  width; other extensions write the CSV below. The header is exact:
+  `Address ; Tag ; Type ; Description ; Device ; Sheet`, then the reference
+  columns all or from the right; in CSV `;`, `,` and TAB are told by the exact
+  header, in `.xlsx` the only sheet or the sheet named `IO` is read. The user fills it from wiring diagrams, the panel builder's IO
+  list or the plant itself and gives it back with `io import`: a row left with
+  neither `Tag` nor `Description` is counted blank and is no entry anywhere
+  (not in `--missing`, check, status, context or export), an address the
+  program does not use is kept as spare, and `io template --missing` writes
+  only the addresses no readable list describes yet. Every error is listed (`row 47:
+  ...`: unreadable or impossible address, an address twice, a type of another
+  width or unknown, text in Device or Sheet only, more cells than columns) and
+  nothing is written; `--json` gives the list as `{row, column, reason}`. The
+  file is CSV with `;`, a UTF-8 BOM, CRLF line ends and a field quoted when it
+  holds the separator, so Excel opens it with Cyrillic and umlauts intact.
+  `Device` and `Sheet` are quoted in a proposal's reason and in `context`. A
+  kept list from an earlier version is listed as `earlier format, not read;
+  import it again from the template`, its earlier names stay proposed, and it
+  never stops status, export or check.
 - **Manuals and descriptions as text.** `docs PLANT.sclb add FILE...` keeps
   plant descriptions, operator manuals, function descriptions and alarm lists
   as originals. Text only: a PDF or Word file is refused with the way to get
@@ -355,6 +472,18 @@ reverse run cannot recover from the bytes:
   `--agent` prompt tells the model to search them for equipment names, modes and
   sequences (evidence rank 6: a name from a document says which file and line in
   its why).
+
+`evidence PLANT.sclb [--json]` is the read-only summary of all of it
+(`crates/cli/src/report/evidence/`), which the Guide and s7daemon draw. A proposal keeps
+its file only in its why, so names are counted by the why's prefix, and of two
+lists called alike only the newest is compared and has names. Two sources
+conflict at an address when their files have no name in common, case and signs
+apart; the name in force counts as a source (of a DB member only an accepted
+name, compared with a panel's tag that has exactly its address; the tag may carry
+the member's structure in front: `Pump1_Speed` for `Speed`), a tag called by its
+address names nothing, one file never conflicts with
+itself, and a panel with several PLC connections is not compared, as which CPU a
+tag means is not known. A missing kind of evidence is no error: exit code 0.
 
 `status` lists both as a `next` line while they are missing (no IO list
 imported; no documents), until a list or a document is kept.
@@ -1153,19 +1282,44 @@ Shared agreements:
   as names by position mean nothing between them. With a STRUCT on either side
   the members pair by place, depth and type, not by positional name (a DB without
   declaration text numbers its members on through its records).
-- `io import` takes a CSV or TSV (UTF-8, UTF-16 with a mark, else cp1251 when it
-  reads as Cyrillic words and cp1252 otherwise) or a STEP 7 symbol table export (`.sdf`, or fixed-width `Symbols.asc` with
-  its `126,` prefix and 24/12/10/80 fields in cp1252 or cp1251); a list that gives no
-  IO rows is an error (also with `--sheet-cols`);
-  an `.xlsx` is not read, the agent converts it (`soffice --headless --convert-to
-  csv`). Columns come from a header row, `--sheet-cols`, or the cells (the summary
-  then prints the `--sheet-cols` line that reads the list the same way, and the
-  list is kept with it). Each row is a proposal for the symbol with source
-  `io-truth` (not `agent`: `propose --replace` leaves it alone), the comment cut to
-  80 characters, the why naming file, row and description. A row that is not a
-  plain proposal gets one report line (`skipped`, `duplicate`, `conflict`,
-  `truncated`, `name-needed`: tag and description are then the agent's request to
-  name it, `already`); an empty template row is counted as `blank` only. The list
+- `io import` takes the strict CSV/TSV template (UTF-8, UTF-16 with a mark,
+  else cp1251 when it reads as Cyrillic words and cp1252 otherwise) or a STEP 7
+  symbol table export (`.sdf`, or fixed-width `Symbols.asc` with its `126,`
+  prefix and 24/12/10/80 fields in cp1252 or cp1251, read as before); a list
+  that gives no IO rows is an error. The header is exact and in CSV the
+  separator `;`, `,` or TAB comes from it; there is no guessing from cells or
+  foreign headers. An `.xlsx` is recognised by content and read through the
+  same header and row check: shared/inline/rich strings, empty trailing rows
+  ignored, hidden rows read; a whole number cell is taken as written, while a
+  date, formula, error, boolean or non-whole number cell in a fill column is
+  a row error saying how to enter it as text; several sheets need the one
+  named `IO`, else the error lists the sheets. CSV `Tag`/`Device` values
+  `#NAME?`, `0` or `#REF!` (what Excel makes of `-B12`) are refused with the
+  advice to use the `.xlsx` template. `.xls`, `.ods`, `.xlsm`, `.xlsb` and
+  encrypted workbooks are refused with what to do; unpacked size is limited
+  against zip bombs. Every error is listed and nothing is written (`--json`:
+  a list of `{row, column, reason}`): unreadable or impossible address, an
+  address twice, a `Type` of another width or unknown, text in `Device` or
+  `Sheet` only, more cells than columns. The `.xlsx` itself is kept as the
+  original, and status, check and `--missing` read it again. A row with neither
+  `Tag` nor `Description` is counted as `blank` and is no entry anywhere (not
+  in `--missing`, `check`, `status`, `context` or `export`), a spare address is
+  kept. Each row is a proposal for the symbol with source `io-truth` (not
+  `agent`: `propose --replace` leaves it alone), the comment cut to 80
+  characters, the why naming file, row (the spreadsheet's row, even after a
+  quoted line break), description, and quoting `Device` and `Sheet`. A row
+  with no `Tag` but a `Description` names nothing: for an address named
+  already it is no conflict and is reported as its own kind (`description`,
+  adding the description; a repeated row is `already`). Importing a filled
+  template again, under the same or another name, keeps every distinct list
+  as an original; the later list counts for an address, and a changed tag or
+  description replaces the list's own earlier proposal instead of leaving
+  two proposals or a conflict with it. A row that is not a plain proposal
+  gets one report line (`conflict`, `truncated`, `name-needed`: tag and
+  description are then the agent's request to name it, `already`). A kept list
+  from an earlier version is listed as `earlier format, not read; import it
+  again from the template`, its earlier names stay, and it never stops status,
+  export or check. The list
   is kept as an original of kind `io-list`. Addresses match by the program's
   rules, never by a guess beyond them: `PIW n` with `IW n`, `PQW n` with `QW n`,
   `PIB`/`PID`/`PQB`/`PQD` likewise (rule `peripheral`), and one address covering
@@ -1414,7 +1568,7 @@ Open .sclb..., recent projects (kept in `gui.conf`).
    folder's `sclb`) the `.sclb` it was written from; an online view reads the
    folder, never the CPU (an upload is the user's, made in the Manager); greyed
    with the reason (`s7daemon is not running` with `Start s7daemon`, `SIMATIC
-   Manager is not open`). Step 1's `Offline project (optional)` offers the
+   Manager is not open`). Step 2's `PLC projects` offers the
    Manager's other projects as the offline project (`import --role offline`).
    While the folder a project file was made from is open in the Manager, step 1
    compares the two as `verify` does, on a background thread and only when the
@@ -1422,11 +1576,22 @@ Open .sclb..., recent projects (kept in `gui.conf`).
    time it was not): `The project changed since the project file was made: N
    blocks differ [Show] [Make project file again]` (a new file beside the old,
    which keeps its names).
-2. Symbols, IO and documents (optional): "Save IO table to fill" (`io template`),
-   importing it or any IO list (an .xlsx gets "Save as CSV in Excel first"), "Add
-   manuals and descriptions" (`docs add`). The IO result speaks plain words: columns
-   read from the cells are shown without the command line's column flag, and rows
-   that need a name by hand are counted as such.
+2. Evidence (optional as a whole: an empty step stops nothing): everything known of the
+   plant besides the code, a section per kind. Each lists the kept files with what they gave
+   and says what is missing, from `sclbench evidence --json` (read in the background while the
+   step is shown, again after every change of the project file):
+   - PLC projects: the offline project, from a folder or from the Manager's other projects;
+   - Panels: `hmi add` of a `.psb`, `.fwx` or `.hmi`, one file at a time, named by the file (a
+     `PDATA.FWX` by its folder), never over a kept one; "Propose names from it" (`hmi propose`)
+     while the panel gave none;
+   - IO list: "Save IO table to fill" (`io template` writes .xlsx by default; with some
+     addresses described, `--missing` for the rest) and reading it back. The result speaks
+     plain words: a refused list shows its errors and count, and rows that need a name by hand
+     are counted as such;
+   - Symbols: the project's table and a STEP 7 export (.sdf, .asc), read by `io import` too;
+   - Documents: `docs add`.
+   "Sources that disagree" stands first when two sources name one address differently: both
+   are quoted, none is picked.
 3. Reconstruction STL -> SCL: runs by itself on opening; three counts
    (reconstructed as SCL; STL, LAD or FBD kept as they are; not reconstructed yet),
    the block list shows each block's language (STL, LAD, FBD, SCL, ...) and its reason
@@ -1572,7 +1737,7 @@ than starting an op it does not know.
 
 On Windows the top bar shows what s7daemon, the tray companion of SIMATIC Manager,
 says (`crates/link`, `crates/gui/src/sys/daemon`), and its quick window's `0 More` → `E Project
-evidence` holds the plant evidence kept in the project's `.sclb` (HMI panel backups added one
+evidence` holds the plant evidence kept in the project's `.sclb` (HMI panel backups and `.hmi` project databases added one
 file at a time, the export beside the `.sclb`, and the line for an agent); its `menu` pipe and
 Win32 menu carry the same rows (`4, 7, 8` under More with the same digits and working from the
 main page, plus `E`; new command ids above `0x8000_0000`, old ids unchanged): a dot and a line (`STEP 7: Plant_A_R
@@ -1680,12 +1845,19 @@ them with a README.
 Everything below was designed and has no code. It is kept as it was planned; the
 owner decides what stays a plan. Nothing outside this section may rely on it.
 
-**WinCC flexible `.hmi` project databases and other ProSave formats.** Reading
-the raw `.hmi` project database from `HmiEs`, or a ProSave backup of a panel
-other than the supported OP277 flash-image format, is not built. Export the
-panel to `PDATA.FWX` (or a supported OP277 ProSave `.psb` backup) and use
-`sclbench hmi show|dump|add|list|propose|extract`; `.hmi` files are refused with that
-reason.
+**WinCC flexible `.hmi` project databases and other ProSave formats.** Reading,
+keeping and showing a `.hmi` project database is built for tags, alarms, their
+texts, text lists and project languages: `sclbench hmi show FILE.hmi [--json]`
+lists them read only, and `sclbench hmi add PLANT.sclb FILE.hmi` keeps the whole
+file as `hmi-project`. Screens in a `.hmi` database are not read yet, LOB-stored
+language texts are not read, Siemens system message texts are counted only, and
+`hmi dump` and `hmi extract` do not use a kept `.hmi` yet (they name it as kept
+and not used); export and context show its evidence through the same matcher as
+a `.fwx`, with comments as rank 6 evidence and differences quoted from both
+sources, and `hmi propose` names from its tags through the same checks as a
+`.fwx`, showing comments beside its lines only as evidence. Reading a ProSave backup of a panel other than the
+supported OP277 flash-image format is not built. Export the panel to `PDATA.FWX`
+(or a supported OP277 ProSave `.psb` backup) for the other HMI commands.
 
 **Workspace job** (the replacement of the text-sync tool: split, validate, build
 monolith, call graph). Commands that do not exist: `validate [<view>]`, `graph`,

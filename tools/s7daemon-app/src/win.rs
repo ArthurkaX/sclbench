@@ -152,14 +152,15 @@ fn pick_files(
     Ok(crate::picker::parse_multi(&buf))
 }
 
-/// The system's file dialog for panel backups (several files, `*.psb;*.fwx`), run on its own
-/// thread (not inside gpui's update), owned by `owner`; an empty answer is Cancel.
+/// The system's file dialog for panel backups and `.hmi` project databases (several files,
+/// `*.psb;*.fwx;*.hmi`), run on its own thread (not inside gpui's update), owned by `owner`;
+/// an empty answer is Cancel.
 pub fn pick_panels(owner: usize, initial_dir: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     pick_files(
         owner,
-        "Add HMI panel backup",
-        "HMI panel backups (*.psb;*.fwx)",
-        "*.psb;*.fwx",
+        "Add HMI panel backup or .hmi project",
+        "HMI panels and project databases (*.psb;*.fwx;*.hmi)",
+        "*.psb;*.fwx;*.hmi",
         true,
         initial_dir,
     )
@@ -169,8 +170,8 @@ pub fn pick_io(owner: usize, initial_dir: Option<&Path>) -> Result<Vec<PathBuf>,
     pick_files(
         owner,
         "Add IO list",
-        "IO lists (*.csv;*.tsv;*.txt;*.sdf;*.asc)",
-        "*.csv;*.tsv;*.txt;*.sdf;*.asc",
+        "IO lists (*.xlsx;*.csv;*.sdf;*.asc)",
+        "*.xlsx;*.csv;*.sdf;*.asc",
         true,
         initial_dir,
     )

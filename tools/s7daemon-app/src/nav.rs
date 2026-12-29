@@ -1706,6 +1706,7 @@ mod tests {
             lines: vec![s7daemon::desktop::evidence::AddLine::Kept {
                 replaced: false,
                 name: "line2".into(),
+                format: "hmi-panel".into(),
                 device: "PanelTwo".into(),
                 tags: 3,
                 connections: 1,
@@ -1779,6 +1780,7 @@ mod tests {
             lines: vec![s7daemon::desktop::evidence::AddLine::Kept {
                 replaced: false,
                 name: "line2".into(),
+                format: "hmi-panel".into(),
                 device: "PanelTwo".into(),
                 tags: 3,
                 connections: 1,
@@ -1823,7 +1825,7 @@ mod tests {
         assert!(n.evidence.notice);
         let extra = s7daemon::desktop::evidence::ExtraOutcome {
             lines: vec![s7daemon::desktop::evidence::ResultLine::info(
-                "io.csv: 3 IO rows, proposed 2",
+                "io.csv: 3 rows, 2 names proposed",
             )],
             changed: true,
             export_error: None,

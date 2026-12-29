@@ -403,7 +403,12 @@ fn help_states_hmi_limits_export_layout_and_merge_conflicts() {
     let show = sclbench(&["hmi", "show", "--help"]);
     assert_eq!(show.code, 0, "{}{}", show.out, show.err);
     assert!(show.out.contains(".hmi"), "{}", show.out);
-    assert!(show.out.contains("not supported"), "{}", show.out);
+    assert!(
+        show.out.contains("keeps a .hmi project database whole"),
+        "{}",
+        show.out
+    );
+    assert!(show.out.contains("do not use it yet"), "{}", show.out);
     assert!(show.out.contains("OP277 ProSave"), "{}", show.out);
 
     let export = sclbench(&["export", "--help"]);

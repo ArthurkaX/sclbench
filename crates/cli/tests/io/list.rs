@@ -24,16 +24,13 @@ fn json(args: &[&str]) -> serde_json::Value {
     serde_json::from_str(&text).unwrap()
 }
 
-const LIST: &str = "Address;Tag;Comment
-E 0.0;Start;Start button
-I 0.4;Sensor_a;Sensor A
-%I0.5;\u{41d}\u{430}\u{441}\u{43e}\u{441}_1;kept as a request
-I 0.6;DA.N01-S1 RQ;a plant tag, quoted in the sources
-IB 3;ByteIn;
-A 9.1;Lamp;Lamp
-I 0.4;Other;second row for the address
-Foo;x;y
-FC 10;Block;a block
+const LIST: &str = "Address;Tag;Type;Description;Device;Sheet
+E 0.0;Start;BOOL;Start button;;
+I 0.4;Sensor_a;BOOL;Sensor A;;
+%I0.5;\u{41d}\u{430}\u{441}\u{43e}\u{441}_1;BOOL;kept as a request;;
+I 0.6;DA.N01-S1 RQ;BOOL;a plant tag, quoted in the sources;;
+IB 3;ByteIn;BYTE;;
+A 9.1;Lamp;BOOL;Lamp;-B12;7
 ";
 
 #[test]
@@ -63,16 +60,16 @@ fn a_list_is_proposed_checked_and_counted() {
     };
     // (proposed, already, name needed, conflicts, duplicates, skipped)
     let dry = json(&["io", "import", p, l, "--dry-run", "--json"]);
-    assert_eq!(counts(&dry), [4, 0, 1, 1, 1, 1]);
-    assert_eq!(dry["blocks_left_out"], 1);
+    assert_eq!(counts(&dry), [4, 0, 1, 1, 0, 0]);
+    assert_eq!(dry["blocks_left_out"], 0);
     // the dry run left the project alone
     let (code, _) = run(&[Path::new("io"), Path::new("check"), &project]);
     assert_eq!(code, 1);
 
     let report = json(&["io", "import", p, l, "--json"]);
-    assert_eq!(counts(&report), [4, 0, 1, 1, 1, 1]);
+    assert_eq!(counts(&report), [4, 0, 1, 1, 0, 0]);
     let again = json(&["io", "import", p, l, "--json"]);
-    assert_eq!(counts(&again), [0, 4, 1, 1, 1, 1]);
+    assert_eq!(counts(&again), [0, 4, 1, 1, 0, 0]);
 
     // the rows are proposals of the list, with its file and row as the why
     let names = json(&["names", p, "--block", "SYMBOLS", "--json"]);
@@ -85,13 +82,32 @@ fn a_list_is_proposed_checked_and_counted() {
     );
     let lamp = names.iter().find(|n| n["name"] == "Lamp").unwrap();
     assert_eq!(lamp["var"], "Q 9.1");
-    assert_eq!(lamp["why"], "IO list io.csv:7: Lamp | Lamp");
+    assert_eq!(
+        lamp["why"],
+        "IO list io.csv:7: Lamp | Lamp; device \"-B12\"; sheet \"7\""
+    );
+    // Device and Sheet are quoted in context's proposal reason too
+    let context = common::sclbench(&["context", p, "SYMBOLS", "Q9.1", "--proposed"]);
+    assert_eq!(context.code, 0, "{}{}", context.out, context.err);
+    assert!(
+        context.out.contains("device \"-B12\"") && context.out.contains("sheet \"7\""),
+        "{}",
+        context.out
+    );
 
     // no code uses any of the six addresses
     let check = json(&["io", "check", p, "--json"]);
     assert_eq!(check["entries"], 6);
     assert_eq!(check["code_only"].as_array().unwrap().len(), 0);
     assert_eq!(check["list_only"].as_array().unwrap().len(), 6);
+    let lamp_entry = check["list_only"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["tag"] == "Lamp")
+        .unwrap();
+    assert_eq!(lamp_entry["device"], "-B12", "{lamp_entry}");
+    assert_eq!(lamp_entry["sheet"], "7", "{lamp_entry}");
     let (_, status) = run(&[Path::new("status"), &project]);
     let line = status.lines().find(|l| l.starts_with("io\t")).unwrap();
     assert!(
@@ -104,7 +120,7 @@ fn a_list_is_proposed_checked_and_counted() {
     let typed = dir.join("typed.csv");
     fs::write(
         &typed,
-        "Address;Tag;Comment;Type\nIB 3;ByteIn;;CHAR\nA 9.1;Lamp;Lamp;BOOL\n",
+        "Address;Tag;Type;Description;Device;Sheet\nIB 3;ByteIn;CHAR;;;\nA 9.1;Lamp;BOOL;Lamp;;\n",
     )
     .unwrap();
     let t = typed.to_str().unwrap();
@@ -155,15 +171,15 @@ fn a_template_is_written_from_the_code_and_reads_back() {
     let header = lines.remove(0);
     assert_eq!(
         header,
-        "Address;Tag;Description;Type;Symbol now;Comment now;Used in"
+        "Address;Tag;Type;Description;Device;Sheet;Symbol now;Comment now;Used in"
     );
     let addresses = lines
         .iter()
         .map(|l| l.split(';').next().unwrap())
         .collect::<Vec<_>>();
     assert_eq!(addresses, ["I 0.0", "I 0.1", "IB 1", "QW 4", "PQW 300"]);
-    assert_eq!(lines[0], "I 0.0;;;bit;;;FC7");
-    assert_eq!(lines[3], "QW 4;;;word;;;FC7");
+    assert_eq!(lines[0], "I 0.0;;BOOL;;;;;;FC7");
+    assert_eq!(lines[3], "QW 4;;WORD;;;;;;FC7");
 
     // the file it wrote is refused a second time, --force writes over it
     let (code, _) = run(&[Path::new("io"), Path::new("template"), &project, &out]);
@@ -185,11 +201,11 @@ fn a_template_is_written_from_the_code_and_reads_back() {
             match fields[0].as_str() {
                 "I 0.0" => {
                     fields[1] = "Start".into();
-                    fields[2] = "start button".into();
+                    fields[3] = "start button".into();
                 }
                 "PQW 300" => {
                     fields[1] = "Output".into();
-                    fields[2] = "measured value".into();
+                    fields[3] = "measured value".into();
                 }
                 _ => {}
             }
@@ -206,7 +222,10 @@ fn a_template_is_written_from_the_code_and_reads_back() {
     assert_eq!(report["counts"]["name_needed"], 0, "{report}");
     assert_eq!(report["counts"]["blank"], 3, "{report}");
     assert_eq!(report["counts"]["skipped"], 0, "{report}");
-    assert_eq!(report["columns"], "address=1,name=2,comment=3,type=4");
+    assert_eq!(
+        report["columns"],
+        "Address;Tag;Type;Description;Device;Sheet;Symbol now;Comment now;Used in"
+    );
 
     let names = json(&["names", p, "--block", "SYMBOLS", "--json"]);
     let got = names
@@ -218,37 +237,75 @@ fn a_template_is_written_from_the_code_and_reads_back() {
     assert_eq!(got, [("I 0.0", "Start"), ("PQW 300", "Output")]);
 }
 
-/// A file that gives no IO row is an error, not a silent 0-row import:
-/// in particular `--sheet-cols` naming a column the file does not have.
+/// A file that does not follow the strict header is refused with every error
+/// listed (JSON: `{row, column, reason}`), and nothing is stored; a header
+/// with no rows is an error rather than a silent 0-row import.
 #[test]
-fn a_list_with_no_io_rows_is_an_error() {
-    let dir = common::scratch("io-no-rows");
+fn a_refused_list_lists_all_errors_and_writes_nothing() {
+    let dir = common::scratch("io-refused");
     let orig = dir.join("plant");
     common::named_project(&orig);
-    let (project, list) = (dir.join("plant.sclb"), dir.join("not-an-io-list.txt"));
+    let (project, list) = (dir.join("plant.sclb"), dir.join("bad.csv"));
     let (code, _) = run(&[Path::new("import"), Path::new("--step7"), &orig, &project]);
     assert_eq!(code, 0);
-    fs::write(&list, "Address;Tag\nFoo;Bar\n").unwrap();
+    fs::write(
+        &list,
+        "Address;Tag;Type;Description;Device;Sheet\n\
+         I 0.0;Start;BOOL;start;;\n\
+         I 0.0;Again;BOOL;duplicate;;\n\
+         IW 0;Bad;REAL;wrong width;;\n\
+         I 0.1;;BOOL;;-B12;7\n\
+         Foo;Bad;BOOL;bad;;\n",
+    )
+    .unwrap();
     let p = project.to_str().unwrap();
     let l = list.to_str().unwrap();
-    let r = common::sclbench(&[
-        "io",
-        "import",
-        p,
-        l,
-        "--sheet-cols",
-        "address=3,name=1",
-        "--dry-run",
-    ]);
-    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
-    assert!(r.err.contains("no IO rows read"), "{}", r.err);
-    assert!(r.err.contains("--sheet-cols"), "{}", r.err);
+    let refused = common::sclbench(&["io", "import", p, l, "--dry-run"]);
+    assert_eq!(refused.code, 1, "{}{}", refused.out, refused.err);
+    for row in [3, 4, 5, 6] {
+        assert!(
+            refused.err.contains(&format!("row {row}:")),
+            "{}",
+            refused.err
+        );
+    }
+    assert!(refused.err.contains("listed twice"), "{}", refused.err);
+    assert!(
+        refused.err.contains("without a Tag or Description"),
+        "{}",
+        refused.err
+    );
+    let json_run = common::sclbench(&["io", "import", p, l, "--json"]);
+    assert_eq!(json_run.code, 1, "{}{}", json_run.out, json_run.err);
+    let errors: serde_json::Value =
+        serde_json::from_str(&json_run.out).unwrap_or_else(|e| panic!("{e}: {}", json_run.out));
+    let errors = errors.as_array().unwrap();
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    for error in errors {
+        assert!(error["row"].is_number(), "{error}");
+        assert!(error["column"].is_string(), "{error}");
+        assert!(error["reason"].is_string(), "{error}");
+    }
+    // a bad header shows the expected header and first differing column
+    fs::write(&list, "Address;Tag;Comment\nI 0.0;Start;start\n").unwrap();
+    let bad = common::sclbench(&["io", "import", p, l, "--dry-run"]);
+    assert_eq!(bad.code, 1, "{}{}", bad.out, bad.err);
+    assert!(
+        bad.err
+            .contains("Address ; Tag ; Type ; Description ; Device ; Sheet")
+            && bad.err.contains("column 3")
+            && bad.err.contains("\"Comment\""),
+        "{}",
+        bad.err
+    );
+    // header only: no IO rows read
+    fs::write(&list, "Address;Tag;Type;Description;Device;Sheet\n").unwrap();
+    let empty = common::sclbench(&["io", "import", p, l, "--dry-run"]);
+    assert_eq!(empty.code, 1, "{}{}", empty.out, empty.err);
+    assert!(empty.err.contains("no IO rows read"), "{}", empty.err);
     // nothing was stored: the project has no IO list
     let (code, _) = run(&[Path::new("io"), Path::new("check"), &project]);
     assert_eq!(code, 1);
-    // without --sheet-cols the file is read as cells and still gives no row
-    let r = common::sclbench(&["io", "import", p, l, "--dry-run"]);
-    assert_eq!(r.code, 1, "{}{}", r.out, r.err);
 }
 
 /// Status names the IO lists it holds, once each, and leaves the empty block
@@ -277,8 +334,16 @@ fn status_names_io_lists_and_skips_empty_programs() {
     );
     let (code, _) = run(&[Path::new("import"), Path::new("--step7"), &orig, &project]);
     assert_eq!(code, 0);
-    fs::write(&first, "Address;Tag;Comment\nE 0.0;Start;start button\n").unwrap();
-    fs::write(&second, "Address;Tag;Comment\nE 0.1;Stop;stop button\n").unwrap();
+    fs::write(
+        &first,
+        "Address;Tag;Type;Description;Device;Sheet\nE 0.0;Start;BOOL;start button;;\n",
+    )
+    .unwrap();
+    fs::write(
+        &second,
+        "Address;Tag;Type;Description;Device;Sheet\nE 0.1;Stop;BOOL;stop button;;\n",
+    )
+    .unwrap();
     let p = project.to_str().unwrap();
     for list in [&first, &second] {
         let (code, text) = run(&[
@@ -339,12 +404,12 @@ fn a_list_matches_the_peripheral_area_and_width_splits() {
     let list = dir.join("io.csv");
     fs::write(
         &list,
-        "Address;Tag;Comment\n\
-         QW 300;Out;measured value\n\
-         QB 4;Speed;word split\n\
-         I 0.0;Start;start button\n\
-         I 0.1;Ack;second input\n\
-         I 1.0;ByteBit;bit in a byte\n",
+        "Address;Tag;Type;Description;Device;Sheet\n\
+         QW 300;Out;WORD;measured value;;\n\
+         QB 4;Speed;BYTE;word split;;\n\
+         I 0.0;Start;BOOL;start button;;\n\
+         I 0.1;Ack;BOOL;second input;;\n\
+         I 1.0;ByteBit;BOOL;bit in a byte;;\n",
     )
     .unwrap();
     let p = project.to_str().unwrap();
@@ -431,11 +496,11 @@ fn a_width_split_keeps_the_rows_own_address() {
     let (project, list) = (dir.join("plant.sclb"), dir.join("io.csv"));
     fs::write(
         &list,
-        "Address;Tag;Comment\n\
-         I 120.0;Pump_on;bit covered by a word\n\
-         I 120.1;Pump_off;another bit of the same word\n\
-         ID 200;Wide;dword covering a byte\n\
-         ID 300;Wider;dword covering two words\n",
+        "Address;Tag;Type;Description;Device;Sheet\n\
+         I 120.0;Pump_on;BOOL;bit covered by a word;;\n\
+         I 120.1;Pump_off;BOOL;another bit of the same word;;\n\
+         ID 200;Wide;DWORD;dword covering a byte;;\n\
+         ID 300;Wider;DWORD;dword covering two words;;\n",
     )
     .unwrap();
     let (code, text) = run(&[Path::new("import"), Path::new("--step7"), &orig, &project]);
@@ -504,4 +569,158 @@ fn a_width_split_keeps_the_rows_own_address() {
     // the one word did not collect the bit tags as rival names
     assert_eq!(got.iter().filter(|(var, _)| *var == "IW 120").count(), 0);
     assert!(!got.contains(&("IB 201", "Wide")), "{got:?}");
+}
+
+/// A kept list from an earlier version is listed as earlier format and not
+/// read; earlier proposals stay in the store, and status, export and check
+/// never fail on it.
+#[test]
+fn a_kept_list_from_an_earlier_version_is_listed_not_read() {
+    let dir = common::scratch("io-earlier");
+    let step7 = dir.join("plant");
+    common::project(&step7);
+    let project = dir.join("plant.sclb");
+    let (code, text) = run(&[Path::new("import"), Path::new("--step7"), &step7, &project]);
+    assert_eq!(code, 0, "{text}");
+    let list = dir.join("new.csv");
+    fs::write(
+        &list,
+        "Address;Tag;Type;Description;Device;Sheet\nI 0.0;Start;BOOL;start;;\n",
+    )
+    .unwrap();
+    let imported = json(&[
+        "io",
+        "import",
+        project.to_str().unwrap(),
+        list.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(imported["counts"]["proposed"], 1, "{imported}");
+    // add a kept list in the old format, as an earlier version stored it
+    let mut store = sclbench_db::Store::open(&project).unwrap();
+    store
+        .add_io_list(
+            Path::new("/in/old.csv"),
+            b"Address;Tag;Comment\nE 0.0;Old;old thing\n",
+            "address=1,name=2,comment=3",
+        )
+        .unwrap();
+    drop(store);
+    let note = "earlier format, not read; import it again from the template";
+    let (code, status) = run(&[Path::new("status"), &project]);
+    assert_eq!(code, 0, "{status}");
+    assert!(status.contains(note), "{status}");
+    assert!(status.contains("old.csv"), "{status}");
+    let status_json = json(&["status", project.to_str().unwrap(), "--json"]);
+    let summaries = status_json["io"].as_array().unwrap();
+    assert!(
+        summaries.iter().any(|s| s["summary"]["earlier"]
+            .as_array()
+            .is_some_and(|e| e.iter().any(|n| n == "old.csv"))),
+        "{status_json}"
+    );
+    // the earlier proposal from the readable list is still in the store
+    let names = json(&[
+        "names",
+        project.to_str().unwrap(),
+        "--block",
+        "SYMBOLS",
+        "--json",
+    ]);
+    assert!(
+        names
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["name"] == "Start" && n["source"] == "io-truth"),
+        "{names}"
+    );
+    let (code, check) = run(&[Path::new("io"), Path::new("check"), &project]);
+    assert_eq!(code, 0, "{check}");
+    assert!(check.contains(note) && check.contains("old.csv"), "{check}");
+    let check_json = json(&["io", "check", project.to_str().unwrap(), "--json"]);
+    assert_eq!(check_json["earlier"][0]["file"], "old.csv", "{check_json}");
+    assert_eq!(check_json["earlier"][0]["note"], note, "{check_json}");
+    let export = dir.join("export");
+    let (code, text) = run(&[Path::new("export"), &project, &export]);
+    assert_eq!(code, 0, "{text}");
+    assert!(export.join("io.csv").exists());
+    // with only an earlier list, status, export and check still do not fail
+    let only = dir.join("only.sclb");
+    let (code, text) = run(&[Path::new("import"), Path::new("--step7"), &step7, &only]);
+    assert_eq!(code, 0, "{text}");
+    let mut store = sclbench_db::Store::open(&only).unwrap();
+    store
+        .add_io_list(
+            Path::new("/in/legacy.csv"),
+            b"Address;Tag;Comment\nE 0.0;Old;old thing\n",
+            "",
+        )
+        .unwrap();
+    drop(store);
+    let (code, status) = run(&[Path::new("status"), &only]);
+    assert_eq!(code, 0, "{status}");
+    assert!(
+        status.contains(note) && status.contains("legacy.csv"),
+        "{status}"
+    );
+    let (code, check) = run(&[Path::new("io"), Path::new("check"), &only]);
+    assert_eq!(code, 0, "{check}");
+    assert!(
+        check.contains(note) && check.contains("legacy.csv"),
+        "{check}"
+    );
+    let export = dir.join("export-only");
+    let (code, text) = run(&[Path::new("export"), &only, &export]);
+    assert_eq!(code, 0, "{text}");
+}
+
+/// A row with no tag and only a description names nothing: for an address
+/// named already it is no conflict and reports the description it adds.
+#[test]
+fn a_description_only_row_adds_a_description_not_a_conflict() {
+    let dir = common::scratch("io-description-only");
+    let orig = dir.join("plant");
+    common::named_project(&orig);
+    common::write_symbols(&orig, &[("Existing", "I 0.6")]);
+    let (project, list) = (dir.join("plant.sclb"), dir.join("io.csv"));
+    let (code, text) = run(&[Path::new("import"), Path::new("--step7"), &orig, &project]);
+    assert_eq!(code, 0, "{text}");
+    fs::write(
+        &list,
+        "Address;Tag;Type;Description;Device;Sheet\n\
+         I 0.6;;BOOL;existing motor drive;-B12;7\n",
+    )
+    .unwrap();
+    let p = project.to_str().unwrap();
+    let l = list.to_str().unwrap();
+    let report = json(&["io", "import", p, l, "--json"]);
+    assert_eq!(report["counts"]["conflicts"], 0, "{report}");
+    assert_eq!(report["counts"]["name_needed"], 0, "{report}");
+    assert_eq!(report["counts"]["proposed"], 0, "{report}");
+    assert_eq!(report["counts"]["descriptions"], 1, "{report}");
+    let line = &report["lines"][0];
+    assert_eq!(line["kind"], "description", "{report}");
+    assert_eq!(line["comment"], "existing motor drive", "{report}");
+    assert!(
+        line["detail"].as_str().unwrap().contains("Existing"),
+        "{report}"
+    );
+    let names = json(&["names", p, "--block", "SYMBOLS", "--json"]);
+    let props: Vec<_> = names
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["var"] == "I 0.6" && n["status"] == "proposed")
+        .collect();
+    assert_eq!(props.len(), 1, "{names}");
+    assert_eq!(props[0]["name"], "Existing", "{names}");
+    assert_eq!(props[0]["comment"], "existing motor drive", "{names}");
+    assert_eq!(props[0]["source"], "io-truth", "{names}");
+    let again = json(&["io", "import", p, l, "--json"]);
+    assert_eq!(again["counts"]["already"], 1, "{again}");
+    assert_eq!(again["counts"]["descriptions"], 0, "{again}");
+    assert_eq!(again["counts"]["conflicts"], 0, "{again}");
+    let (_, check) = run(&[Path::new("io"), Path::new("check"), &project]);
+    assert!(check.contains("existing motor drive"), "{check}");
 }

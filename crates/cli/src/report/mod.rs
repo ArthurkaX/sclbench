@@ -3,6 +3,7 @@
 //! without external requests.
 
 mod assets;
+pub mod evidence;
 pub mod highlight;
 pub(crate) mod html;
 pub mod pipeline;

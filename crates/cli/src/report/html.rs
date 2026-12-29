@@ -265,6 +265,19 @@ fn render_project_card(out: &mut String, status: &StatusReport, programs: &[Prog
         }
         out.push_str("</tbody></table>\n");
     }
+    if !status.panels.is_empty() {
+        out.push_str("<p class=\"muted\" style=\"margin:10px 0 4px;font-size:13px\">HMI: ");
+        let panels: Vec<String> = status
+            .panels
+            .iter()
+            .map(|panel| format!("{} ({})", panel.name, panel.detail()))
+            .collect();
+        push_escaped(
+            out,
+            &format!("{} kept: {}", status.panels.len(), panels.join(", ")),
+        );
+        out.push_str("</p>\n");
+    }
     let _ = write!(
         out,
         "<p class=\"muted\" style=\"margin:10px 0 4px;font-size:13px\">Symbol table: "

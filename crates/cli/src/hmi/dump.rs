@@ -16,6 +16,13 @@ use std::fs;
 use std::path::Path;
 
 pub fn run(file: &Path, panel: Option<&str>, out_dir: &Path) -> Result<(), Failure> {
+    if crate::hmi::is_store(file) {
+        for name in crate::hmi::kept_project_names(file)? {
+            if panel != Some(name.as_str()) {
+                eprintln!("note\t{}", crate::hmi::kept_project_note(&name, "dump"));
+            }
+        }
+    }
     let pdata = show::load_pdata(file, panel)?;
     write_dump(&pdata, file, out_dir)
 }

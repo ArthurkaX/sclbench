@@ -1,7 +1,7 @@
 //! Small pieces of the guide's cards that several of them share: the line of
 //! a command going, the report of one that failed, and the Open buttons.
 
-use crate::guide::JobKind;
+use crate::guide::{JobKind, io};
 use crate::platform;
 use crate::sys::text::elapsed;
 use crate::workbench::Workbench;
@@ -20,6 +20,9 @@ fn doing(kind: JobKind) -> &'static str {
     match kind {
         JobKind::Import => "Creating the project file",
         JobKind::Io => "Reading the IO list",
+        JobKind::Symbols => "Reading the symbol table",
+        JobKind::Panel => "Keeping the panel",
+        JobKind::PanelNames => "Proposing names from the panel",
         JobKind::Template => "Writing the IO table",
         JobKind::Docs => "Keeping the documents",
         JobKind::Build => "Building the sources",
@@ -61,11 +64,14 @@ impl Workbench {
         let head = match (&end.broken, end.cancelled) {
             (_, true) => "cancelled".to_owned(),
             (Some(why), false) => why.clone(),
-            (None, false) => "the command failed:".to_owned(),
+            (None, false) => match end.kind {
+                JobKind::Io | JobKind::Symbols => io::failed_head(&end.output).to_owned(),
+                _ => "the command failed:".to_owned(),
+            },
         };
         let tail = end.last_lines(TAIL);
         let tail = match end.kind {
-            JobKind::Io => crate::settings::plain_text(&tail),
+            JobKind::Io | JobKind::Symbols => crate::settings::plain_text(&tail),
             _ => tail,
         };
         v_flex()

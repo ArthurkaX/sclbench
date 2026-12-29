@@ -15,7 +15,7 @@ pub mod naming;
 pub mod project;
 pub use project::stl::sysif;
 pub mod report;
-pub use report::{highlight, status};
+pub use report::{evidence, highlight, status};
 mod symbols;
 pub mod text;
 pub mod view_apply;

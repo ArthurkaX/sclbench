@@ -1,5 +1,34 @@
 # Changes
 
+## 0.4.0 (2026-12-29)
+
+New:
+
+- The Guide's step 2 is Evidence: what is known of the plant besides the code, a section per
+  kind (projects, panels, IO list, symbol tables, documents), what each file gave and what is
+  still missing. `sclbench evidence PLANT.sclb` says the same on the command line, and quotes
+  both sources where they name one address differently.
+- The IO table is also an Excel workbook: `sclbench io template PLANT.sclb IO.xlsx` writes every
+  address the code uses with its type, you fill in tag and description, and `io import` reads it
+  back.
+- WinCC flexible `.hmi` project databases (SQL Server data file versions 611 and 782) are read
+  without WinCC flexible: tags with addresses and comments, bit alarms, text lists, languages.
+  They are kept in the `.sclb` and serve as evidence beside the panel backups.
+- `sclbench hmi diff A B` compares two panel files, for example a `.hmi` project with the backup
+  of the panel: tags, alarms, text lists, languages and connections.
+
+Changed:
+
+- `io import` reads one strict table (`Address;Tag;Type;Description;Device;Sheet`) and no longer
+  guesses the columns of any other list. Every unreadable row is listed before anything is
+  written. STEP 7 symbol tables are read as before; an IO list kept by an earlier version has to
+  be imported again from the template.
+
+Better:
+
+- s7daemon and the Guide say in plain words what a read IO list or panel gave; panel tags without
+  a PLC address are named as such.
+
 ## 0.3.0 (2026-12-28)
 
 New:

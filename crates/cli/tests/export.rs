@@ -106,7 +106,7 @@ fn empty_live_folders_are_left_out_and_several_programs_get_folders() {
     assert!(out.join("blocks/FC7.awl").is_file());
     assert!(!out.join("00000001").exists());
     assert!(!out.join("00000002").exists());
-    let index = read(&out.join("INDEX.md"));
+    let index = fs::read_to_string(out.join("INDEX.md")).unwrap();
     assert!(
         index.contains("## Program 00000002 (at the export root)"),
         "{index}"
@@ -174,7 +174,7 @@ fn a_proposal_is_marked_and_the_folder_follows_every_command_that_changes_names(
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("export\t"), "{err}");
     assert!(read(&fc).contains("  Text : INT; // proposed #1: the text in"));
-    let index = read(&out.join("INDEX.md"));
+    let index = fs::read_to_string(out.join("INDEX.md")).unwrap();
     assert!(index.contains("| FC7 |  | 2 | 1 | 1 | 0 |"), "{index}");
 
     // accepted: the mark is gone, the name stays
@@ -182,7 +182,7 @@ fn a_proposal_is_marked_and_the_folder_follows_every_command_that_changes_names(
     let text = read(&fc);
     assert!(text.contains("  Text : INT;"), "{text}");
     assert!(!text.contains("proposed"), "{text}");
-    let index = read(&out.join("INDEX.md"));
+    let index = fs::read_to_string(out.join("INDEX.md")).unwrap();
     assert!(index.contains("| FC7 |  | 2 | 1 | 0 | 1 |"), "{index}");
 
     // a rename by hand is drawn at once, in the file of its block; FC8 is an
@@ -238,7 +238,7 @@ fn documents_whose_names_differ_only_in_case_keep_apart() {
         ["First text.\n".to_owned(), "Second text.\n".to_owned()].into(),
         "{names:?}"
     );
-    let index = read(&out.join("INDEX.md"));
+    let index = fs::read_to_string(out.join("INDEX.md")).unwrap();
     assert!(index.contains("), 2 files in `docs/`"), "{index}");
     for name in &names {
         assert!(index.contains(&format!("`docs/{name}`")), "{name}: {index}");
@@ -279,7 +279,7 @@ fn documents_go_into_the_export_and_its_index() {
         read(&out.join("docs/list.txt")),
         "\u{41b}\u{438}\u{43d}\u{438}\u{44f} 4\n"
     );
-    let index = read(&out.join("INDEX.md"));
+    let index = fs::read_to_string(out.join("INDEX.md")).unwrap();
     assert!(index.contains("## Documents"), "{index}");
     assert!(index.contains("), 2 files in `docs/`"), "{index}");
     assert!(
@@ -431,7 +431,9 @@ mod hmi_panels {
         assert_ne!(failure.code, 0);
         assert!(
             failure.err.contains(".hmi")
-                && failure.err.contains("not supported")
+                && failure
+                    .err
+                    .contains("not a WinCC flexible .hmi project database")
                 && failure.err.contains("PDATA.FWX")
                 && !failure.err.contains("no recognized flash sectors"),
             "{}",

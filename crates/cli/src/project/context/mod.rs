@@ -62,6 +62,8 @@ struct Context {
     hmi: Vec<crate::hmi::context::ContextHit>,
     #[serde(skip_serializing_if = "is_zero")]
     hmi_left_out: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    hmi_differences_left_out: usize,
     #[serde(skip)]
     kind: BlockType,
 }
@@ -206,6 +208,7 @@ pub(crate) fn symbol_value(
         overlaps: Vec::new(),
         hmi: Vec::new(),
         hmi_left_out: 0,
+        hmi_differences_left_out: 0,
     };
     serde_json::to_value(&context).map_err(|e| Failure::input(e.to_string()))
 }
@@ -287,6 +290,7 @@ fn gather(
             code_total_lines: None,
             hmi: hmi.lines,
             hmi_left_out: hmi.left_out,
+            hmi_differences_left_out: hmi.differences_left_out,
             kind: entry.kind,
         },
         facts.roots,
@@ -334,6 +338,7 @@ fn narrow(
     if !filter.shows(Section::Hmi) {
         c.hmi.clear();
         c.hmi_left_out = 0;
+        c.hmi_differences_left_out = 0;
     }
     if !filter.shows(Section::Header) {
         c.header = Header::default();
@@ -545,6 +550,8 @@ struct SymbolContext {
     hmi: Vec<crate::hmi::context::ContextHit>,
     #[serde(skip_serializing_if = "is_zero")]
     hmi_left_out: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    hmi_differences_left_out: usize,
 }
 
 /// An operand sharing bytes or bits with the symbol asked about, with its
@@ -687,6 +694,7 @@ pub fn symbol(
         overlaps,
         hmi: hmi.lines,
         hmi_left_out: hmi.left_out,
+        hmi_differences_left_out: hmi.differences_left_out,
     };
     if ask.json {
         let text = serde_json::to_string(&context).map_err(|e| Failure::input(e.to_string()))?;
@@ -697,7 +705,12 @@ pub fn symbol(
         out.push("note\tthe proposals waiting are shown as if accepted".to_owned());
     }
     print_symbol(&context, &mut out);
-    print_hmi(&context.hmi, context.hmi_left_out, &mut out);
+    print_hmi(
+        &context.hmi,
+        context.hmi_left_out,
+        context.hmi_differences_left_out,
+        &mut out,
+    );
     for line in out {
         outln!("{line}")?;
     }
@@ -893,14 +906,23 @@ fn print(c: &Context, filter: &Filter, out: &mut Vec<String>) {
         print_uses(&instance.uses, &mut seen, out);
     }
     print_code(c, filter, out);
-    print_hmi(&c.hmi, c.hmi_left_out, out);
+    print_hmi(&c.hmi, c.hmi_left_out, c.hmi_differences_left_out, out);
 }
 
-fn print_hmi(hmi: &[crate::hmi::context::ContextHit], left_out: usize, out: &mut Vec<String>) {
+fn print_hmi(
+    hmi: &[crate::hmi::context::ContextHit],
+    left_out: usize,
+    differences_left_out: usize,
+    out: &mut Vec<String>,
+) {
     for hit in hmi {
         out.push(hit.line());
     }
-    if left_out > 0 {
+    if left_out > 0 && differences_left_out > 0 {
+        out.push(format!(
+            "hmi\t-\t{left_out} more left out, {differences_left_out} with a difference (the full list is in the export's hmi/ folder)"
+        ));
+    } else if left_out > 0 {
         out.push(format!(
             "hmi\t-\t{left_out} more left out (the full list is in the export's hmi/ folder)"
         ));
@@ -1332,6 +1354,7 @@ mod tests {
             proposed: Vec::new(),
             hmi: Vec::new(),
             hmi_left_out: 0,
+        hmi_differences_left_out: 0,
             kind: BlockType::Fb,
         }
     }

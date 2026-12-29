@@ -15,7 +15,7 @@
 
 use super::{
     address::{MatchRule, Span},
-    table::{self, Columns, Found, IoRow},
+    table::{self, IoRow},
 };
 use crate::{
     exit::Failure,
@@ -36,8 +36,6 @@ const COMMENT: usize = 80;
 pub struct Request<'a> {
     pub file: &'a Path,
     pub folder: Option<&'a str>,
-    /// `address=1,name=2,comment=3`, else the list's header says.
-    pub columns: Option<&'a str>,
     /// Report what would be proposed; the project stays as it is.
     pub dry_run: bool,
     pub json: bool,
@@ -54,6 +52,10 @@ struct Line {
     tag: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     comment: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    device: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    sheet: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     detail: String,
     /// The program's address(es) when a rule (not the same spelling) matched;
@@ -76,6 +78,8 @@ impl Line {
             address: row.key.clone(),
             tag: row.tag.clone(),
             comment: row.comment.clone(),
+            device: row.device.clone(),
+            sheet: row.sheet.clone(),
             detail: detail.into(),
             matched: String::new(),
             rule: String::new(),
@@ -124,30 +128,33 @@ impl Line {
 pub fn import(path: &Path, request: &Request<'_>) -> Result<(), Failure> {
     let bytes = std::fs::read(request.file)
         .map_err(|e| Failure::input(format!("{}: {e}", request.file.display())))?;
-    let columns = request
-        .columns
-        .map(Columns::parse)
-        .transpose()
-        .map_err(Failure::input)?;
     let file = super::file_name(&request.file.display().to_string());
-    let parsed = table::parse(&file, &bytes, columns)
-        .map_err(|why| Failure::input(format!("{}: {why}", request.file.display())))?;
-    if parsed.rows.is_empty() {
-        let mut why = format!(
-            "{}: no IO rows read ({} format, columns {}, {} skipped, {} blocks left out)",
+    let parsed = match super::read::read(&file, &bytes) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            if request.json {
+                outln!(
+                    "{}",
+                    serde_json::to_string(&error.errors)
+                        .map_err(|e| Failure::input(e.to_string()))?
+                )?;
+                return Err(Failure::input_reported());
+            }
+            return Err(Failure::input(format!(
+                "{}: {error}",
+                request.file.display()
+            )));
+        }
+    };
+    if parsed.rows.is_empty() && parsed.blank == 0 {
+        return Err(Failure::input(format!(
+            "{}: no IO rows read ({} format, columns {}, {} skipped, {} blocks left out): no row names an IO address",
             request.file.display(),
             parsed.format,
             parsed.columns,
             parsed.skipped.len(),
             parsed.blocks
-        );
-        why += match request.columns {
-            Some(_) => {
-                ": --sheet-cols did not match the file: check the column numbers and the format"
-            }
-            None => ": no row names an IO address (not an IO list or a STEP 7 symbol table export)",
-        };
-        return Err(Failure::input(why));
+        )));
     }
     let mut store = naming::open(path)?;
     let scope = scope(path, request.folder)?;
@@ -157,13 +164,34 @@ pub fn import(path: &Path, request: &Request<'_>) -> Result<(), Failure> {
         .into_iter()
         .map(|s| (s.variable.var.clone(), (s.variable.name, s.comment)))
         .collect();
+    // Proposals an earlier list made for these addresses are superseded by
+    // this list's rows, so the older list is not a conflict with this one.
+    let mut targets = std::collections::BTreeSet::new();
+    for row in &parsed.rows {
+        match resolve_target(&row.key, &known) {
+            Target::Same(key) | Target::Matched(key, _) => {
+                targets.insert(key);
+            }
+            Target::Split(_) => {
+                targets.insert(row.key.clone());
+            }
+            Target::Ambiguous(_) => {}
+        }
+    }
+    let check_rows: Vec<sclbench_db::NameRow> = rows
+        .iter()
+        .filter(|row| {
+            !(row.status == NameStatus::Proposed
+                && row.source == NameSource::IoTruth
+                && row.var.program == scope.program
+                && row.var.block == SYMBOLS
+                && targets.contains(&row.var.var))
+        })
+        .cloned()
+        .collect();
     if !request.dry_run {
-        // columns told from the cells are kept as if given: the list reads
-        // the same later whatever the rule that found them becomes
-        let options =
-            matches!(parsed.found, Found::Given | Found::Cells).then_some(parsed.columns.as_str());
         store
-            .add_io_list(request.file, &bytes, options.unwrap_or(""))
+            .add_io_list(request.file, &bytes, "")
             .map_err(naming::failure)?;
     }
     let mut lines = collect_skip_and_dup_lines(&parsed);
@@ -173,20 +201,19 @@ pub fn import(path: &Path, request: &Request<'_>) -> Result<(), Failure> {
         request,
         scope: &scope,
         rows: &rows,
+        check_rows: &check_rows,
         known: &known,
         store: &mut store,
         scopes: BTreeMap::new(),
         blocks: BTreeMap::new(),
         lifts: BTreeMap::new(),
         lines: &mut lines,
-        blank: 0,
     };
     for row in &parsed.rows {
         apply_io_row(&mut cx, row)?;
     }
-    let blank = cx.blank;
     lines.sort_by_key(|l| l.row);
-    report(request, &file, &parsed, blank, &lines)
+    report(request, &file, &parsed, &lines)
 }
 
 fn collect_skip_and_dup_lines(parsed: &table::Parsed) -> Vec<Line> {
@@ -198,6 +225,8 @@ fn collect_skip_and_dup_lines(parsed: &table::Parsed) -> Vec<Line> {
             address: String::new(),
             tag: String::new(),
             comment: String::new(),
+            device: String::new(),
+            sheet: String::new(),
             detail: match skipped.text.is_empty() {
                 true => skipped.reason.clone(),
                 false => format!("{} [{}]", skipped.reason, skipped.text),
@@ -219,6 +248,8 @@ fn collect_skip_and_dup_lines(parsed: &table::Parsed) -> Vec<Line> {
             address: duplicate.key.clone(),
             tag: String::new(),
             comment: String::new(),
+            device: String::new(),
+            sheet: String::new(),
             detail: format!(
                 "address of row {} ({same}); this row left out",
                 duplicate.first
@@ -237,13 +268,13 @@ struct RowCtx<'a> {
     request: &'a Request<'a>,
     scope: &'a crate::project::core::variable::Scope,
     rows: &'a [sclbench_db::NameRow],
+    check_rows: &'a [sclbench_db::NameRow],
     known: &'a BTreeMap<String, (String, String)>,
     store: &'a mut sclbench_db::Store,
     scopes: BTreeMap<Option<String>, crate::project::core::variable::Scope>,
     blocks: BTreeMap<(String, String), propose::Block>,
     lifts: BTreeMap<String, crate::project::lift_check::Loaded>,
     lines: &'a mut Vec<Line>,
-    blank: usize,
 }
 
 /// A program address in a width split of the row's address, with which way
@@ -358,8 +389,15 @@ fn resolve_target(row_key: &str, known: &BTreeMap<String, (String, String)>) -> 
 }
 
 fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
-    let (path, file, request, scope, rows, known) =
-        (cx.path, cx.file, cx.request, cx.scope, cx.rows, cx.known);
+    let (path, file, request, scope, rows, check_rows, known) = (
+        cx.path,
+        cx.file,
+        cx.request,
+        cx.scope,
+        cx.rows,
+        cx.check_rows,
+        cx.known,
+    );
     let comment: String = one_line(&row.comment)
         .unwrap_or_default()
         .chars()
@@ -372,10 +410,6 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
             row,
             format!("description of {n} characters cut to {COMMENT}; the why keeps it whole"),
         ));
-    }
-    if row.tag.is_empty() && row.comment.is_empty() {
-        cx.blank += 1;
-        return Ok(());
     }
     let (target, matched) = match resolve_target(&row.key, known) {
         Target::Same(key) => (key, None),
@@ -405,6 +439,114 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
         .get(&target)
         .cloned()
         .unwrap_or_else(|| (target.clone(), String::new()));
+    let var_ref = sclbench_db::VarRef {
+        program: scope.program.clone(),
+        block: SYMBOLS.to_owned(),
+        var: target.clone(),
+    };
+    if row.tag.is_empty() {
+        // Names nothing: it only gives a description, not a conflict.
+        let known_target = known.contains_key(&target);
+        let own: Vec<(i64, String, String, String)> = rows
+            .iter()
+            .filter(|r| {
+                r.status == NameStatus::Proposed
+                    && r.var.program == scope.program
+                    && r.var.block == SYMBOLS
+                    && r.var.var == target
+                    && r.source == NameSource::IoTruth
+            })
+            .map(|r| (r.id, r.name.clone(), r.comment.clone(), r.data_type.clone()))
+            .collect();
+        if !known_target {
+            cx.lines.push(
+                Line::of(
+                    "description",
+                    row,
+                    "description for an address no symbol in the code uses",
+                )
+                .with_match(matched),
+            );
+            return Ok(());
+        }
+        if current == comment {
+            cx.lines.push(
+                Line::of("description", row, "description already there").with_match(matched),
+            );
+            return Ok(());
+        }
+        let mut why = format!(
+            "IO list {file}:{}: description {}",
+            row.line,
+            match row.comment.is_empty() {
+                true => "",
+                false => row.comment.as_str(),
+            }
+        );
+        if !row.device.is_empty() {
+            why += &format!("; device {:?}", row.device);
+        }
+        if !row.sheet.is_empty() {
+            why += &format!("; sheet {:?}", row.sheet);
+        }
+        if let Some(note) = &matched {
+            why += &format!("; {}", note.text);
+        }
+        let entry = propose::Entry {
+            block: SYMBOLS.to_owned(),
+            var: target.clone(),
+            name: shown.clone(),
+            why: why.clone(),
+            comment: comment.clone(),
+            folder: None,
+            data_type: Some(row.data_type.clone()).filter(|t| !t.is_empty()),
+        };
+        let checked = propose::check_entry(
+            path,
+            request.folder,
+            &entry,
+            check_rows,
+            &mut cx.scopes,
+            &mut cx.blocks,
+            &mut cx.lifts,
+        );
+        let data_type = match checked {
+            Ok(propose::CheckedEntry { data_type, .. }) => data_type,
+            Err(reason) => {
+                cx.lines
+                    .push(Line::of("description", row, reason).with_match(matched));
+                return Ok(());
+            }
+        };
+        if own.iter().any(|(_, name, own_comment, ty)| {
+            name == &shown && own_comment == &comment && *ty == data_type
+        }) {
+            cx.lines
+                .push(Line::of("already", row, "description proposed so").with_match(matched));
+            return Ok(());
+        }
+        let replaced: Vec<i64> = own.iter().map(|(id, ..)| *id).collect();
+        let mut line = Line::of("description", row, format!("adds description to {shown}"))
+            .with_match(matched);
+        line.comment = comment.clone();
+        if !request.dry_run {
+            let new = NewName {
+                var: &var_ref,
+                name: &shown,
+                comment: &comment,
+                why: &why,
+                source: NameSource::IoTruth,
+                data_type: &data_type,
+            };
+            let id = match replaced.is_empty() {
+                true => cx.store.propose(&new),
+                false => cx.store.supersede(&new, &replaced),
+            };
+            line.id = Some(id.map_err(naming::failure)?);
+        }
+        cx.lines.push(line);
+        return Ok(());
+    }
     if shown != target && shown != row.tag {
         let line = Line::of(
             "conflict",
@@ -418,16 +560,6 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
         cx.lines.push(line);
         return Ok(());
     }
-    if row.tag.is_empty() {
-        cx.lines
-            .push(Line::of("name-needed", row, "the list gives no tag").with_match(matched));
-        return Ok(());
-    }
-    let var_ref = sclbench_db::VarRef {
-        program: scope.program.clone(),
-        block: SYMBOLS.to_owned(),
-        var: target.clone(),
-    };
     let at = &var_ref;
     let waiting = |same: bool| {
         rows.iter().filter(move |r| {
@@ -441,17 +573,22 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
             .push(Line::of("already", row, "named so").with_match(matched));
         return Ok(());
     }
-    // the list's own proposals of this tag: the same type is the same
-    // proposal, another one (a list read again with its type column)
-    // is replaced by this row's
-    let again: Vec<(i64, String)> = waiting(true)
-        .filter(|r| r.name == row.tag && r.comment == comment)
-        .map(|r| (r.id, r.data_type.clone()))
+    // the list's own proposals for this address: the same row again is
+    // already there; a changed tag, description or type is replaced by
+    // this newer list's row, never left beside its earlier version
+    let own: Vec<(i64, String, String, String)> = waiting(true)
+        .map(|r| (r.id, r.name.clone(), r.comment.clone(), r.data_type.clone()))
         .collect();
     let mut why = match row.comment.is_empty() {
         true => format!("IO list {file}:{}: {}", row.line, row.tag),
         false => format!("IO list {file}:{}: {} | {}", row.line, row.tag, row.comment),
     };
+    if !row.device.is_empty() {
+        why += &format!("; device {:?}", row.device);
+    }
+    if !row.sheet.is_empty() {
+        why += &format!("; sheet {:?}", row.sheet);
+    }
     if let Some(note) = &matched {
         why += &format!("; {}", note.text);
     }
@@ -468,7 +605,7 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
         path,
         request.folder,
         &entry,
-        rows,
+        check_rows,
         &mut cx.scopes,
         &mut cx.blocks,
         &mut cx.lifts,
@@ -485,7 +622,7 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
             path,
             request.folder,
             &plain,
-            rows,
+            check_rows,
             &mut cx.scopes,
             &mut cx.blocks,
             &mut cx.lifts,
@@ -500,12 +637,14 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
             return Ok(());
         }
     };
-    if again.iter().any(|(_, ty)| *ty == data_type) {
+    if own.iter().any(|(_, name, own_comment, ty)| {
+        name == &row.tag && own_comment == &comment && *ty == data_type
+    }) {
         cx.lines
             .push(Line::of("already", row, "proposed so").with_match(matched));
         return Ok(());
     }
-    let replaced: Vec<i64> = again.iter().map(|(id, _)| *id).collect();
+    let replaced: Vec<i64> = own.iter().map(|(id, ..)| *id).collect();
     let beside = waiting(false)
         .map(|r| format!("#{} {}", r.id, r.name))
         .collect::<Vec<_>>();
@@ -540,23 +679,10 @@ fn apply_io_row(cx: &mut RowCtx<'_>, row: &IoRow) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The columns as the summary names them: told from the cells, it says so
-/// and gives the line that reads the list the same way.
-fn columns_text(parsed: &table::Parsed) -> String {
-    match parsed.found {
-        Found::Cells => format!(
-            "{}, found from the cells (no header row; --sheet-cols {} gives them)",
-            parsed.columns, parsed.columns
-        ),
-        _ => parsed.columns.clone(),
-    }
-}
-
 fn report(
     request: &Request<'_>,
     file: &str,
     parsed: &table::Parsed,
-    blank: usize,
     lines: &[Line],
 ) -> Result<(), Failure> {
     let count = |kind: &str| lines.iter().filter(|l| l.kind == kind).count();
@@ -566,15 +692,16 @@ fn report(
     } else {
         "proposed"
     };
+    let total = parsed.rows.len() + parsed.duplicates.len() + parsed.blank;
     let summary = format!(
-        "{file}: {} IO rows ({} {}, {}), {verb} {proposed}, already {}, name needed {}, left blank {}, conflicts {}, duplicates {}, skipped {}, truncated {}, blocks left out {}",
-        parsed.rows.len() + parsed.duplicates.len(),
+        "{file}: {total} IO rows ({} {}, {}), {verb} {proposed}, already {}, name needed {}, descriptions {}, left blank {}, conflicts {}, duplicates {}, skipped {}, truncated {}, blocks left out {}",
         parsed.format,
         parsed.encoding,
-        columns_text(parsed),
+        parsed.columns,
         count("already"),
         count("name-needed"),
-        blank,
+        count("description"),
+        parsed.blank,
         count("conflict"),
         count("duplicate"),
         count("skipped"),
@@ -587,11 +714,12 @@ fn report(
             serde_json::json!({
                 "file": file, "format": parsed.format, "encoding": parsed.encoding,
                 "columns": parsed.columns, "columns_from": parsed.found.code(), "dry_run": request.dry_run,
-                "rows": parsed.rows.len() + parsed.duplicates.len(),
+                "rows": total,
                 "blocks_left_out": parsed.blocks,
                 "counts": {
                     "proposed": proposed, "already": count("already"),
-                    "name_needed": count("name-needed"), "blank": blank,
+                    "name_needed": count("name-needed"), "descriptions": count("description"),
+                    "blank": parsed.blank,
                     "conflicts": count("conflict"),
                     "duplicates": count("duplicate"), "skipped": count("skipped"),
                     "truncated": count("truncated"),
@@ -618,6 +746,8 @@ mod tests {
             key: "I 0.1".into(),
             tag: "Start".into(),
             comment: "start button".into(),
+            device: String::new(),
+            sheet: String::new(),
             data_type: String::new(),
         };
         let mut line = Line::of("proposed", &row, "");

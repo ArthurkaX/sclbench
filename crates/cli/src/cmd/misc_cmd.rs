@@ -1,5 +1,5 @@
 use clap::Subcommand;
-use sclbench_cli::{compare, exit::Failure, import, inspect, project, report, status};
+use sclbench_cli::{compare, evidence, exit::Failure, import, inspect, project, report, status};
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
@@ -72,6 +72,25 @@ impl Status {
                 paths,
             },
         )
+    }
+}
+
+#[derive(clap::Args)]
+/// What is known of the plant besides the code: per file what it gave, and what is still missing (read only)
+///
+/// What is known of the plant besides the code (read only): the STEP 7 projects, the panels, the IO lists, the STEP 7 symbol tables and the documents kept in the .sclb. Per file: the addresses it holds and those the program has or uses, the names proposed and accepted from it, its conflicts. Then what is missing: the IO addresses no list describes, the global DB members with neither a name nor a comment, the kinds of file not given. Where two sources name one address differently both are quoted and none is picked; names differing only in case or in signs such as `_` and spaces are the same name here, and a panel with several PLC connections is not compared (which CPU a tag means is not known). Exit code 0 whatever is missing
+pub struct Evidence {
+    /// The .sclb
+    project: PathBuf,
+    /// Print JSON instead of text
+    #[arg(long)]
+    json: bool,
+}
+
+impl Evidence {
+    pub fn run(self) -> Result<(), Failure> {
+        let Self { project, json } = self;
+        evidence::run(&project, json)
     }
 }
 

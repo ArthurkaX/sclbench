@@ -55,7 +55,7 @@ pub enum Act {
     Open(Sub),
     /// This branch checked out on disk (the window does it and stays open).
     Checkout(String),
-    /// `A Add HMI panel backup…`: the file dialog, then each file's add.
+    /// `A Add HMI panel…`: the file dialog, then each file's add.
     AddPanels,
     /// `I Add IO list…`: the file dialog, then each list's import.
     AddIoList,
@@ -739,7 +739,7 @@ pub struct EvidenceState {
     pub results: Vec<AddLine>,
     /// The result lines of the last IO list, document or offline-project operation.
     pub extra_results: Vec<ResultLine>,
-    /// Say once, after a panel add, that the whole panel file is kept.
+    /// Say once, after a panel add, that the whole panel file or `.hmi` project database is kept.
     pub notice: bool,
     pub export_error: Option<String>,
     /// What row N said: linked, or why not.
@@ -918,8 +918,8 @@ pub fn evidence_rows(
                 act: Act::AddPanels,
                 ..row(
                     'A',
-                    "Add HMI panel backup…",
-                    format!("pick {} files", evidence::FILTER),
+                    "Add HMI panel…",
+                    "backup .psb, .fwx or project .hmi".into(),
                 )
             },
             add_reason.clone(),
@@ -927,7 +927,7 @@ pub fn evidence_rows(
         greyed(
             Row {
                 act: Act::AddIoList,
-                ..row('I', "Add IO list…", "CSV, TSV or symbol table".into())
+                ..row('I', "Add IO list…", "xlsx template or symbol table".into())
             },
             add_reason.clone(),
         ),
@@ -1595,6 +1595,7 @@ mod tests {
         let kept = AddLine::Kept {
             replaced: false,
             name: "line1".into(),
+            format: "hmi-panel".into(),
             device: "PanelOne".into(),
             tags: 5,
             connections: 2,
@@ -1613,6 +1614,11 @@ mod tests {
         let lines: Vec<String> = ev.lines().into_iter().map(|(l, _)| l).collect();
         assert!(lines.iter().any(|l| l.contains("PanelOne")));
         assert!(lines.iter().any(|l| l.contains("whole panel file")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains(".hmi") && l.contains("passwords"))
+        );
         assert!(lines.iter().any(|l| l == "export failed: disk full"));
 
         let c = Confirm::Create {
@@ -1654,6 +1660,7 @@ mod tests {
             .map(|i| AddLine::Kept {
                 replaced: false,
                 name: format!("good{i}"),
+                format: "hmi-panel".into(),
                 device: "PanelOne".into(),
                 tags: 1,
                 connections: 1,

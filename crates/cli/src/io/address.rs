@@ -120,7 +120,7 @@ pub fn parse(text: &str) -> Result<String, Refusal> {
     let key = match (width, number.split_once('.')) {
         (Width::Bit, Some((byte, bit))) => {
             let byte = number_of(byte, 65535, text)?;
-            let bit = number_of(bit, 7, text)?;
+            let bit = bit_of(bit, text)?;
             format!("{area} {byte}.{bit}")
         }
         (Width::Bit, None) => return Err(bad(format!("'{text}' is a bit address without a bit"))),
@@ -144,6 +144,19 @@ fn number_of(digits: &str, max: u32, text: &str) -> Result<u32, Refusal> {
         Ok(n) if n <= max => Ok(n),
         _ => Err(Refusal::Unreadable(format!(
             "'{text}': '{digits}' is no number up to {max}"
+        ))),
+    }
+}
+
+/// The bit of a byte: 0 to 7, with its own wording when out of range.
+fn bit_of(digits: &str, text: &str) -> Result<u32, Refusal> {
+    match digits.parse::<u32>() {
+        Ok(n) if n <= 7 => Ok(n),
+        Ok(n) => Err(Refusal::Unreadable(format!(
+            "bit {n} is impossible, a byte has bits 0 to 7"
+        ))),
+        Err(_) => Err(Refusal::Unreadable(format!(
+            "'{text}': '{digits}' is no bit number (0 to 7)"
         ))),
     }
 }
@@ -381,6 +394,12 @@ mod tests {
                 parse(written)
             );
         }
+        assert_eq!(
+            parse("I 0.9"),
+            Err(Refusal::Unreadable(
+                "bit 9 is impossible, a byte has bits 0 to 7".into()
+            ))
+        );
     }
 
     #[test]

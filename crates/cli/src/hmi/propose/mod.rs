@@ -1,20 +1,24 @@
 //! `sclbench hmi propose`: the names a panel gives its tags become
 //! proposals for the program's DB members and M/I/Q symbols at the same
-//! address, source `hmi`. Only the panel's tag names are evidence here: no
-//! alarm text, caption or nearby label is read for a name, and nothing is
-//! accepted by itself.
+//! address, source `hmi`. A kept `.fwx` and a kept `.hmi` project database
+//! go through the same checks; only tag names are evidence for a name. A
+//! tag's comment is shown beside its line but never proposed as a name or a
+//! comment, and nothing is accepted by itself.
 
 mod conflicts;
 mod name;
 mod output;
 mod target;
 
+pub(crate) use name::meaningful;
+pub(crate) use target::exact_variable;
 pub use target::{ProposalProgram, ProposalVariable};
 
 use crate::exit::Failure;
-use name::meaningful;
-use sclbench_db::{Store, VarRef};
-use sclbench_hmi::{Pdata, Tag, TagAddress};
+use sclbench_db::{HmiOriginal, OriginalKind, Store, VarRef};
+use sclbench_hmi::wincc::{Database as WinccDatabase, Field as WinccField};
+use sclbench_hmi::{Address, Pdata, TagAddress};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use target::{Resolver, Target};
 
@@ -46,21 +50,22 @@ struct Report {
     name: String,
     target: String,
     why: String,
+    comment: Option<String>,
     var_ref: Option<VarRef>,
     id: Option<i64>,
 }
 
 impl Report {
     fn skip(
-        tag: &Tag,
+        tag: &PanelTag,
         connection: Option<String>,
         reason: &'static str,
         detail: impl Into<String>,
     ) -> Self {
         Report {
-            order: tag.index,
+            order: tag.order,
             tag: tag.name.clone(),
-            address: tag.address.to_string(),
+            address: tag.address_text.clone(),
             connection,
             kind: "skipped",
             reason,
@@ -71,6 +76,7 @@ impl Report {
             name: String::new(),
             target: String::new(),
             why: String::new(),
+            comment: tag.comment.clone(),
             var_ref: None,
             id: None,
         }
@@ -89,87 +95,223 @@ impl Report {
     }
 }
 
-fn tag_connection(tag: &Tag, data: &Pdata) -> Option<usize> {
-    let index = usize::from(tag.connection?);
-    (index < data.connections.len()).then_some(index)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelFormat {
+    Fwx,
+    Project,
 }
 
-fn connection_label(data: &Pdata, index: Option<usize>) -> String {
+impl PanelFormat {
+    fn code(self) -> &'static str {
+        match self {
+            PanelFormat::Fwx => "hmi-panel",
+            PanelFormat::Project => "hmi-project",
+        }
+    }
+}
+
+enum TagLocation {
+    Plc(Address),
+    Internal,
+    NotUnderstood(String),
+}
+
+struct PanelTag {
+    order: usize,
+    name: String,
+    address_text: String,
+    location: TagLocation,
+    connection: Option<usize>,
+    /// `.hmi` tags need a resolved connection even with one PLC connection;
+    /// `.fwx` tags without one already have `connection = None`.
+    check_connection: bool,
+    comment: Option<String>,
+}
+
+struct Panel {
+    name: String,
+    format: PanelFormat,
+    hash_prefix: String,
+    connections: Vec<String>,
+    tags: Vec<PanelTag>,
+}
+
+fn hash_prefix(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let hex = format!("{digest:x}");
+    hex[..12].to_owned()
+}
+
+fn panel_from_fwx(name: String, hash_prefix: String, data: &Pdata) -> Panel {
+    let connections: Vec<String> = data.connections.iter().map(|c| c.name.clone()).collect();
+    let tags = data
+        .tags
+        .iter()
+        .map(|tag| {
+            let connection = match tag.connection {
+                Some(index) => {
+                    let index = usize::from(index);
+                    (index < connections.len()).then_some(index)
+                }
+                None => None,
+            };
+            let location = match &tag.address {
+                TagAddress::Plc(address) => TagLocation::Plc(address.clone()),
+                TagAddress::Internal => TagLocation::Internal,
+            };
+            PanelTag {
+                order: tag.index,
+                name: tag.name.clone(),
+                address_text: tag.address.to_string(),
+                location,
+                connection,
+                check_connection: false,
+                comment: None,
+            }
+        })
+        .collect();
+    Panel {
+        name,
+        format: PanelFormat::Fwx,
+        hash_prefix,
+        connections,
+        tags,
+    }
+}
+
+fn panel_from_project(name: String, hash_prefix: String, data: &WinccDatabase) -> Panel {
+    let connections: Vec<String> = data.connections.iter().map(|c| c.name.clone()).collect();
+    let tags = data
+        .tags
+        .iter()
+        .map(|tag| {
+            let location = if tag.understood() {
+                match &tag.address {
+                    WinccField::Understood(TagAddress::Plc(address)) => {
+                        TagLocation::Plc(address.clone())
+                    }
+                    WinccField::Understood(TagAddress::Internal) => TagLocation::Internal,
+                    WinccField::NotUnderstood { .. } => unreachable!("understood checked above"),
+                }
+            } else {
+                TagLocation::NotUnderstood(
+                    tag.not_understood_reason()
+                        .unwrap_or_else(|| "the tag is not understood".to_owned()),
+                )
+            };
+            let address_text = tag
+                .address
+                .display_text()
+                .unwrap_or_else(|| "<not understood>".to_owned());
+            let comment = (!tag.comment.trim().is_empty()).then(|| tag.comment.clone());
+            PanelTag {
+                order: tag.index,
+                name: tag.name.clone(),
+                address_text,
+                location,
+                connection: tag.connection_index,
+                check_connection: true,
+                comment,
+            }
+        })
+        .collect();
+    Panel {
+        name,
+        format: PanelFormat::Project,
+        hash_prefix,
+        connections,
+        tags,
+    }
+}
+
+fn connection_label(connections: &[String], index: Option<usize>) -> String {
     match index {
-        Some(i) => data
-            .connections
+        Some(i) => connections
             .get(i)
-            .map(|c| format!("connection {i} \"{}\"", c.name))
+            .map(|name| format!("connection {i} \"{name}\""))
             .unwrap_or_else(|| format!("connection {i}")),
         None => "connection ?".to_owned(),
     }
 }
 
-fn connection_conflict(data: &Pdata, actual: Option<usize>) -> String {
-    let list: Vec<String> = data
-        .connections
+fn connection_conflict(connections: &[String], actual: Option<usize>) -> String {
+    let list: Vec<String> = connections
         .iter()
         .enumerate()
-        .map(|(i, c)| format!("{i} \"{}\"", c.name))
+        .map(|(i, name)| format!("{i} \"{name}\""))
         .collect();
-    let others: Vec<String> = data
-        .connections
+    let others: Vec<String> = connections
         .iter()
         .enumerate()
         .filter(|(i, _)| Some(*i) != actual)
-        .map(|(i, c)| format!("{i} \"{}\"", c.name))
+        .map(|(i, name)| format!("{i} \"{name}\""))
         .collect();
     format!(
         "this tag is on {} while the panel also has {}; {} PLC connections ({}); which CPU is meant is not known, give --connection N",
-        connection_label(data, actual),
+        connection_label(connections, actual),
         match others.is_empty() {
             true => "no other".to_owned(),
             false => others.join(", "),
         },
-        data.connections.len(),
+        connections.len(),
         list.join(", ")
     )
 }
 
-fn other_connection(data: &Pdata, actual: Option<usize>, selected: usize) -> String {
+fn other_connection(connections: &[String], actual: Option<usize>, selected: usize) -> String {
     format!(
         "{} is not the chosen {}",
-        connection_label(data, actual),
-        connection_label(data, Some(selected))
+        connection_label(connections, actual),
+        connection_label(connections, Some(selected))
     )
 }
 
-fn choose_panel(
-    store: &Store,
-    file: &Path,
-    panel: Option<&str>,
-) -> Result<(String, Pdata), Failure> {
-    let panels = store
-        .hmi_panels()
+fn choose_panel(store: &Store, file: &Path, panel: Option<&str>) -> Result<Panel, Failure> {
+    let originals = store
+        .hmi_originals()
         .map_err(|e| Failure::input(e.to_string()))?;
+    let hmi: Vec<&HmiOriginal> = originals
+        .iter()
+        .filter(|o| matches!(o.kind, OriginalKind::HmiPanel | OriginalKind::HmiProject))
+        .collect();
+    let describe = |panel: &HmiOriginal| {
+        let format = match panel.kind {
+            OriginalKind::HmiPanel => PanelFormat::Fwx,
+            _ => PanelFormat::Project,
+        };
+        format!("{} ({})", panel.name, format.code())
+    };
     let chosen = match panel {
-        Some(name) => panels.iter().find(|p| p.name == name).ok_or_else(|| {
-            let names: Vec<&str> = panels.iter().map(|p| p.name.as_str()).collect();
-            Failure::input(format!(
-                "{}: no kept panel named {name}{}",
-                file.display(),
-                match names.is_empty() {
-                    true => " (no panels kept)".to_owned(),
-                    false => format!("; kept: {}", names.join(", ")),
-                }
-            ))
-        })?,
-        None => match panels.as_slice() {
-            [one] => one,
+        Some(name) => match hmi.iter().find(|o| o.name == name) {
+            Some(meta) => *meta,
+            None => {
+                let kept = match hmi.is_empty() {
+                    true => "no HMI panels or .hmi project databases kept".to_owned(),
+                    false => format!(
+                        "kept: {}",
+                        hmi.iter()
+                            .map(|o| describe(o))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
+                return Err(Failure::input(format!(
+                    "{}: no kept panel named {name}; {kept}",
+                    file.display()
+                )));
+            }
+        },
+        None => match hmi.as_slice() {
+            [one] => *one,
             [] => {
                 return Err(Failure::input(format!(
-                    "{}: no HMI panels kept; `sclbench hmi add {} FILE.fwx...`",
+                    "{}: no HMI panels or .hmi project databases kept; `sclbench hmi add {} FILE.fwx|FILE.hmi...`",
                     file.display(),
                     file.display()
                 )));
             }
             many => {
-                let names: Vec<&str> = many.iter().map(|p| p.name.as_str()).collect();
+                let names: Vec<String> = many.iter().map(|o| describe(o)).collect();
                 return Err(Failure::input(format!(
                     "{}: {} panels kept ({}); give --panel NAME",
                     file.display(),
@@ -179,12 +321,33 @@ fn choose_panel(
             }
         },
     };
-    let data = sclbench_hmi::parse(&chosen.bytes)
-        .map_err(|e| Failure::diagnostics(format!("{}: {e}", file.display())))?;
-    Ok((chosen.name.clone(), data))
+    let bytes = store
+        .hmi_original_bytes(chosen.id)
+        .map_err(|e| Failure::input(e.to_string()))?
+        .ok_or_else(|| Failure::input(format!("kept panel {} is missing", chosen.name)))?;
+    let hash_prefix = hash_prefix(&bytes);
+    let panel = match chosen.kind {
+        OriginalKind::HmiPanel => {
+            let data = sclbench_hmi::parse(&bytes)
+                .map_err(|e| Failure::diagnostics(format!("{}: {e}", file.display())))?;
+            panel_from_fwx(chosen.name.clone(), hash_prefix, &data)
+        }
+        OriginalKind::HmiProject => {
+            let data = sclbench_hmi::wincc::parse(&bytes)
+                .map_err(|e| Failure::diagnostics(format!("{}: {e}", file.display())))?;
+            panel_from_project(chosen.name.clone(), hash_prefix, &data)
+        }
+        _ => {
+            return Err(Failure::input(format!(
+                "kept file {} is not an HMI panel",
+                chosen.name
+            )));
+        }
+    };
+    Ok(panel)
 }
 
-fn open(path: &Path, request: &Request<'_>) -> Result<(Store, String, Pdata), Failure> {
+fn open(path: &Path, request: &Request<'_>) -> Result<(Store, Panel), Failure> {
     if !super::is_store(path) {
         return Err(Failure::input(format!(
             "{}: hmi propose takes a .sclb (`sclbench import` makes one)",
@@ -192,16 +355,17 @@ fn open(path: &Path, request: &Request<'_>) -> Result<(Store, String, Pdata), Fa
         )));
     }
     let store = Store::open(path).map_err(|e| Failure::input(e.to_string()))?;
-    let (panel_name, data) = choose_panel(&store, path, request.panel)?;
+    let panel = choose_panel(&store, path, request.panel)?;
     if let Some(index) = request.connection
-        && index >= data.connections.len()
+        && index >= panel.connections.len()
     {
         return Err(Failure::input(format!(
-            "connection {index} not in panel {panel_name} ({} connection(s))",
-            data.connections.len()
+            "connection {index} not in panel {} ({} connection(s))",
+            panel.name,
+            panel.connections.len()
         )));
     }
-    Ok((store, panel_name, data))
+    Ok((store, panel))
 }
 
 pub fn run<P: ProposalProgram + ?Sized>(
@@ -209,15 +373,15 @@ pub fn run<P: ProposalProgram + ?Sized>(
     program: &P,
     request: &Request<'_>,
 ) -> Result<(), Failure> {
-    let (mut store, panel_name, data) = open(path, request)?;
+    let (mut store, panel) = open(path, request)?;
     let rows = store
         .names(None)
         .map_err(|e| Failure::input(e.to_string()))?;
-    let mut reports = gather(program, &panel_name, &data, request);
+    let mut reports = gather(program, &panel, request);
     conflicts::resolve_conflicts(&mut reports, &rows);
     conflicts::check_store(&mut reports, &rows, &mut store, request.dry_run)?;
     output::output(
-        &panel_name,
+        &panel.name,
         program.program_id(),
         &reports,
         request.dry_run,
@@ -227,47 +391,36 @@ pub fn run<P: ProposalProgram + ?Sized>(
 
 fn gather<P: ProposalProgram + ?Sized>(
     program: &P,
-    panel_name: &str,
-    data: &Pdata,
+    panel: &Panel,
     request: &Request<'_>,
 ) -> Vec<Report> {
     let mut resolver = Resolver::new(program);
-    let multi = data.connections.len() > 1;
-    let mut reports = Vec::with_capacity(data.tags.len());
-    for tag in &data.tags {
-        reports.push(one_tag(
-            tag,
-            &mut resolver,
-            program,
-            panel_name,
-            data,
-            request,
-            multi,
-        ));
+    let multi = panel.connections.len() > 1;
+    let mut reports = Vec::with_capacity(panel.tags.len());
+    for tag in &panel.tags {
+        reports.push(one_tag(tag, &mut resolver, program, panel, request, multi));
     }
     reports.sort_by_key(|r| r.order);
     reports
 }
 
-#[allow(clippy::too_many_arguments)]
 fn one_tag<P: ProposalProgram + ?Sized>(
-    tag: &Tag,
+    tag: &PanelTag,
     resolver: &mut Resolver<'_, P>,
     program: &P,
-    panel_name: &str,
-    data: &Pdata,
+    panel: &Panel,
     request: &Request<'_>,
     multi: bool,
 ) -> Report {
-    let connection = tag_connection(tag, data);
+    let connection = tag.connection;
     let shown_connection = match multi || request.connection.is_some() {
-        true => Some(connection_label(data, connection)),
+        true => Some(connection_label(&panel.connections, connection)),
         false => None,
     };
-    if let Some(report) = tag_gate(tag, data, request, connection, multi, &shown_connection) {
+    if let Some(report) = tag_gate(tag, panel, request, connection, multi, &shown_connection) {
         return report;
     }
-    let TagAddress::Plc(address) = &tag.address else {
+    let TagLocation::Plc(address) = &tag.location else {
         return Report::skip(
             tag,
             shown_connection,
@@ -283,8 +436,7 @@ fn one_tag<P: ProposalProgram + ?Sized>(
         tag,
         resolver,
         program,
-        panel_name,
-        data,
+        panel,
         request,
         multi,
         connection,
@@ -294,20 +446,31 @@ fn one_tag<P: ProposalProgram + ?Sized>(
 }
 
 fn tag_gate(
-    tag: &Tag,
-    data: &Pdata,
+    tag: &PanelTag,
+    panel: &Panel,
     request: &Request<'_>,
     connection: Option<usize>,
     multi: bool,
     shown_connection: &Option<String>,
 ) -> Option<Report> {
-    if matches!(tag.address, TagAddress::Internal) {
-        return Some(Report::skip(
-            tag,
-            shown_connection.clone(),
-            "internal",
-            "internal HMI tag, no PLC address",
-        ));
+    match &tag.location {
+        TagLocation::Internal => {
+            return Some(Report::skip(
+                tag,
+                shown_connection.clone(),
+                "internal",
+                "internal HMI tag, no PLC address",
+            ));
+        }
+        TagLocation::NotUnderstood(reason) => {
+            return Some(Report::skip(
+                tag,
+                shown_connection.clone(),
+                "not-understood",
+                reason.clone(),
+            ));
+        }
+        TagLocation::Plc(_) => {}
     }
     if !meaningful(tag.name.trim()) {
         return Some(Report::skip(
@@ -317,13 +480,21 @@ fn tag_gate(
             "the tag name is an address in disguise or a default name",
         ));
     }
+    if tag.check_connection && connection.is_none() {
+        return Some(Report::skip(
+            tag,
+            shown_connection.clone(),
+            "no-connection",
+            "the tag has no resolved PLC connection",
+        ));
+    }
     if let Some(selected) = request.connection {
         if connection != Some(selected) {
             return Some(Report::skip(
                 tag,
                 shown_connection.clone(),
                 "other-connection",
-                other_connection(data, connection, selected),
+                other_connection(&panel.connections, connection, selected),
             ));
         }
     } else if multi {
@@ -331,7 +502,7 @@ fn tag_gate(
             tag,
             shown_connection.clone(),
             "conflict",
-            connection_conflict(data, connection),
+            connection_conflict(&panel.connections, connection),
         ));
     }
     None
@@ -339,11 +510,10 @@ fn tag_gate(
 
 #[allow(clippy::too_many_arguments)]
 fn target_report<P: ProposalProgram + ?Sized>(
-    tag: &Tag,
+    tag: &PanelTag,
     resolver: &Resolver<'_, P>,
     program: &P,
-    panel_name: &str,
-    data: &Pdata,
+    panel: &Panel,
     request: &Request<'_>,
     multi: bool,
     connection: Option<usize>,
@@ -355,16 +525,16 @@ fn target_report<P: ProposalProgram + ?Sized>(
         Candidate::Name(candidate) => candidate,
         Candidate::Skip(report) => return *report,
     };
-    let why = why_text(tag, panel_name, data, request, multi, connection);
+    let why = why_text(tag, panel, request, multi, connection);
     let var_ref = VarRef {
         program: program.program_id().to_owned(),
         block: target.block.clone(),
         var: target.var.var.clone(),
     };
     Report {
-        order: tag.index,
+        order: tag.order,
         tag: tag.name.clone(),
-        address: tag.address.to_string(),
+        address: tag.address_text.clone(),
         connection: shown_connection,
         kind: "candidate",
         reason: "",
@@ -375,6 +545,7 @@ fn target_report<P: ProposalProgram + ?Sized>(
         name: candidate,
         target: target.display,
         why,
+        comment: tag.comment.clone(),
         var_ref: Some(var_ref),
         id: None,
     }
@@ -386,7 +557,7 @@ enum Candidate {
 }
 
 fn candidate_name<P: ProposalProgram + ?Sized>(
-    tag: &Tag,
+    tag: &PanelTag,
     resolver: &Resolver<'_, P>,
     program: &P,
     target: &Target,
@@ -425,28 +596,35 @@ fn candidate_name<P: ProposalProgram + ?Sized>(
 }
 
 fn why_text(
-    tag: &Tag,
-    panel_name: &str,
-    data: &Pdata,
+    tag: &PanelTag,
+    panel: &Panel,
     request: &Request<'_>,
     multi: bool,
     connection: Option<usize>,
 ) -> String {
-    match multi || request.connection.is_some() {
-        true => format!(
-            "panel {panel_name}: tag \"{}\" at {} ({})",
-            tag.name,
-            tag.address,
-            connection_label(data, connection)
+    let connection_text =
+        match panel.format == PanelFormat::Project || multi || request.connection.is_some() {
+            true => match connection {
+                Some(_) => format!(" ({})", connection_label(&panel.connections, connection)),
+                None => String::new(),
+            },
+            false => String::new(),
+        };
+    let format_text = match panel.format {
+        PanelFormat::Fwx => format!("sha256 {}", panel.hash_prefix),
+        PanelFormat::Project => format!(
+            "format {}, sha256 {}",
+            panel.format.code(),
+            panel.hash_prefix
         ),
-        false => format!(
-            "panel {panel_name}: tag \"{}\" at {}",
-            tag.name, tag.address
-        ),
-    }
+    };
+    format!(
+        "panel {} ({format_text}): tag \"{}\" at {}{}",
+        panel.name, tag.name, tag.address_text, connection_text
+    )
 }
 
-fn already_named(tag: &Tag, connection: Option<String>, target: &Target) -> Report {
+fn already_named(tag: &PanelTag, connection: Option<String>, target: &Target) -> Report {
     Report::skip(
         tag,
         connection,

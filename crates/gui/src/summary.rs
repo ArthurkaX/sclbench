@@ -24,6 +24,7 @@ pub fn original_kind(kind: OriginalKind) -> &'static str {
         OriginalKind::IoList => "IO list",
         OriginalKind::Document => "Document",
         OriginalKind::HmiPanel => "HMI panel",
+        OriginalKind::HmiProject => "HMI project database",
     }
 }
 

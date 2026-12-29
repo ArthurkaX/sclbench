@@ -6,17 +6,26 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// Where the IO table goes unless the user says: beside the project file,
-/// `<stem>-io.csv`.
+/// `<stem>-io.xlsx`.
 pub fn default_template(store: &Path) -> PathBuf {
     let stem = store
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "project".into());
-    store.with_file_name(format!("{stem}-io.csv"))
+    store.with_file_name(format!("{stem}-io.xlsx"))
 }
 
-/// `sclbench io template STORE OUT [--folder ID] [--force]`.
-pub fn template_args(store: &Path, out: &Path, folder: Option<&str>, force: bool) -> Vec<String> {
+/// How the IO table is written.
+#[derive(Clone, Copy, Default)]
+pub struct Table {
+    /// Over a file that is there (`--force`).
+    pub overwrite: bool,
+    /// Only the addresses no kept list describes yet (`--missing`).
+    pub missing: bool,
+}
+
+/// `sclbench io template STORE OUT [--folder ID] [--force] [--missing]`.
+pub fn template_args(store: &Path, out: &Path, folder: Option<&str>, table: Table) -> Vec<String> {
     let mut args = vec![
         "io".to_owned(),
         "template".to_owned(),
@@ -26,8 +35,11 @@ pub fn template_args(store: &Path, out: &Path, folder: Option<&str>, force: bool
     if let Some(folder) = folder {
         args.extend(["--folder".to_owned(), folder.to_owned()]);
     }
-    if force {
+    if table.overwrite {
         args.push("--force".to_owned());
+    }
+    if table.missing {
+        args.push("--missing".to_owned());
     }
     args
 }
@@ -216,12 +228,25 @@ mod tests {
     fn the_template_goes_beside_the_project_file() {
         assert_eq!(
             default_template(Path::new("/w/plant.sclb")),
-            Path::new("/w/plant-io.csv")
+            Path::new("/w/plant-io.xlsx")
         );
-        let a = template_args(Path::new("/p.sclb"), Path::new("/o.csv"), None, false);
+        let a = template_args(
+            Path::new("/p.sclb"),
+            Path::new("/o.csv"),
+            None,
+            Table::default(),
+        );
         assert_eq!(a, ["io", "template", "/p.sclb", "/o.csv"]);
-        let a = template_args(Path::new("/p.sclb"), Path::new("/o.csv"), Some("2"), true);
-        assert_eq!(&a[4..], ["--folder", "2", "--force"]);
+        let a = template_args(
+            Path::new("/p.sclb"),
+            Path::new("/o.csv"),
+            Some("2"),
+            Table {
+                overwrite: true,
+                missing: true,
+            },
+        );
+        assert_eq!(&a[4..], ["--folder", "2", "--force", "--missing"]);
     }
 
     #[test]

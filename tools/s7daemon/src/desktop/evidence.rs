@@ -6,12 +6,12 @@
 use crate::desktop::title::{join, last_component, parent};
 use std::path::Path;
 
-/// The extensions the file dialog offers (`A Add HMI panel backup…`).
-pub const FILTER: &str = "*.psb;*.fwx";
+/// The extensions the file dialog offers (`A Add HMI panel…`).
+pub const FILTER: &str = "*.psb;*.fwx;*.hmi";
 
-/// The sentence the page says once after an add: the whole panel file is kept in the `.sclb`.
-pub const PAGE_NOTICE: &str =
-    "The whole panel file is kept in the .sclb, its user administration included.";
+/// The sentence the page says once after an add: the whole panel file or `.hmi`
+/// project database is kept in the `.sclb`.
+pub const PAGE_NOTICE: &str = "The whole panel file or .hmi project database is kept in the .sclb, its user administration included; it may hold passwords, so share the .sclb accordingly.";
 
 /// A panel as `sclbench hmi list --json` reports it: what the page lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +75,7 @@ pub enum AddLine {
     Kept {
         replaced: bool,
         name: String,
+        format: String,
         device: String,
         tags: usize,
         connections: usize,
@@ -92,6 +93,7 @@ impl AddLine {
             AddLine::Kept {
                 replaced,
                 name,
+                format,
                 device,
                 tags,
                 connections,
@@ -102,11 +104,18 @@ impl AddLine {
                 } else {
                     format!("{what} ")
                 };
-                format!(
-                    "{prefix}{name} · {device} · {tags} tag{} · {connections} connection{}",
-                    if *tags == 1 { "" } else { "s" },
-                    if *connections == 1 { "" } else { "s" },
-                )
+                if format == "hmi-project" {
+                    format!(
+                        "{prefix}{name} · {device} · {tags} tag{}",
+                        if *tags == 1 { "" } else { "s" },
+                    )
+                } else {
+                    format!(
+                        "{prefix}{name} · {device} · {tags} tag{} · {connections} connection{}",
+                        if *tags == 1 { "" } else { "s" },
+                        if *connections == 1 { "" } else { "s" },
+                    )
+                }
             }
             AddLine::Refused { name, reason } => format!("{name}: {reason}"),
         }
@@ -212,8 +221,9 @@ pub fn sclb_name(sclb: &str) -> &str {
     last_component(sclb.trim().trim_end_matches(['\\', '/']))
 }
 
-/// The line for an agent: the `.sclb`, the export folder, the commands to start with, and that
-/// the panel names are proposed, not accepted.
+/// The line for an agent: the `.sclb`, the export folder, the commands to start with, that
+/// `.fwx` panels and `.hmi` project databases both give tag names, and that the names are
+/// proposed, not accepted.
 pub fn agent_line(sclb: &str) -> String {
     let dir = export_dir(sclb);
     format!(
@@ -223,6 +233,7 @@ pub fn agent_line(sclb: &str) -> String {
          \x20 sclbench export \"{sclb}\" \"{dir}\"\n\
          \x20 sclbench context \"{sclb}\" BLOCK --only hmi\n\
          \x20 sclbench hmi propose \"{sclb}\" --dry-run\n\
+         Kept .fwx panels and .hmi project databases both give tag names for proposals.\n\
          Names are proposed, not accepted."
     )
 }
@@ -251,6 +262,10 @@ mod tests {
             Some("line3")
         );
         assert_eq!(panel_name(Path::new("plain.psb")).as_deref(), Some("plain"));
+        assert_eq!(
+            panel_name(Path::new(r"D:\S7\plant\HmiEs\PROJECT_1\PROJECT_1.hmi")).as_deref(),
+            Some("PROJECT_1")
+        );
         assert_eq!(panel_name(Path::new("")), None);
     }
 

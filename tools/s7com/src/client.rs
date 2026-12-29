@@ -836,7 +836,7 @@ mod tests {
   *'"op":"hello"'*) printf '{"id":%s,"ok":{"protocol":2,"version":"t","pointer_bits":32,"os":"6.2"}}\n' "$id";;
   *'"op":"open"'*) printf '{"id":%s,"ok":{"name":"plant","path":"D:\\\\S7\\\\plant","programs":[{"name":"P1","parent":""}],"added":false}}\n' "$id";;
   *'"op":"remove_blocks"'*) printf '{"id":%s,"ok":[{"name":"FC1","ok":"removed"},{"name":"FC2","error":"FC2 not removed: open in an editor?"}]}\n' "$id";;
-  *'"op":"generate"'*) for n in 1 2 3; do printf '{"id":%s,"progress":{"phase":"generate","done":%s,"total":3}}\n' "$id" "$n"; sleep 0.4; done
+  *'"op":"generate"'*) for n in 1 2 3; do printf '{"id":%s,"progress":{"phase":"generate","done":%s,"total":3}}\n' "$id" "$n"; sleep 0.8; done
      printf '{"id":%s,"ok":{"programs":[],"blocks":[],"sources":[],"symbols":[]}}\n' "$id";;
   *'"op":"quit"'*) printf '{"id":%s,"ok":"bye"}\n' "$id"; exit 0;;
   *) printf '{"id":%s,"err":"STEP 7 does not list D:\\\\S7\\\\x"}\n' "$id";;
@@ -867,11 +867,12 @@ esac"#;
     #[test]
     fn progress_is_handed_on_and_keeps_the_call_alive() {
         let mut s = fake(SERVER);
-        // three progress lines 0.4 s apart: 1.2 s in all, more than a limit of 0.6 s of silence
+        // three progress lines 0.8 s apart: 2.4 s in all, more than a limit of 2 s of silence, which
+        // leaves a loaded machine 1.2 s to deliver a line
         s.set_limits(Limits {
-            base: Duration::from_millis(600),
+            base: Duration::from_secs(2),
             per_item: Duration::ZERO,
-            whole: Duration::from_millis(600),
+            whole: Duration::from_secs(2),
         });
         let seen = Rc::new(RefCell::new(Vec::new()));
         let into = Rc::clone(&seen);

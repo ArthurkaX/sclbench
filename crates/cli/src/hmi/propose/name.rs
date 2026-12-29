@@ -6,7 +6,7 @@
 /// `DB38_DBB140_169`, with any separators and leading zeros) and not a
 /// default name (`Tag_12`, `Variable_3`). When in doubt it is not
 /// meaningful.
-pub(super) fn meaningful(name: &str) -> bool {
+pub(crate) fn meaningful(name: &str) -> bool {
     let trimmed = name.trim();
     if !trimmed.chars().any(|c| c.is_ascii_alphabetic()) {
         return false;

@@ -20,9 +20,9 @@ This is an independent MIT-licensed tool, not a Siemens product.
    project. It is backed up before each take, and names and comments that a taken block lost
    come back from the backup where the code is the same.
 2. **There is no project, only an upload.** SCL comes back from the machine code, the other
-   blocks are shown as STL. An IO list, a WinCC flexible panel backup, the plant's documents
-   and older projects with matching blocks serve as evidence for the names, which you, your
-   agent or a language model propose. The result is a complete STEP 7 project again.
+   blocks are shown as STL. An IO list, a WinCC flexible panel backup or project, the plant's
+   documents and older projects with matching blocks serve as evidence for the names, which you,
+   your agent or a language model propose. The result is a complete STEP 7 project again.
 3. **There is an upload and only some of the sources.** The rest is reconstructed. Where a
    block does not compile to the same bytes, you compare the two and either accept the
    difference or keep the original block.
@@ -42,7 +42,8 @@ into STEP 7, and keep the history.
 - **Names and comments.** A lifted block has positional names (`IN0`, `OUT6`, `STAT11`). A
   model behind any OpenAI-compatible endpoint, or your own agent working on an exported
   folder of texts, proposes names and comments; you accept or reject them per block, and a
-  batch can be undone. Your IO list (CSV) and the plant's manuals can be added as evidence.
+  batch can be undone. Your IO list (Excel or CSV, in the table sclbench writes for you) and
+  the plant's manuals can be added as evidence.
 - **Back into STEP 7.** `build` writes the SCL, DB and UDT sources, a `Symbols.sdf` and
   `order.txt`, the order to compile them in. The GUI lists the steps for SIMATIC Manager;
   after a write, step 6 shows the blocks that still differ from the original, lets you compare
@@ -54,8 +55,10 @@ into STEP 7, and keep the history.
 - **Works beside SIMATIC Manager.** The tray companion `s7daemon` keeps the open project's
   blocks and sources as text files in a git folder, both ways, compares the project with the
   CPU or with an upload, and takes single blocks from either (see below).
-- **Evidence for the names.** Tags, alarms and screens of WinCC flexible panel backups, and
-  the names of an older offline project whose blocks match the upload.
+- **Evidence for the names.** Tags, alarms and screens of WinCC flexible panel backups, tags,
+  alarms and text lists of `.hmi` projects, your IO list, and the names of an older offline
+  project whose blocks match the upload. The Guide shows what each file gave and what is still
+  missing; `hmi diff` compares a panel's project with its backup.
 - **Changes after the recovery.** An edited block is kept with its history, and only the changes
   are written into STEP 7. `project stamps` lists the time stamp conflicts STEP 7 would report.
 - **A report for colleagues:** one self-contained HTML file with the summary, every block

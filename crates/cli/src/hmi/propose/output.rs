@@ -3,6 +3,7 @@
 
 use super::Report;
 use crate::exit::Failure;
+use crate::hmi::join::escape_quoted;
 use std::collections::BTreeMap;
 
 fn report_row(line: &Report) -> serde_json::Value {
@@ -13,6 +14,9 @@ fn report_row(line: &Report) -> serde_json::Value {
     });
     if let Some(connection) = &line.connection {
         value["connection"] = connection.clone().into();
+    }
+    if let Some(comment) = &line.comment {
+        value["comment"] = comment.clone().into();
     }
     if let Some(id) = line.id {
         value["id"] = id.into();
@@ -91,29 +95,37 @@ pub(super) fn output(
         );
     }
     for report in reports {
+        let comment = report
+            .comment
+            .as_ref()
+            .map(|text| format!(" | comment \"{}\"", escape_quoted(text)))
+            .unwrap_or_default();
         match report.kind {
             "proposed" => outln!(
-                "proposed\t#{}\t{}\t{}\t{}\t{}\t{}",
+                "proposed\t#{}\t{}\t{}\t{}\t{}\t{}{}",
                 report.id.unwrap_or(0),
                 report.block,
                 report.var,
                 report.name,
                 report.location(),
-                report.why
+                report.why,
+                comment
             )?,
             "would-propose" => outln!(
-                "would-propose\t{}\t{}\t{}\t{}\t{}",
+                "would-propose\t{}\t{}\t{}\t{}\t{}{}",
                 report.block,
                 report.var,
                 report.name,
                 report.location(),
-                report.why
+                report.why,
+                comment
             )?,
             "skipped" => outln!(
-                "skipped\t{}\t{}\t{}",
+                "skipped\t{}\t{}\t{}{}",
                 report.reason,
                 report.location(),
-                report.detail
+                report.detail,
+                comment
             )?,
             _ => {}
         }

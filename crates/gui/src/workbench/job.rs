@@ -16,6 +16,9 @@ fn tag(kind: JobKind) -> &'static str {
     match kind {
         JobKind::Import => "import",
         JobKind::Io => "io",
+        JobKind::Symbols => "symbols",
+        JobKind::Panel => "panel",
+        JobKind::PanelNames => "panel-names",
         JobKind::Template => "template",
         JobKind::Docs => "docs",
         JobKind::Build => "build",
@@ -192,7 +195,7 @@ mod tests {
 
     #[test]
     fn last_lines_keep_whole_lines_with_text() {
-        let long = format!("{} --sheet-cols address=N", "x".repeat(300));
+        let long = format!("{} --force", "x".repeat(300));
         let end = Ended {
             kind: JobKind::Io,
             ok: false,

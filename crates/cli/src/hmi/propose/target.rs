@@ -64,6 +64,19 @@ fn plain_path(path: &str) -> String {
         .join(".")
 }
 
+/// The DB and the variable a tag of `address` names exactly: `(DB20,
+/// STAT0)`. None for an array's element, which is no variable of its own.
+pub(crate) fn exact_variable(
+    layouts: &BTreeMap<u16, Option<join::Layout>>,
+    address: &Address,
+) -> Option<(String, String)> {
+    let Area::DataBlock(db) = &address.area else {
+        return None;
+    };
+    let member = join::exact_member(layouts.get(db)?.as_ref()?, address)?;
+    (!member.positional.contains('[')).then(|| (format!("DB{db}"), plain_path(&member.positional)))
+}
+
 /// What proposal generation reads of one program: its layouts, variables
 /// and the name checks. The program view implements it with the program's
 /// existing rules (`crates/cli/src/project/view/queries.rs`).

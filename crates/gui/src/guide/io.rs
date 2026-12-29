@@ -1,6 +1,7 @@
 //! Step 2: an IO list read into the project file by `sclbench io import`,
 //! and what the guide shows of its report.
 
+use crate::sys::text::plural;
 use std::path::Path;
 
 /// Why a file cannot be taken as it is, before any command runs.
@@ -10,9 +11,9 @@ pub fn refusal(file: &Path) -> Option<&'static str> {
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "xlsx" | "xlsm" | "xls" | "ods" => Some(
-            "Excel files are not read: open it in Excel, Save As CSV (or Text, tab \
-             delimited), then choose that file",
+        "xlsm" | "xls" | "ods" => Some(
+            "This workbook kind is not read: open it in Excel or LibreOffice and save it \
+             as .xlsx (or CSV), then choose that file",
         ),
         _ if !file.is_file() => Some("no such file"),
         _ => None,
@@ -37,7 +38,7 @@ pub fn args(store: &Path, file: &Path, folder: Option<&str>) -> Vec<String> {
 /// What the import reported, for the card.
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Outcome {
-    /// Its last line: rows, format and every count.
+    /// The file, its rows and those left blank: `list.csv: 274 rows, 271 not filled in`.
     pub summary: Option<String>,
     /// Per kind of row, in the order of [`KINDS`], those with any rows.
     pub counts: Vec<(&'static str, usize)>,
@@ -48,9 +49,10 @@ pub struct Outcome {
 }
 
 /// The kinds of rows the import reports, in plain words.
-pub const KINDS: [(&str, &str); 7] = [
+pub const KINDS: [(&str, &str); 8] = [
     ("proposed", "proposed as names"),
     ("already", "named so already"),
+    ("description", "adds a description"),
     ("name-needed", "need a name by hand: the tag cannot be one"),
     ("conflict", "conflicts: the address has another name"),
     ("duplicate", "a second row for one address, left out"),
@@ -65,7 +67,7 @@ pub fn outcome(output: &str) -> Outcome {
     let mut counts = [0usize; KINDS.len()];
     for line in output.lines() {
         if line.contains(" IO rows (") {
-            out.summary = Some(crate::settings::plain_text(line));
+            out.summary = rows_line(line);
             continue;
         }
         let Some((kind, rest)) = line.split_once('\t') else {
@@ -93,28 +95,63 @@ pub fn outcome(output: &str) -> Outcome {
     out
 }
 
+/// The import's last line without its format, columns and zero counts: every
+/// count above zero has a row of its own below it.
+fn rows_line(line: &str) -> Option<String> {
+    let (head, counts) = line.split_once(" IO rows (")?;
+    let (file, rows) = head.rsplit_once(": ")?;
+    let blank = counts
+        .rsplit_once("left blank ")
+        .and_then(|(_, n)| n.split(',').next())
+        .and_then(|n| n.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .map(|n| format!(", {n} not filled in"))
+        .unwrap_or_default();
+    let rows = plural(rows.parse().ok()?, "row");
+    Some(format!("{file}: {rows}{blank}"))
+}
+
+/// The head of a failed import: what happened to the user's file, and for a
+/// table with other columns where the right one comes from.
+pub fn failed_head(output: &str) -> &'static str {
+    match output.contains("expected header: ") {
+        true => {
+            "Not read: the columns are not those of the IO table. \"Save IO table to fill\" \
+             makes one with the right columns; copy your data into it."
+        }
+        false => "The file was not read:",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn excel_is_refused_with_the_way_out() {
+    fn other_excel_kinds_are_refused_and_xlsx_is_taken() {
         let cases = [
-            ("list.xlsx", true),
             ("LIST.XLS", true),
             ("plan.ods", true),
+            ("macro.xlsm", true),
             ("/nonexistent/list.csv", true),
         ];
         for (file, refused) in cases {
             assert_eq!(refusal(Path::new(file)).is_some(), refused, "{file}");
         }
         assert!(
-            refusal(Path::new("a.xlsx"))
+            refusal(Path::new("a.xls"))
                 .unwrap()
-                .contains("Save As CSV")
+                .contains("save it as .xlsx")
         );
         let here = std::env::current_exe().unwrap();
         assert_eq!(refusal(&here), None);
+        let dir = std::env::temp_dir().join(format!("sclbench-gui-io-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let xlsx = dir.join("list.xlsx");
+        std::fs::write(&xlsx, b"x").unwrap();
+        assert_eq!(refusal(&xlsx), None);
+        let _ = std::fs::remove_file(&xlsx);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
@@ -135,12 +172,7 @@ mod tests {
                       list.csv: 5 IO rows (csv UTF-8, address=1,name=2), proposed 2, already 0, \
                       name needed 1, conflicts 1, duplicates 0, skipped 1, truncated 0, blocks left out 0\n";
         let out = outcome(output);
-        assert!(
-            out.summary
-                .as_deref()
-                .unwrap()
-                .starts_with("list.csv: 5 IO rows")
-        );
+        assert_eq!(out.summary.as_deref(), Some("list.csv: 5 rows"));
         assert_eq!(
             out.counts,
             [
@@ -165,21 +197,27 @@ mod tests {
             outcome("io.csv: no header row with an address column"),
             Outcome::default()
         );
-        let cells = "list.csv: 131 IO rows (csv UTF-8, address=1,name=2,comment=4, found from \
-                     the cells (no header row; --sheet-cols address=1,name=2,comment=4 gives \
-                     them)), proposed 123, already 0, name needed 8, left blank 0, conflicts 0, \
-                     duplicates 0, skipped 0, truncated 0, blocks left out 0";
-        let out = outcome(cells);
-        let summary = out.summary.unwrap();
-        assert!(!summary.contains("--"), "{summary}");
-        assert!(
-            summary.contains("columns read from the cells: address=1,name=2,comment=4"),
-            "{summary}"
+        let strict = "list.csv: 274 IO rows (; UTF-8, \
+                      Address;Tag;Type;Description;Device;Sheet;Symbol now;Comment now;Used in), \
+                      proposed 3, already 0, name needed 0, descriptions 0, left blank 271, \
+                      conflicts 0, duplicates 0, skipped 0, truncated 0, blocks left out 0";
+        assert_eq!(
+            outcome(strict).summary.as_deref(),
+            Some("list.csv: 274 rows, 271 not filled in")
         );
         let failed = crate::settings::plain_text(
-            "no column reads as addresses: try --sheet-cols address=1,name=2\n",
+            "row 4: Type: type REAL is 32 bits; address IW 0 is 16 bits\n",
         );
-        assert!(!failed.contains("--sheet-cols"), "{failed}");
-        assert!(failed.contains("address=1,name=2"), "{failed}");
+        assert!(failed.contains("row 4: Type:"), "{failed}");
+    }
+
+    #[test]
+    fn a_table_with_other_columns_is_told_from_other_failures() {
+        let other = "io.csv: row 1: Tag: expected header: Address ; Tag; column 2 is \"Device\"";
+        assert!(failed_head(other).contains("Save IO table to fill"));
+        assert_eq!(
+            failed_head("io.csv: row 4: Type: type REAL is 32 bits"),
+            "The file was not read:"
+        );
     }
 }

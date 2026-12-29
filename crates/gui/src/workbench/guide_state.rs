@@ -101,6 +101,11 @@ pub struct GuideState {
     /// Step 2: where the IO table to fill is written, and the manuals to keep.
     pub template_out: Entity<InputState>,
     pub docs_file: Entity<InputState>,
+    pub symbols_file: Entity<InputState>,
+    pub panel_file: Entity<InputState>,
+    /// The table to fill takes only the addresses no list describes yet.
+    pub template_missing: bool,
+    pub evidence: EvidenceCard,
     /// The documents the project keeps, read from `docs --json`; `None` until then.
     pub docs: Option<Vec<crate::guide::docs::Document>>,
     /// The table last written, for its Open button.
@@ -272,16 +277,20 @@ impl GuideState {
             from_guide: false,
             job: None,
             ended: Vec::new(),
-            template_out: input("where to write the IO table (.csv)", window, cx),
+            template_out: input("where to write the IO table (.xlsx)", window, cx),
             docs_file: input(
                 "manuals and descriptions as text, apart by ; (.txt, .md, .csv ...)",
                 window,
                 cx,
             ),
+            symbols_file: input("path of the symbol table (.sdf, .asc)", window, cx),
+            panel_file: input("path of the panel (.psb, .fwx, .hmi)", window, cx),
+            template_missing: false,
+            evidence: EvidenceCard::default(),
             docs: None,
             template_made: None,
             template_confirm: None,
-            io_file: input("path of the IO list (.csv, .tsv, .txt, .sdf)", window, cx),
+            io_file: input("path of the IO list (.xlsx, .csv)", window, cx),
             build_dir: input("build folder", window, cx),
             report_file: input("report file (.html)", window, cx),
             verify_project: input("compiled STEP 7 project folder", window, cx),
@@ -377,11 +386,42 @@ pub enum Way {
     Agent,
 }
 
+/// What step 2 holds of `sclbench evidence`: the last answer stays on the
+/// card while a newer one is read.
+#[derive(Default)]
+pub struct EvidenceCard {
+    pub last: Option<Result<crate::guide::evidence::Evidence, String>>,
+    /// Counts the changes of the project file; `read_at` is the count the
+    /// last answer was asked at.
+    pub changes: u64,
+    pub read_at: Option<u64>,
+    pub task: Option<Task<()>>,
+}
+
+impl EvidenceCard {
+    /// The project file changed: the next drawing of step 2 reads again.
+    pub fn changed(&mut self) {
+        self.changes += 1;
+    }
+
+    pub fn shown(&self) -> Option<&crate::guide::evidence::Evidence> {
+        self.last.as_ref()?.as_ref().ok()
+    }
+}
+
+/// The two lists `io import` reads, each with a section of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ListKind {
+    Io,
+    Symbols,
+}
+
 /// A field of step 2 whose row runs the card's button on Enter.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step2Row {
     Template,
-    Io,
+    List(ListKind),
+    Panel,
     Docs,
 }
 

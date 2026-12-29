@@ -50,14 +50,56 @@ pub struct Document {
     pub lines: usize,
 }
 
-/// One WinCC flexible panel kept in the project, as `status` counts it.
+/// One WinCC flexible panel or `.hmi` project database kept in the project,
+/// as `status` counts it.
 #[derive(Debug, serde::Serialize)]
 pub struct Panel {
     pub name: String,
     pub bytes: usize,
-    pub device: String,
-    pub connections: usize,
+    /// `hmi-panel` (PDATA.FWX) or `hmi-project` (`.hmi`).
+    pub format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connections: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alarms: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_lists: Option<usize>,
     pub imported_at: String,
+}
+
+impl Panel {
+    /// What the panel line says beside its name; never `?` or `0 connections`
+    /// for a `.hmi` project database whose device and connections are unknown.
+    pub fn detail(&self) -> String {
+        match self.format {
+            "hmi-project" => match (self.tags, self.alarms, self.text_lists) {
+                (Some(tags), Some(alarms), Some(text_lists)) => {
+                    let plural = |n: usize, one: &str, many: &str| match n {
+                        1 => one.to_owned(),
+                        _ => many.to_owned(),
+                    };
+                    format!(
+                        "hmi-project, {tags} {}, {alarms} {}, {text_lists} {}",
+                        plural(tags, "tag", "tags"),
+                        plural(alarms, "alarm", "alarms"),
+                        plural(text_lists, "text list", "text lists"),
+                    )
+                }
+                _ => "hmi-project, unreadable".to_owned(),
+            },
+            "hmi-panel" => match (&self.device, self.connections) {
+                (Some(device), Some(connections)) => {
+                    format!("{device}, {connections} connection(s)")
+                }
+                _ => "hmi-panel, unreadable".to_owned(),
+            },
+            other => other.to_owned(),
+        }
+    }
 }
 
 /// One program as `status` reports it. The variables are counted as the
@@ -222,27 +264,73 @@ pub fn collect(path: &Path) -> Result<StatusReport, Failure> {
         None => Vec::new(),
     };
     let panels = match &store {
-        Some(store) => store
-            .hmi_panels()
-            .map_err(crate::project::display_failure)?
-            .iter()
-            .map(|panel| match sclbench_hmi::parse(&panel.bytes) {
-                Ok(data) => Panel {
-                    name: panel.name.clone(),
-                    bytes: panel.bytes.len(),
-                    device: data.device,
-                    connections: data.connections.len(),
-                    imported_at: panel.imported_at.clone(),
-                },
-                Err(_) => Panel {
-                    name: panel.name.clone(),
-                    bytes: panel.bytes.len(),
-                    device: "?".to_owned(),
-                    connections: 0,
-                    imported_at: panel.imported_at.clone(),
-                },
-            })
-            .collect(),
+        Some(store) => {
+            let mut panels = Vec::new();
+            for original in store
+                .hmi_originals()
+                .map_err(crate::project::display_failure)?
+            {
+                let bytes = store
+                    .hmi_original_bytes(original.id)
+                    .map_err(crate::project::display_failure)?
+                    .unwrap_or_default();
+                let panel = match original.kind {
+                    sclbench_db::OriginalKind::HmiPanel => match sclbench_hmi::parse(&bytes) {
+                        Ok(data) => Panel {
+                            name: original.name.clone(),
+                            bytes: bytes.len(),
+                            format: "hmi-panel",
+                            device: Some(data.device),
+                            connections: Some(data.connections.len()),
+                            tags: None,
+                            alarms: None,
+                            text_lists: None,
+                            imported_at: original.imported_at.clone(),
+                        },
+                        Err(_) => Panel {
+                            name: original.name.clone(),
+                            bytes: bytes.len(),
+                            format: "hmi-panel",
+                            device: None,
+                            connections: None,
+                            tags: None,
+                            alarms: None,
+                            text_lists: None,
+                            imported_at: original.imported_at.clone(),
+                        },
+                    },
+                    sclbench_db::OriginalKind::HmiProject => {
+                        match sclbench_hmi::wincc::parse(&bytes) {
+                            Ok(data) => Panel {
+                                name: original.name.clone(),
+                                bytes: bytes.len(),
+                                format: "hmi-project",
+                                device: None,
+                                connections: None,
+                                tags: Some(data.tags.len()),
+                                alarms: Some(data.alarms.len()),
+                                text_lists: Some(data.text_lists.len()),
+                                imported_at: original.imported_at.clone(),
+                            },
+                            Err(_) => Panel {
+                                name: original.name.clone(),
+                                bytes: bytes.len(),
+                                format: "hmi-project",
+                                device: None,
+                                connections: None,
+                                tags: None,
+                                alarms: None,
+                                text_lists: None,
+                                imported_at: original.imported_at.clone(),
+                            },
+                        }
+                    }
+                    _ => continue,
+                };
+                panels.push(panel);
+            }
+            panels
+        }
         None => Vec::new(),
     };
     let runs = match &store {
@@ -786,7 +874,7 @@ fn print_panels(panels: &[Panel]) -> Result<(), Failure> {
     let shown = panels
         .iter()
         .take(SHOWN)
-        .map(|p| format!("{} ({})", p.name, p.device))
+        .map(|p| format!("{} ({})", p.name, p.detail()))
         .collect::<Vec<_>>();
     let more = panels.len().saturating_sub(shown.len());
     let tail = match more {

@@ -1,91 +1,23 @@
-//! Step 2's two extra cards: the IO table to fill (`io template`) and the
+//! Parts of step 2: the IO table to fill (`io template`) and the
 //! manuals and descriptions kept as documents (`docs add`).
 
 use crate::guide::JobKind;
 use crate::guide::docs::{self, Document, Report};
 use crate::workbench::Workbench;
-use crate::workbench::guide_state::{Step2Row, typed_path};
-use crate::workbench::widgets::{field_row, label_row, muted, section, set};
+use crate::workbench::guide_state::typed_path;
+use crate::workbench::widgets::{field_row, label_row, muted, section};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    input::InputEvent,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use std::path::PathBuf;
 
 impl Workbench {
-    /// Fills the table's default place and reads the documents kept.
-    pub(in crate::workbench) fn init_docs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let place = docs::default_template(&self.project.path);
-        set(
-            &self.guide.template_out,
-            &place.display().to_string(),
-            window,
-            cx,
-        );
-        // a row of step 2 sets the field of its card: the whole row is the
-        // field, so a click beside the box types into it too
-        let rows = [
-            (&self.guide.template_out, Step2Row::Template),
-            (&self.guide.io_file, Step2Row::Io),
-            (&self.guide.docs_file, Step2Row::Docs),
-        ];
-        let mut subscriptions: Vec<Subscription> = rows
-            .into_iter()
-            .map(|(field, row)| {
-                let field = field.clone();
-                cx.subscribe_in(
-                    &field,
-                    window,
-                    move |this, _, event: &InputEvent, window, cx| {
-                        if let InputEvent::PressEnter { .. } = event {
-                            this.run_step2_row(row, window, cx);
-                        }
-                    },
-                )
-            })
-            .collect();
-        // the question about replacing the file belongs to one path; typing
-        // another path must drop it, not leave it about a file no longer named
-        let out = self.guide.template_out.clone();
-        subscriptions.push(cx.observe(&out, |this, field, cx| {
-            let now = typed_path(&field, cx);
-            if this.guide.template_confirm != now {
-                this.guide.template_confirm = None;
-                cx.notify();
-            }
-        }));
-        self.guide.enter = subscriptions;
-        self.read_docs(cx);
-    }
-
-    /// Reads the IO list typed into step 2 (`io import`).
-    pub(in crate::workbench) fn read_io(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = typed_path(&self.guide.io_file, cx) else {
-            return;
-        };
-        // the table's question was about the card left behind
-        self.guide.template_confirm = None;
-        let folder = self.io_program_name(cx);
-        let args = crate::guide::io::args(&self.project.path, &file, folder.as_deref());
-        self.start_job(JobKind::Io, args, window, cx);
-    }
-
-    /// Enter in one of step 2's fields runs what its button runs.
-    fn run_step2_row(&mut self, row: Step2Row, window: &mut Window, cx: &mut Context<Self>) {
-        match row {
-            Step2Row::Template => self.ask_or_write_template(window, cx),
-            Step2Row::Io => self.read_io(window, cx),
-            Step2Row::Docs => self.keep_docs(window, cx),
-        }
-    }
-
     /// The click on the table's button: a file there is asked about first,
     /// the question bound to this very path; a free path is written at once.
-    fn ask_or_write_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_or_write_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(out) = typed_path(&self.guide.template_out, cx) else {
             return;
         };
@@ -116,12 +48,18 @@ impl Workbench {
     ) {
         self.guide.template_confirm = None;
         let folder = self.io_program_name(cx);
-        let args = docs::template_args(&self.project.path, &out, folder.as_deref(), overwrite);
+        let missing = self.guide.template_missing && self.some_io_described();
+        let args = docs::template_args(
+            &self.project.path,
+            &out,
+            folder.as_deref(),
+            docs::Table { overwrite, missing },
+        );
         self.guide.template_made = Some(out);
         self.start_job(JobKind::Template, args, window, cx);
     }
 
-    fn keep_docs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn keep_docs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // a name kept already is replaced by the file given again: the user
         // chose it by giving the file once more
         let typed = self.guide.docs_file.read(cx).value().to_string();
@@ -162,15 +100,22 @@ impl Workbench {
             )
     }
 
+    /// Whether some addresses the code uses are described and some are not.
+    fn some_io_described(&self) -> bool {
+        let shown = self.guide.evidence.shown();
+        shown.is_some_and(|e| (1..e.missing.io_used).contains(&e.missing.io_described))
+    }
+
     pub(super) fn template_form(&self, cx: &mut Context<Self>) -> Div {
         let running = self.guide.job.is_some();
         let typed = typed_path(&self.guide.template_out, cx);
         let over = typed.as_ref().is_some_and(|p| p.exists());
-        let mut form = section("IO table to fill", cx)
+        let mut form = v_flex()
+            .gap_1()
             .child(muted(
-                "One row per input and output address the code uses, with Tag and Description \
-                 empty. Fill those two from your wiring diagrams or the plant, then read the \
-                 file back with \"Read IO list\" below.",
+                "One row per input and output address the code uses, with Tag, Description, \
+                 Device and Sheet empty and Type filled from the width. Fill them from your \
+                 wiring diagrams or the plant, then read the file back below.",
                 cx,
             ))
             .child(field_row(
@@ -201,6 +146,22 @@ impl Workbench {
                     .filter(|p| over && self.guide.template_confirm.as_ref() == Some(*p))
                     .map(|file| self.replace_question(file, cx)),
             );
+        // some described, some not: the rest alone may be asked for
+        if self.some_io_described() {
+            let only = self.guide.template_missing;
+            form = form.child(
+                h_flex().child(
+                    Button::new("guide-template-missing")
+                        .label("Only addresses not described yet")
+                        .small()
+                        .selected(only)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.guide.template_missing = !this.guide.template_missing;
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
         form = form.children(self.running_row(JobKind::Template, cx));
         match self.guide.ended_of(JobKind::Template) {
             Some(end) if end.ok => {
@@ -219,8 +180,7 @@ impl Workbench {
                 )
                 .children(self.open_note(&["guide-template-open"], cx))
                 .child(muted(
-                    "Fill Tag and Description, save as CSV, then choose the file in \"Read an IO \
-                     list\" below.",
+                    "Fill Tag and Description, save the file, then choose it below.",
                     cx,
                 ))
             }
@@ -232,14 +192,13 @@ impl Workbench {
     pub(super) fn docs_form(&self, cx: &mut Context<Self>) -> Div {
         let running = self.guide.job.is_some();
         let typed = !self.guide.docs_file.read(cx).value().trim().is_empty();
-        let mut form = section("Add manuals and descriptions", cx)
+        let mut form = section("Documents", cx)
             .child(muted(
                 "Text only (.txt, .md, .csv ...): they are kept whole in the project file and \
                  read by whoever proposes names. A PDF or Word file is refused: save it as text \
                  first. Several files: apart by ;",
                 cx,
             ))
-            .child(muted(PROJECT_EVIDENCE_HINT, cx))
             .child(field_row(
                 &self.guide.docs_file,
                 [
@@ -309,6 +268,8 @@ impl Workbench {
 #[derive(Clone, Copy)]
 pub enum BrowseFor {
     IoFile,
+    Symbols,
+    Panel,
     Template,
     Docs,
     BuildDir,
@@ -320,6 +281,8 @@ impl Workbench {
     pub fn browse_into(&mut self, what: BrowseFor, window: &mut Window, cx: &mut Context<Self>) {
         let (files, field) = match what {
             BrowseFor::IoFile | BrowseFor::Docs => (true, self.guide.io_file.clone()),
+            BrowseFor::Symbols => (true, self.guide.symbols_file.clone()),
+            BrowseFor::Panel => (true, self.guide.panel_file.clone()),
             BrowseFor::Template => (true, self.guide.template_out.clone()),
             BrowseFor::BuildDir => (false, self.guide.build_dir.clone()),
             BrowseFor::VerifyProject => (false, self.guide.verify_project.clone()),
@@ -396,23 +359,12 @@ fn replace_question(file: &std::path::Path) -> String {
     )
 }
 
-/// Where an HMI panel backup is added: the daemon's evidence page, not this card.
-pub(super) const PROJECT_EVIDENCE_HINT: &str = "HMI panel backups (.psb) are added in s7daemon's quick window: open it and choose E Project evidence. Like the documents here, they are kept in the project file.";
-
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_hmi_hint_names_project_evidence() {
-        let hint = super::PROJECT_EVIDENCE_HINT;
-        assert!(hint.contains("HMI panel backups"), "{hint}");
-        assert!(hint.contains("E Project evidence"), "{hint}");
-        assert!(hint.contains("project file"), "{hint}");
-    }
-
-    #[test]
     fn the_question_names_the_file_and_the_loss() {
-        let text = super::replace_question(std::path::Path::new("/w/Plant-io.csv"));
-        assert!(text.starts_with("Replace /w/Plant-io.csv?"), "{text}");
+        let text = super::replace_question(std::path::Path::new("/w/Plant-io.xlsx"));
+        assert!(text.starts_with("Replace /w/Plant-io.xlsx?"), "{text}");
         assert!(text.contains("Tag and Description"), "{text}");
     }
 }

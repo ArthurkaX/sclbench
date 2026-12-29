@@ -48,6 +48,9 @@ pub struct Facts {
     pub io_lists: usize,
     /// Manuals and descriptions kept as documents.
     pub documents: usize,
+    /// Panels' backups and projects.
+    pub panels: usize,
+    pub offline_projects: usize,
     pub names: Option<Names>,
     pub reconstruction: Reconstruction,
     /// A naming run of the Workbench's panel is going.
@@ -121,7 +124,7 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
         .map(|&id| {
             let (standing, detail) = match id {
                 StepId::Project => project(facts),
-                StepId::Symbols => symbols(facts),
+                StepId::Evidence => evidence(facts),
                 StepId::Reconstruction => reconstruction(facts),
                 StepId::Names => names(facts),
                 StepId::Review => review(facts),
@@ -149,37 +152,47 @@ fn project(f: &Facts) -> (Standing, String) {
     }
 }
 
-fn symbols(f: &Facts) -> (Standing, String) {
-    if f.job == Some(JobKind::Io) {
-        return (Standing::Running, "reading the IO list".into());
-    }
-    if f.job == Some(JobKind::Docs) {
-        return (Standing::Running, "keeping the documents".into());
+fn evidence(f: &Facts) -> (Standing, String) {
+    let doing = match f.job {
+        Some(JobKind::Io) => Some("reading the IO list"),
+        Some(JobKind::Symbols) => Some("reading the symbol table"),
+        Some(JobKind::Docs) => Some("keeping the documents"),
+        Some(JobKind::Panel) => Some("keeping the panel"),
+        Some(JobKind::PanelNames) => Some("proposing names from the panel"),
+        _ => None,
+    };
+    if let Some(doing) = doing {
+        return (Standing::Running, doing.into());
     }
     if !f.project_file {
         return (Standing::Blocked, NEEDS_FILE.into());
     }
     match f.symbols {
         None => (Standing::Running, "reading the project file".into()),
-        Some(symbols) if symbols > 0 || f.io_lists > 0 || f.documents > 0 => {
+        Some(symbols) => {
+            let given: Vec<String> = [
+                (f.offline_projects, "offline project"),
+                (f.panels, "panel"),
+                (f.io_lists, "IO list"),
+                (f.documents, "document"),
+            ]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| plural(n, what))
+            .collect();
+            if symbols == 0 && given.is_empty() {
+                return (
+                    Standing::NeedsYou,
+                    "optional: no symbol table; an IO list or a panel helps the names".into(),
+                );
+            }
             let table = match symbols {
                 0 => "no symbol table".to_owned(),
                 n => plural(n, "named symbol"),
             };
-            let lists = match f.io_lists {
-                0 => String::new(),
-                n => format!(", {}", plural(n, "IO list")),
-            };
-            let docs = match f.documents {
-                0 => String::new(),
-                n => format!(", {}", plural(n, "document")),
-            };
-            (Standing::Done, format!("{table}{lists}{docs}"))
+            let all: Vec<String> = std::iter::once(table).chain(given).collect();
+            (Standing::Done, all.join(", "))
         }
-        Some(_) => (
-            Standing::NeedsYou,
-            "optional: no symbol table; an IO list helps the names".into(),
-        ),
     }
 }
 
@@ -529,6 +542,12 @@ mod tests {
         assert_eq!(
             super::steps(&docs)[1].detail,
             "no symbol table, 2 documents"
+        );
+        docs.panels = 1;
+        docs.offline_projects = 1;
+        assert_eq!(
+            super::steps(&docs)[1].detail,
+            "no symbol table, 1 offline project, 1 panel, 2 documents"
         );
         docs.job = Some(JobKind::Docs);
         assert_eq!(super::steps(&docs)[1].standing, Running);

@@ -83,14 +83,13 @@ pub(super) fn build(path: &Path) -> Result<Files, Failure> {
         panel_index.push(index::Panel {
             file: panel.file.clone(),
             name: panel.name.clone(),
+            format: panel.format,
             lines: panel.lines,
             addresses: panel.joins.iter().map(|j| j.groups.len()).sum(),
         });
     }
-    files.insert(
-        "INDEX.md".to_owned(),
-        index::index_md(path, &reports, &view.refused, &documents, &panel_index),
-    );
+    let index_text = index::index_md(path, &reports, &view.refused, &documents, &panel_index);
+    files.insert("INDEX.md".to_owned(), index_text);
     Ok(files)
 }
 

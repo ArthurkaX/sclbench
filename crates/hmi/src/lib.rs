@@ -1,6 +1,7 @@
-//! WinCC flexible runtime project files (`PDATA.FWX`): the compiled panel
-//! project that names the same S7 addresses as a CPU upload (alarm texts,
-//! screen captions, tags) as naming evidence, never truth.
+//! WinCC flexible panel evidence: compiled runtime project files (`PDATA.FWX`)
+//! and tags, alarms, texts, text lists and languages read from `.hmi` project
+//! databases, naming the same S7 addresses as
+//! a CPU upload as evidence, never truth.
 //!
 //! The crate takes `&[u8]` and returns typed data; it knows nothing of
 //! `.sclb`, STEP 7 projects, the command line or file paths, and depends on
@@ -11,9 +12,9 @@ mod address;
 mod alarms;
 mod connections;
 mod container;
-mod error;
 mod lzss;
 mod operation;
+pub mod project_db;
 pub mod psb;
 mod record;
 mod screens;
@@ -29,10 +30,56 @@ use tests::testfile;
 use operation::{events, limits, pictures, recipes, system_areas};
 
 pub use address::{Address, Area, DataType, InternalType, TagAddress, TagType};
+
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    InvalidMagic {
+        found: [u8; 4],
+    },
+    Truncated {
+        what: &'static str,
+        needed: usize,
+        available: usize,
+    },
+    BadSectionTable {
+        reason: &'static str,
+    },
+    BadStringStore {
+        reason: &'static str,
+    },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidMagic { found } => write!(
+                f,
+                "not a WinCC flexible PDATA.FWX file (expected magic ef be 0c 00, found {found:02x?}); a WinCC flexible .hmi project database is not a PDATA.FWX (only compiled .fwx files are read directly; supported OP277 ProSave .psb backups are extracted first)"
+            ),
+            Self::Truncated {
+                what,
+                needed,
+                available,
+            } => write!(
+                f,
+                "truncated WinCC flexible PDATA.FWX file while reading {what}: needs {needed} bytes, has {available}"
+            ),
+            Self::BadSectionTable { reason } => {
+                write!(f, "corrupt PDATA.FWX section table: {reason}")
+            }
+            Self::BadStringStore { reason } => {
+                write!(f, "corrupt PDATA.FWX string store: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 pub use alarms::{Alarm, AlarmText, AreaPointer, AreaPointerKind};
 pub use connections::{ConnectionS7, DeviceS7};
 pub use container::{Container, MAGIC, Section};
-pub use error::Error;
 pub use lzss::LzssError;
 pub use operation::events::{
     Action, Events, KeyBinding, KeyEdge, RecipeDirection, ScreenEvents, op277_key_name,
@@ -41,12 +88,13 @@ pub use operation::limits::{DynamicLink, Limit};
 pub use operation::pictures::Picture;
 pub use operation::recipes::Recipe;
 pub use operation::system_areas::SystemAreaPointer;
+pub use project_db::{mdf, wincc};
 pub use record::SkippedRecord;
 pub use screens::{
     BindingVia, CaptionText, Rect, Screen, Widget, WidgetDataType, WidgetKind, WidgetTag,
     assign_nearby_labels, nearby_label,
 };
-pub use strings::{StringStore, lcid_name};
+pub use strings::{StringStore, lcid_from_name, lcid_name};
 pub use tags::{DataLink, LinearScale, Tag};
 pub use text_lists::{
     ImageList, ImageListEntry, Symb, SymbPayload, TextList, TextListEntry, TextListText,

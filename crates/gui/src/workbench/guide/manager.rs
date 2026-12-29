@@ -1,5 +1,5 @@
-//! Step 1 and SIMATIC Manager: what the card says of a project taken from the Manager, the
-//! offline project offered from it, and "The project changed since the project file was made"
+//! The Guide and SIMATIC Manager: what step 1 says of a project taken from the Manager, the
+//! offline project step 2 offers from it, and "The project changed since the project file was made"
 //! while the folder the project file was made from is open there (compared in `refresh`).
 
 use crate::guide::ShellRequest;
@@ -110,12 +110,16 @@ impl Workbench {
             })
     }
 
-    /// Step 1's "Offline project (optional)": the one kept, or how to add one.
-    pub(super) fn offline_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+    /// Step 2's "PLC projects": the one kept, or how to add one.
+    pub(super) fn offline_section(
+        &self,
+        names_from: Vec<Div>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let Reading::Ready(report) = &self.summary.reading else {
             return None;
         };
-        let section = section("Offline project (optional)", cx);
+        let section = section("PLC projects", cx).children(names_from);
         if let Some(kept) = (report.originals.iter()).find(|o| o.kind == OriginalKind::Step7Offline)
         {
             return Some(section.child(muted(

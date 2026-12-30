@@ -704,3 +704,573 @@ fn alarm_bits_on_a_bool_or_another_width_are_not_understood() {
         }
     }
 }
+
+fn layout_tables() -> Vec<UserTable> {
+    use crate::mdf::testdb::{Col, TestVal::*};
+    let mut db = tables();
+    let b = &mut db[2];
+    b.columns.push(Col::fixed("DeviceNumber", 56, 4, 42, 12));
+    for (i, name, parent, device) in [
+        (30, "First", 0, 1),
+        (31, "Other", 0, 2),
+        (32, "Duplicate", 0, 1),
+        (33, "Strip", 0, 2),
+        (34, "Template", 0, 2),
+        (35, "Internal", 0, 2),
+        (36, "Label", 30, 1),
+        (37, "Switch", 30, 1),
+        (38, "Nested", 36, 1),
+        (39, "Unusual", 31, 2),
+        (40, "Input", 31, 2),
+        (41, "Choice", 31, 2),
+    ] {
+        b.rows.push(vec![
+            Guid(id(i)),
+            Text(name.into()),
+            Bool(false),
+            Bool(false),
+            Bool(false),
+            Guid(id(parent)),
+            Int(device),
+        ]);
+    }
+    db.push(
+        UserTable::new(
+            "HmiScreenTable",
+            960,
+            5060,
+            860,
+            vec![
+                Col::fixed("Id", 36, 16, 4, 1),
+                Col::fixed("Number", 56, 4, 20, 2),
+                Col::var("ScreenDeviceType", 1, 3),
+            ],
+        )
+        .with_rows(
+            [1, 1, 1, 0, -1, -1]
+                .into_iter()
+                .enumerate()
+                .map(|(i, n)| vec![Guid(id(30 + i as u8)), Int(n), Text("Panel".into())])
+                .collect(),
+        ),
+    );
+    let mut cols = vec![Col::fixed("Id", 36, 16, 4, 1), Col::var("HmiSubType", 1, 2)];
+    for (i, k) in ["Layer", "LocationX", "LocationY", "SizeX", "SizeY"]
+        .into_iter()
+        .enumerate()
+    {
+        cols.push(Col::fixed(k, 56, 4, 20 + i * 4, 3 + i));
+    }
+    db.push(
+        UserTable::new("HmiScreenItemTable", 961, 5061, 861, cols).with_rows(
+            [
+                "TextField",
+                "Button",
+                "TextField",
+                "Shape",
+                "IOField",
+                "SymbolicIOField",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| {
+                vec![
+                    Guid(id(36 + i as u8)),
+                    Text(t.into()),
+                    Int(2),
+                    Int(-1),
+                    Int(5),
+                    Int(60),
+                    Int(20),
+                ]
+            })
+            .collect(),
+        ),
+    );
+    db
+}
+
+#[test]
+fn layout_preserves_overlap_and_scopes_duplicates() {
+    for version in [611, 782] {
+        let data = parse(&build(&layout_tables(), version)).unwrap();
+        assert_eq!(data.screens.len(), 5, "{:?}", data.screen_issues);
+        assert_eq!(
+            data.screens.iter().filter(|s| s.duplicate_number).count(),
+            2
+        );
+        assert_eq!(data.screens[2].kind, ScreenKind::Template);
+        assert_eq!(data.screens[3].kind, ScreenKind::Overview);
+        assert!(!data.screens[4].duplicate_number);
+        assert_eq!(data.screens[4].widgets[1].kind, WidgetKind::SymbolicIOField);
+        let w = &data.screens[0].widgets;
+        assert_eq!(w.len(), 2);
+        assert_eq!((w[0].x, w[0].y), (-1, 5));
+        assert_eq!((w[0].width, w[0].height), (60, 20));
+        assert_eq!(w[1].layer, 2);
+        assert_eq!(data.screen_issues["nested screen item"], 1);
+        assert_eq!(data.screen_issues["unsupported screen item \"Shape\""], 1);
+        assert_eq!(data.screen_issues["unsupported internal screen number"], 1);
+    }
+}
+
+#[test]
+fn missing_layout_column_preserves_screens_and_tags() {
+    let mut tables = layout_tables();
+    tables.last_mut().unwrap().columns[2].name = "Other";
+    let data = parse(&build(&tables, 611)).unwrap();
+    assert_eq!(data.tags.len(), 5);
+    assert_eq!(data.screens.len(), 5);
+    assert!(
+        data.screen_issues
+            .keys()
+            .any(|k| k.contains("HmiScreenItemTable.Layer"))
+    );
+}
+
+#[test]
+fn project_table_access_is_limited_to_evidence() {
+    mdf::TABLE_READS.with_borrow_mut(Vec::clear);
+    parse(&build(&layout_tables(), 782)).unwrap();
+    parse(&build(&tables_with_alarms_and_text_lists(), 611)).unwrap();
+    parse(&build(&limit_tables(), 782)).unwrap();
+    mdf::TABLE_READS.with_borrow(|names| {
+        assert!(names.iter().any(|n| n == "HmiConstValueTable"));
+        assert!(names.iter().any(|n| n == "HmiDynamicTable"));
+        assert!(names.iter().any(|n| n == "HmiScreenItemTable"));
+        for name in names {
+            assert!(
+                matches!(
+                    name.as_str(),
+                    "HmiBasicTable"
+                        | "HmiAddressTable"
+                        | "HmiTagTable"
+                        | "HmiDataTypeTable"
+                        | "HmiScreenTable"
+                        | "HmiScreenItemTable"
+                        | "HmiConstValueTable"
+                        | "HmiDynamicTable"
+                        | "HmiAnalogMessageTable"
+                        | "HmiBitMessageTable"
+                        | "HmiMessageClassTable"
+                        | "HmiProjectLanguageTable"
+                        | "HmiSystemMessageTable"
+                        | "HmiTextImageRangeTable"
+                        | "HmiTextListTable"
+                        | "HmiTextTable"
+                        | "S7HmiAlarmSMsgTable"
+                ),
+                "{name}"
+            );
+        }
+    });
+}
+
+fn limit_tables() -> Vec<UserTable> {
+    use crate::mdf::testdb::{Col, TestVal::*};
+    let mut db = tables();
+    let tags = &mut db[0];
+    tags.columns.extend([
+        Col::fixed("LimitLowId", 36, 16, 76, 8).with_colid(11),
+        Col::fixed("LimitLowType", 56, 4, 92, 9).with_colid(12),
+        Col::fixed("LimitHighId", 36, 16, 96, 10).with_colid(13),
+        Col::fixed("LimitHighType", 56, 4, 112, 11).with_colid(14),
+    ]);
+    let kind = Int(-535359107);
+    tags.rows[0].extend([Guid(id(100)), kind.clone(), Guid(id(101)), kind.clone()]);
+    tags.rows[1].extend([Null, Null, Guid(id(101)), Int(77)]);
+    tags.rows[2].extend([Guid(id(99)), kind, Null, Null]);
+    db.push(
+        UserTable::new(
+            "HmiConstValueTable",
+            965,
+            5065,
+            865,
+            vec![
+                Col::fixed("Id", 36, 16, 4, 1),
+                Col::var("InternalValue", 1, 2),
+            ],
+        )
+        .with_rows(vec![
+            vec![Guid(id(100)), Text("-2.5".into())],
+            vec![Guid(id(101)), Text("8".into())],
+        ]),
+    );
+    db
+}
+
+#[test]
+fn constant_ranges_keep_missing_and_unsupported_bounds_distinct() {
+    let db = limit_tables();
+    for version in [611, 782] {
+        let data = parse(&build(&db, version)).unwrap();
+        assert_eq!(data.limits.len(), 3);
+        assert_eq!(data.limits[0].low, Some(Field::Understood("-2.5".into())));
+        assert_eq!(data.limits[0].high, Some(Field::Understood("8".into())));
+        assert_eq!(data.limits[1].low, None);
+        assert!(
+            data.limits[1]
+                .high
+                .as_ref()
+                .unwrap()
+                .reason()
+                .unwrap()
+                .contains("77")
+        );
+        assert!(
+            data.limits[2]
+                .low
+                .as_ref()
+                .unwrap()
+                .reason()
+                .unwrap()
+                .contains("not found")
+        );
+        assert!(data.limit_issues.is_empty());
+    }
+}
+
+#[test]
+fn tag_referenced_limit_bounds_are_said_so_not_dropped() {
+    let mut db = limit_tables();
+    let tags = &mut db[0];
+    tags.rows[1][9] = TestVal::Guid(id(100));
+    tags.rows[1][10] = TestVal::Int(1179361025);
+    for version in [611, 782] {
+        let data = parse(&build(&db, version)).unwrap();
+        assert_eq!(
+            data.limits[1].high.as_ref().unwrap().reason(),
+            Some("tag reference Pump_Run")
+        );
+        assert!(data.limit_issues.is_empty());
+    }
+}
+
+#[test]
+fn limit_tag_reference_does_not_expose_non_tag_basic_name() {
+    let mut db = limit_tables();
+    // Add an active non-tag HmiBasicTable row with a distinct marker name.
+    let mut row = db[2].rows[0].clone();
+    row[0] = TestVal::Guid(id(250));
+    row[1] = TestVal::Text("PRIVATE_MARKER".into());
+    db[2].rows.push(row);
+    db[0].rows[1][9] = TestVal::Guid(id(250));
+    db[0].rows[1][10] = TestVal::Int(1179361025);
+    let data = parse(&build(&db, 611)).unwrap();
+    let reason = data.limits[1].high.as_ref().unwrap().reason().unwrap();
+    assert!(!reason.contains("PRIVATE_MARKER"), "{reason}");
+    assert_eq!(reason, "tag reference not found among active tags");
+}
+
+fn prop_stream(props: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut b = vec![0; 16];
+    b.extend(b"\x05Start\x05");
+    b.extend((props.len() as u32).to_le_bytes());
+    for (name, bytes) in props {
+        b.extend([14, name.len() as u8]);
+        b.extend(name.as_bytes());
+        b.extend(*bytes);
+    }
+    let end = b.len() as u32;
+    b[..4].copy_from_slice(&end.to_le_bytes());
+    b.extend(b"\x08TypeInfo");
+    b
+}
+
+fn pv_trigger_blob(prop_name: &str, tag_id: [u8; 16]) -> Vec<u8> {
+    let mut pp = vec![0x12, 1, 0, 0, 0, 14, prop_name.len() as u8];
+    pp.extend(prop_name.as_bytes());
+    let mut trigger = vec![18, 1, 0, 0, 0, 255, 6, 0x72, 0x1c, 0x57, 0xa4];
+    trigger.extend([1; 16]);
+    trigger.extend([1, 0x9f, 0x4b, 0x46]);
+    trigger.extend(tag_id);
+    trigger.extend([0; 16]);
+    prop_stream(&[
+        ("ParentProperties", &pp),
+        ("DynamicState", b"\x0e\x07Enabled"),
+        ("Triggers", &trigger),
+    ])
+}
+
+#[test]
+fn group_direct_child_keeps_group_name_and_deeper_child_is_reported() {
+    use crate::mdf::testdb::TestVal::*;
+    let mut tables = layout_tables();
+    let basic = &mut tables[2];
+    for (i, name, parent, device) in [
+        (50, "PanelGroup", 30, 1),
+        (51, "GroupLabel", 50, 1),
+        (52, "TooDeep", 51, 1),
+    ] {
+        basic.rows.push(vec![
+            Guid(id(i)),
+            Text(name.into()),
+            Bool(false),
+            Bool(false),
+            Bool(false),
+            Guid(id(parent)),
+            Int(device),
+        ]);
+    }
+    let items = tables
+        .iter_mut()
+        .find(|t| t.name == "HmiScreenItemTable")
+        .unwrap();
+    for (i, kind, x, y) in [
+        (50, "Group", 10, 20),
+        (51, "TextField", 45, 60),
+        (52, "TextField", 50, 65),
+    ] {
+        items.rows.push(vec![
+            Guid(id(i)),
+            Text(kind.into()),
+            Int(1),
+            Int(x),
+            Int(y),
+            Int(30),
+            Int(15),
+        ]);
+    }
+    let data = parse(&build(&tables, 782)).unwrap();
+    let child = data.screens[0]
+        .widgets
+        .iter()
+        .find(|w| w.name == "GroupLabel")
+        .expect("direct group child read");
+    assert_eq!(child.group.as_deref(), Some("PanelGroup"));
+    assert_eq!((child.x, child.y), (45, 60));
+    assert!(data.screens[0].widgets.iter().all(|w| w.name != "TooDeep"));
+    // Existing nested TextField (38 inside 36) + TooDeep (52 inside 51) = 2.
+    assert_eq!(data.screen_issues["nested screen item"], 2);
+}
+
+#[test]
+fn bindings_ignore_non_field_items_but_flag_duplicate_process_value() {
+    use crate::mdf::testdb::{Col, TestVal::*};
+    let mut tables = layout_tables();
+    let basic = &mut tables[2];
+    for (i, name, parent, device) in [
+        (60, "MyBar", 30, 1),
+        (61, "BarMax", 60, 1),
+        (62, "BarPv", 60, 1),
+        (63, "DupIo1", 40, 2),
+        (64, "DupIo2", 40, 2),
+    ] {
+        basic.rows.push(vec![
+            Guid(id(i)),
+            Text(name.into()),
+            Bool(false),
+            Bool(false),
+            Bool(false),
+            Guid(id(parent)),
+            Int(device),
+        ]);
+    }
+    let items = tables
+        .iter_mut()
+        .find(|t| t.name == "HmiScreenItemTable")
+        .unwrap();
+    items.rows.push(vec![
+        Guid(id(60)),
+        Text("Bar".into()),
+        Int(0),
+        Int(0),
+        Int(0),
+        Int(50),
+        Int(10),
+    ]);
+    tables.push(
+        UserTable::new(
+            "HmiDynamicTable",
+            962,
+            5062,
+            862,
+            vec![
+                Col::fixed("Id", 36, 16, 4, 1),
+                Col::fixed("DynamicType", 56, 4, 20, 2),
+                Col {
+                    xtype: 165,
+                    ..Col::var("ByteBlob", 1, 3)
+                },
+            ],
+        )
+        .with_rows(vec![
+            vec![
+                Guid(id(61)),
+                Int(4),
+                Bytes(pv_trigger_blob("MaximumValue", id(1))),
+            ],
+            vec![
+                Guid(id(62)),
+                Int(4),
+                Bytes(pv_trigger_blob("ProcessValue", id(1))),
+            ],
+            vec![
+                Guid(id(63)),
+                Int(4),
+                Bytes(pv_trigger_blob("ProcessValue", id(1))),
+            ],
+            vec![
+                Guid(id(64)),
+                Int(4),
+                Bytes(pv_trigger_blob("ProcessValue", id(2))),
+            ],
+        ]),
+    );
+    let data = parse(&build(&tables, 782)).unwrap();
+    assert_eq!(data.screen_issues["multiple tag bindings on one item"], 1);
+    assert_eq!(data.screen_issues["unsupported screen item \"Bar\""], 1);
+}
+
+#[test]
+fn full_text_resolution_requires_matching_culture_and_reports_cut_text() {
+    use crate::mdf::testdb::{Col, TestVal::*};
+    fn encode_varint(mut n: usize, out: &mut Vec<u8>) {
+        loop {
+            let mut b = (n & 0x7f) as u8;
+            n >>= 7;
+            if n != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if n == 0 {
+                break;
+            }
+        }
+    }
+    fn hash_blob(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut out = vec![0u8; 16];
+        out.extend_from_slice(b"\x05Start\x11");
+        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for (k, v) in entries {
+            out.push(0x0e);
+            encode_varint(k.len(), &mut out);
+            out.extend_from_slice(k.as_bytes());
+            out.push(0x0e);
+            encode_varint(v.len(), &mut out);
+            out.extend_from_slice(v.as_bytes());
+        }
+        let end = out.len() as u32;
+        out[..4].copy_from_slice(&end.to_le_bytes());
+        out.extend_from_slice(b"\x08TypeInfo\0\0\0\0");
+        out
+    }
+
+    let prefix = "X".repeat(100);
+    let full = format!("{prefix} REST");
+    let wrapped = format!("<text>{full}</text>");
+    let other_wrapped = format!("<text>{prefix} OTHER</text>");
+
+    let mut tables = tables();
+    let basic = &mut tables[2];
+    for (i, name, parent) in [
+        (70, "de-DE", 0),
+        (71, "Match", 0),
+        (72, "NoBlob", 0),
+        (73, "BadBlob", 0),
+        (74, "WrongCulture", 0),
+        (75, "List", 0),
+        (76, "R0", 75),
+        (77, "R1", 75),
+        (78, "R2", 75),
+        (79, "R3", 75),
+    ] {
+        basic.rows.push(vec![
+            Guid(id(i)),
+            Text(name.into()),
+            Bool(false),
+            Bool(false),
+            Bool(false),
+            Guid(id(parent)),
+        ]);
+    }
+    tables.push(
+        UserTable::new(
+            "HmiProjectLanguageTable",
+            970,
+            5070,
+            870,
+            vec![
+                Col::fixed("Id", 36, 16, 4, 1),
+                Col::fixed("LanguageNumber", 56, 4, 20, 2),
+            ],
+        )
+        .with_rows(vec![vec![Guid(id(70)), Int(0)]]),
+    );
+    tables.push(
+        UserTable::new(
+            "HmiTextTable",
+            971,
+            5071,
+            871,
+            vec![
+                Col::fixed("Id", 36, 16, 4, 1),
+                Col::var("Language0", 1, 2),
+                Col {
+                    xtype: 165,
+                    ..Col::var("TextHashtable", 2, 3)
+                },
+            ],
+        )
+        .with_rows(vec![
+            vec![
+                Guid(id(71)),
+                Text(prefix.clone()),
+                Bytes(hash_blob(&[("de-DE", &wrapped)])),
+            ],
+            vec![Guid(id(72)), Text(prefix.clone()), Null],
+            vec![Guid(id(73)), Text(prefix.clone()), Bytes(b"bad".to_vec())],
+            vec![
+                Guid(id(74)),
+                Text(prefix.clone()),
+                Bytes(hash_blob(&[("en-US", &other_wrapped)])),
+            ],
+        ]),
+    );
+    tables.push(
+        UserTable::new(
+            "HmiTextListTable",
+            972,
+            5072,
+            872,
+            vec![Col::fixed("Id", 36, 16, 4, 1)],
+        )
+        .with_rows(vec![vec![Guid(id(75))]]),
+    );
+    tables.push(
+        UserTable::new(
+            "HmiTextImageRangeTable",
+            973,
+            5073,
+            873,
+            vec![
+                Col::fixed("Id", 36, 16, 4, 1),
+                Col::fixed("ParentId", 36, 16, 20, 2),
+                Col::fixed("RangeFrom", 56, 4, 36, 3),
+                Col::fixed("RangeTo", 56, 4, 40, 4),
+                Col::fixed("EntryHandleId", 36, 16, 44, 5),
+            ],
+        )
+        .with_rows(
+            [(76, 0, 71), (77, 1, 72), (78, 2, 73), (79, 3, 74)]
+                .into_iter()
+                .map(|(rid, v, tid)| {
+                    vec![Guid(id(rid)), Guid(id(75)), Int(v), Int(v), Guid(id(tid))]
+                })
+                .collect(),
+        ),
+    );
+    let data = parse(&build(&tables, 782)).unwrap();
+    let entries = &data.text_lists[0].entries;
+    assert_eq!(entries[0].texts[0].text, full);
+    assert_eq!(entries[0].reason, None);
+    for (idx, needle) in [
+        (1, "missing TextHashtable"),
+        (2, "cut at 100 characters"),
+        (3, "no de-DE entry"),
+    ] {
+        assert_eq!(entries[idx].texts[0].text, prefix);
+        let reason = entries[idx].reason.as_deref().unwrap_or("");
+        assert!(reason.contains(needle), "entry {idx}: {reason}");
+    }
+}

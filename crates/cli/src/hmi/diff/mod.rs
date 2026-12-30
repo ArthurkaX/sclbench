@@ -7,17 +7,172 @@ mod model;
 mod tests;
 
 use crate::exit::Failure;
-use compare::{AlarmTextDiff, EntryDiff, FieldPair, ListSummary, Report, TextRow};
-use std::path::Path;
+pub use compare::{
+    AlarmDiff, AlarmFieldDiff, AlarmRow, AlarmTextDiff, Alike, ConnectionDiff, ConnectionDiffRow,
+    ConnectionRow, EntryDiff, EventDiff, EventRow, FieldPair, FileSummary, LanguageDiff,
+    LanguageRow, LimitDiff, LimitFieldDiff, LimitRow, ListDifferRow, ListSummary, NotCompared,
+    NotUnderstoodRow, ProbablyRow, RecipeDiff, RecipeFieldDiff, RecipeRow, RenamedRow, Report,
+    SameListRow, ScreenDiff, ScreenFieldDiff, ScreenRow, TagDiff, TagRow, TextListDiff, TextRow,
+};
+pub use model::ConnectionDetails;
+use std::path::{Path, PathBuf};
+
+/// Where one side of a comparison comes from: a file on disk, or a panel or
+/// project database kept whole in a `.sclb`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PanelSource {
+    Path(PathBuf),
+    Kept { store: PathBuf, name: String },
+}
+
+impl PanelSource {
+    pub fn path(path: impl Into<PathBuf>) -> Self {
+        Self::Path(path.into())
+    }
+
+    pub fn kept(store: impl Into<PathBuf>, name: impl Into<String>) -> Self {
+        Self::Kept {
+            store: store.into(),
+            name: name.into(),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::Path(path) => path.display().to_string(),
+            Self::Kept { store, name } => {
+                format!("{name} (kept in {})", store.display())
+            }
+        }
+    }
+}
+
+/// The HMI panels and project databases kept in `store`, by name.
+pub fn kept_panels(store: &Path) -> Result<Vec<String>, Failure> {
+    if !super::is_store(store) {
+        return Err(Failure::input(format!(
+            "{}: comparison from a project needs a .sclb",
+            store.display()
+        )));
+    }
+    let db =
+        sclbench_db::Store::open_read_only(store).map_err(|e| Failure::input(e.to_string()))?;
+    let mut names: Vec<String> = db
+        .hmi_originals()
+        .map_err(|e| Failure::input(e.to_string()))?
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+fn read_source(source: &PanelSource) -> Result<(String, super::extract::Input), Failure> {
+    match source {
+        PanelSource::Path(path) => Ok((
+            path.display().to_string(),
+            super::extract::read_input(path)?,
+        )),
+        PanelSource::Kept { store, name } => {
+            let db = sclbench_db::Store::open_read_only(store)
+                .map_err(|e| Failure::input(format!("{}: {e}", store.display())))?;
+            let originals = db
+                .hmi_originals()
+                .map_err(|e| Failure::input(e.to_string()))?;
+            let kept = originals
+                .iter()
+                .find(|row| &row.name == name)
+                .ok_or_else(|| {
+                    let names: Vec<&str> = originals.iter().map(|row| row.name.as_str()).collect();
+                    let list = match names.is_empty() {
+                        true => "no panels kept".to_owned(),
+                        false => format!("kept: {}", names.join(", ")),
+                    };
+                    Failure::input(format!(
+                        "{}: no kept panel named {name} ({list})",
+                        store.display()
+                    ))
+                })?;
+            let bytes = db
+                .hmi_original_bytes(kept.id)
+                .map_err(|e| Failure::input(e.to_string()))?
+                .ok_or_else(|| {
+                    Failure::input(format!(
+                        "{}: kept original {name} is missing its bytes",
+                        store.display()
+                    ))
+                })?;
+            let label = format!("{name} (kept in {})", store.display());
+            let input = super::extract::read_input_bytes(Path::new(name), bytes)?;
+            Ok((label, input))
+        }
+    }
+}
+
+/// Which side of a comparison could not be read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompareSide {
+    A,
+    B,
+}
+
+impl CompareSide {
+    pub fn letter(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+        }
+    }
+}
+
+/// A comparison stopped because one side could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompareError {
+    pub side: CompareSide,
+    pub message: String,
+}
+
+impl CompareError {
+    pub fn message(&self) -> String {
+        self.message.clone()
+    }
+}
+
+impl std::fmt::Display for CompareError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CompareError {}
+
+/// Compares two panel files or `.hmi` project databases, read only.
+pub fn compare_paths(a: &Path, b: &Path) -> Result<Report, Failure> {
+    compare_sources(&PanelSource::path(a), &PanelSource::path(b))
+        .map_err(|error| Failure::input(error.message))
+}
+
+/// Compares two sources, each a file on disk or a kept panel read straight
+/// from its `.sclb` (no temporary file). A read error names the side that
+/// could not be read.
+pub fn compare_sources(a: &PanelSource, b: &PanelSource) -> Result<Report, CompareError> {
+    let (label_a, input_a) = read_source(a).map_err(|failure| CompareError {
+        side: CompareSide::A,
+        message: failure.message(),
+    })?;
+    let (label_b, input_b) = read_source(b).map_err(|failure| CompareError {
+        side: CompareSide::B,
+        message: failure.message(),
+    })?;
+    let model_a = model::from_input(&label_a, input_a);
+    let model_b = model::from_input(&label_b, input_b);
+    Ok(compare::compare(&model_a, &model_b))
+}
 
 const ROW_LIMIT: usize = 20;
 
 pub fn run(a: &Path, b: &Path, json: bool, all: bool) -> Result<(), Failure> {
-    let input_a = super::extract::read_input(a)?;
-    let input_b = super::extract::read_input(b)?;
-    let model_a = model::from_input(&a.display().to_string(), input_a);
-    let model_b = model::from_input(&b.display().to_string(), input_b);
-    let report = compare::compare(&model_a, &model_b);
+    let report = compare_paths(a, b)?;
     if json {
         let text = serde_json::to_string_pretty(&report)
             .map_err(|error| Failure::input(format!("cannot write JSON: {error}")))?;
@@ -281,8 +436,17 @@ pub fn text(report: &Report, all: bool) -> String {
     out.push('\n');
 
     let lists = &report.text_lists;
+    let repeated = match lists.repeated {
+        0 => String::new(),
+        1 => " (1 project list compiled more than once)".to_owned(),
+        count => format!(" ({count} project lists compiled more than once)"),
+    };
+    let only_project = match lists.only_in_project {
+        0 => String::new(),
+        count => format!(", {count} only in the project"),
+    };
     out.push_str(&format!(
-        "Text lists: {} in A, {} in B, {} same, {} probably, {} not paired, {} only in A, {} only in B, {} entries differ, {} not understood (A {}, B {})\n",
+        "Text lists: {} in A, {} in B, {} same{repeated}, {} probably, {} not paired, {} only in A, {} only in B{only_project}, {} entries differ, {} not understood (A {}, B {})\n",
         lists.a_count,
         lists.b_count,
         lists.same,
@@ -330,6 +494,12 @@ pub fn text(report: &Report, all: bool) -> String {
     }
     for row in &lists.only_b_rows {
         rows.push(format!("only in B: {}", summary_text(row)));
+    }
+    for row in &lists.only_in_project_rows {
+        rows.push(format!(
+            "only in the project (a panel holds only the lists its screens use): {}",
+            summary_text(row)
+        ));
     }
     for row in &lists.differ_rows {
         rows.push(format!(
@@ -431,12 +601,47 @@ pub fn text(report: &Report, all: bool) -> String {
         print_rows(&mut out, &rows, all);
         out.push('\n');
     }
-    if let Some(limits) = &report.limits {
+    if let Some(events) = &report.events {
         out.push_str(&format!(
-            "Limits: {} in both, {} only in A, {} only in B, {} differs\n",
+            "Keys and buttons: {} in both, {} only in A, {} only in B, {} differ\n",
+            events.in_both, events.only_a, events.only_b, events.differs
+        ));
+        let rows: Vec<String> = events
+            .rows
+            .iter()
+            .map(|row| {
+                format!(
+                    "event differs: {} | {} {}: {} -> {}",
+                    row.screen.as_deref().unwrap_or("global"),
+                    row.key,
+                    row.trigger,
+                    row.a.as_deref().unwrap_or("none"),
+                    row.b.as_deref().unwrap_or("none")
+                )
+            })
+            .collect();
+        print_rows(&mut out, &rows, all);
+        out.push('\n');
+    }
+    if let Some(limits) = &report.limits {
+        let only_project = match limits.only_in_project {
+            0 => String::new(),
+            n => format!(", {n} only in the project"),
+        };
+        out.push_str(&format!(
+            "Limits: {} in both, {} only in A, {} only in B{only_project}, {} differs\n",
             limits.in_both, limits.only_a, limits.only_b, limits.differs
         ));
         let mut rows = Vec::new();
+        for row in &limits.only_in_project_rows {
+            rows.push(format!(
+                "only in the project (tag on no screen that was read): {} | {} | {} | {}",
+                row.who(),
+                row.tag.as_deref().unwrap_or("-"),
+                row.address.as_deref().unwrap_or("-"),
+                row.range
+            ));
+        }
         for row in &limits.only_a_rows {
             rows.push(format!(
                 "only in A: {} | {} | {} | {} | type {} | auth {}",
@@ -503,6 +708,13 @@ pub fn text(report: &Report, all: bool) -> String {
         out.push('\n');
     }
 
+    for explanation in &report.explanations {
+        out.push_str(&format!("explanation: {explanation}\n"));
+    }
+    if !report.explanations.is_empty() {
+        out.push('\n');
+    }
+
     for row in &report.not_compared {
         match row.only_in {
             Some(side) => out.push_str(&format!("not compared: {} (only in {side})\n", row.what)),
@@ -541,6 +753,19 @@ pub fn text(report: &Report, all: bool) -> String {
         })
         .collect();
     print_rows(&mut out, &rows, all);
+    if !report.differs {
+        let not_compared: Vec<&str> = report
+            .not_compared
+            .iter()
+            .map(|row| row.what.as_str())
+            .collect();
+        if !not_compared.is_empty() {
+            out.push_str(&format!(
+                "no difference in what was compared; not compared: {}\n",
+                not_compared.join("; ")
+            ));
+        }
+    }
     out
 }
 

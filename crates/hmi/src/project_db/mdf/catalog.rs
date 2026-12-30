@@ -21,9 +21,9 @@ struct BaseRowset {
 }
 
 #[derive(Debug)]
-struct Allocation {
-    auid: u64,
-    iam_page: Option<u32>,
+pub(super) struct Allocation {
+    pub(super) auid: u64,
+    pub(super) iam_page: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -51,6 +51,7 @@ pub(crate) struct Catalog {
     by_name: HashMap<String, Vec<usize>>,
     rowsets: HashMap<u32, BaseRowset>,
     allocations: HashMap<u64, Allocation>,
+    lob_units: HashMap<u64, Option<Allocation>>,
     rowset_columns: HashMap<u64, BTreeMap<i32, RowsetColumn>>,
     hobt_columns: HashMap<u64, BTreeMap<i32, HobtColumn>>,
     colpars: HashMap<u32, BTreeMap<i32, ColPar>>,
@@ -646,6 +647,27 @@ impl Catalog {
         for row in &allocunits {
             let auid = positive_u64(row, 0, "sysallocunits", "auid")?;
             let kind = small_u8(row, 1, "sysallocunits", "type")?;
+            if kind == 2 {
+                // LOB_DATA is owned by the partition. Keep malformed or
+                // ambiguous chains unavailable without breaking inline reads.
+                if let Ok(owner) = positive_u64(row, 2, "sysallocunits", "ownerid") {
+                    let iam = bytes(row, 7, "sysallocunits", "pgfirstiam").ok();
+                    let page = iam
+                        .and_then(|p| u32_at(p, 0))
+                        .filter(|n| *n != 0 && iam.and_then(|p| u16_at(p, 4)) == Some(1));
+                    catalog
+                        .lob_units
+                        .entry(owner)
+                        .and_modify(|a| *a = None)
+                        .or_insert_with(|| {
+                            page.map(|n| Allocation {
+                                auid,
+                                iam_page: Some(n),
+                            })
+                        });
+                }
+                continue;
+            }
             if kind != 1 {
                 continue;
             }
@@ -687,6 +709,16 @@ impl Catalog {
         Ok(catalog)
     }
 
+    pub(super) fn lob_unit(&self, name: &str) -> Result<&Allocation, Error> {
+        let object = self.object(name)?;
+        let rowset = self.rowsets.get(&object.id).ok_or(Error::MissingRowset {
+            object_id: object.id,
+        })?;
+        self.lob_units
+            .get(&rowset.id)
+            .and_then(Option::as_ref)
+            .ok_or(Error::MissingAllocation { rowset: rowset.id })
+    }
     pub fn table_plan(&self, name: &str) -> Result<TablePlan, Error> {
         let object = self.object(name)?;
         let rowset = self.rowsets.get(&object.id).ok_or(Error::MissingRowset {

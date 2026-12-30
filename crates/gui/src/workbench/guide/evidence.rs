@@ -158,12 +158,37 @@ impl Workbench {
     fn panels_section(&self, cx: &mut Context<Self>) -> Div {
         let running = self.guide.job.is_some();
         let typed = typed_path(&self.guide.panel_file, cx);
-        let mut form = section("Panels", cx).child(muted(
-            "The backup of a WinCC flexible panel (.psb, .fwx) or its project (.hmi): its tags \
-             name DB members and signals. Kept whole, with the panel's user passwords, which \
-             are never read or shown.",
-            cx,
-        ));
+        let mut form = v_flex()
+            .gap_1()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(cx.theme().primary)
+                            .child("Panels"),
+                    )
+                    .child(
+                        Button::new("compare-panels")
+                            .label("Compare panels…")
+                            .small()
+                            .disabled(running)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_panel_diff(window, cx)
+                            })),
+                    ),
+            )
+            .child(muted(
+                "The backup of a WinCC flexible panel (.psb, .fwx) or its project (.hmi): its tags \
+                 name DB members and signals. Kept whole. Panel users and passwords are never shown.",
+                cx,
+            ));
         if let Some(e) = self.guide.evidence.shown() {
             let m = e.missing;
             form = form.when(m.db_members > 0, |form| {

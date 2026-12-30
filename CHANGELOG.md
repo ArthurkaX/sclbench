@@ -1,5 +1,41 @@
 # Changes
 
+## 0.4.1 (2026-12-30)
+
+New:
+
+- The Guide's Evidence step has `Compare panels…`: two panels or `.hmi` projects, from disk or kept
+  in the project, side by side in a window with a section each for screens, keys and buttons,
+  tags, alarms, text lists, limits, connections and the rest. It only reads (opening files from
+  disk does not add them to the `.sclb` or modify either file), says what was not compared, and
+  never calls two panels equal while anything was left out. Compiler additions are explained once,
+  the full not-compared list is on demand, and `Ctrl+F` filters the rows.
+- A WinCC flexible `.hmi` project gives its screens (texts, idle buttons, numeric and symbolic
+  fields, with their place, caption or tag), its constant tag limits and what each key does on
+  each screen: `sclbench hmi show FILE.hmi [--json]`. Texts longer than 100 characters are read
+  whole; whatever cannot be read is counted with its reason. Button events, screen lifecycle
+  events and recipes are not read yet.
+- `sclbench hmi diff` and the window compare the screens, key actions and limits of a `.hmi`
+  project with a panel or another project. What the compiler adds to a panel (an access level
+  around an action, the acknowledgement after `ACK`) is explained once and is not a difference.
+- `sclbench hmi diff` compares what keys and buttons do, naming screens and tags, on every
+  screen and globally; widgets by caption, tag, text list and position; and limits by content.
+  It names everything it did not compare or could not read, with counts and reasons (other devices,
+  templates, unread items and parameters), also in JSON (`not_compared` with stable keys).
+- Panel actions `SetLanguage`, `ActivatePreviousScreen` and `SetDeviceMode` are read and
+  compared by value; `MessageWindow` ops 6 and 7 read as `ShowAlarmWindow()` and
+  `HideAlarmWindow()`.
+- `sclbench vm status` counts STEP 7's project list and, from 300 entries, says what STEP 7
+  pays on every change of a block (about 0.8 ms per project); an unreadable list is reported as
+  unknown, never as an error.
+
+Fixed:
+
+- `hmi diff` in 0.4.0 said nothing when only the action of a button or key had changed. Compare
+  such a pair again.
+- A caption with no text in one language on a panel is read as empty; before, an unrelated system
+  message stood in its place in `hmi show`, the export and the comparison.
+
 ## 0.4.0 (2026-12-29)
 
 New:

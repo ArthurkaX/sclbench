@@ -56,7 +56,7 @@ enum Kept {
     Panel(Box<sclbench_hmi::Pdata>),
     Database {
         name: String,
-        data: sclbench_hmi::wincc::Database,
+        data: Box<sclbench_hmi::wincc::Database>,
     },
 }
 
@@ -117,7 +117,7 @@ fn load_kept(file: &Path, panel: Option<&str>) -> Result<Kept, Failure> {
         OriginalKind::HmiProject => sclbench_hmi::wincc::parse(&bytes)
             .map(|data| Kept::Database {
                 name: chosen.name.clone(),
-                data,
+                data: Box::new(data),
             })
             .map_err(|e| Failure::diagnostics(format!("{}: {e}", file.display()))),
         _ => Err(Failure::input(format!(

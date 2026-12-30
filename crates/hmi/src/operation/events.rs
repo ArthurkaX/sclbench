@@ -1,7 +1,7 @@
 //! Panel key events and action chains from `SOFTKEY`, `ADAPTDEMULTIPLE`,
 //! `ADAPTLOOPBREAKE`, `FUNC_SETSYSVAR`, `FUNC_BITWORD`, `FUNC_ASSIGN`,
 //! `FUNC_LIST`, `FUNC_MSGWIN`, `FUNC_CLEARMSG`, `FUNC_QUITMSG`,
-//! `FUNC_UPDATEAREA`, `FUNC_RECIPE_TO_`, and `FUNC_RECIPE_FRO`.
+//! `FUNC_UPDATEAREA`, `FUNC_RECIPE_TO_`, `FUNC_RECIPE_FRO`, and `FUNC_OFFLINE`.
 //!
 //! Layout inferred from the structure of several OP277 panels, one of which
 //! names its tags after the physical keys. No source project confirms which
@@ -19,7 +19,12 @@
 //! - `FUNC_ASSIGN`: IEEE-754 `f64` value at body offset 16; `ADAPTLOOPBREAKE`
 //!   links to `VAR`.
 //! - `FUNC_SETSYSVAR`: `op=2`, `sysvar=19` activates the screen number at
-//!   body offset 16 (`u32`).
+//!   body offset 16 (`u32`); `op=1`, selector `3` (24-byte body, fixed words
+//!   at offsets 4, 12, 20) sets the language (`i32` at offset 16, `-1` = next
+//!   language); `op=3` (8-byte body, `u32` at offset 4 = `0`) activates the
+//!   previous screen.
+//! - `FUNC_OFFLINE`: `op=0` (24-byte body, fixed words at offsets 4, 8, 12,
+//!   20) sets the device mode (`u32` at offset 16).
 
 use crate::address::TagAddress;
 use crate::container::Container;
@@ -55,6 +60,13 @@ pub enum RecipeDirection {
 pub enum Action {
     ActivateScreen {
         screen_number: u32,
+    },
+    ActivatePreviousScreen,
+    SetLanguage {
+        value: i32,
+    },
+    SetDeviceMode {
+        mode: u32,
     },
     SetBit {
         tag: Option<usize>,
@@ -107,6 +119,17 @@ pub enum Action {
 }
 
 impl Action {
+    /// The OP277 runtime pairs `FUNC_MSGWIN` ops 6 and 7 as showing and
+    /// hiding the alarm window (Q27 runtime semantics); any other operation
+    /// keeps its number.
+    pub fn message_window_label(op: u32) -> String {
+        match op {
+            6 => "ShowAlarmWindow()".to_owned(),
+            7 => "HideAlarmWindow()".to_owned(),
+            _ => format!("MessageWindow(op={op})"),
+        }
+    }
+
     /// Returns the PLC/HMI tag index referenced directly by this action, if any.
     pub fn referenced_tags(&self, out: &mut Vec<usize>) {
         match self {
@@ -126,6 +149,9 @@ impl Action {
     pub fn summary(&self) -> String {
         match self {
             Self::ActivateScreen { screen_number } => format!("ActivateScreen({screen_number})"),
+            Self::ActivatePreviousScreen => "ActivatePreviousScreen()".into(),
+            Self::SetLanguage { value } => format!("SetLanguage({value})"),
+            Self::SetDeviceMode { mode } => format!("SetDeviceMode({mode})"),
             Self::SetBit {
                 tag_name, address, ..
             } => {
@@ -153,7 +179,7 @@ impl Action {
             ),
             Self::QuitMessage => "AcknowledgeAlarm()".into(),
             Self::ClearMessages => "ClearMessages()".into(),
-            Self::MessageWindow { op, .. } => format!("MessageWindow(op={op})"),
+            Self::MessageWindow { op, .. } => Self::message_window_label(*op),
             Self::UpdateArea { mode, id, .. } => format!("UpdateArea(mode={mode}, id={id})"),
             Self::RecipeTransfer { direction, .. } => match direction {
                 RecipeDirection::ToPlc => "RecipeToPlc()".into(),
@@ -242,6 +268,11 @@ fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
 fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
     let b = data.get(offset..offset.checked_add(4)?)?;
     Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn read_i32(data: &[u8], offset: usize) -> Option<i32> {
+    let b = data.get(offset..offset.checked_add(4)?)?;
+    Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 fn read_f64(data: &[u8], offset: usize) -> Option<f64> {
@@ -406,6 +437,38 @@ fn resolve_func(
                 && sysvar == 19
             {
                 return Action::ActivateScreen { screen_number: val };
+            }
+            if parsed.body.len() == 8
+                && read_u32(parsed.body, 0) == Some(3)
+                && read_u32(parsed.body, 4) == Some(0)
+            {
+                return Action::ActivatePreviousScreen;
+            }
+            if parsed.body.len() == 24
+                && read_u32(parsed.body, 0) == Some(1)
+                && read_u32(parsed.body, 4) == Some(0x8000_0000)
+                && read_u32(parsed.body, 8) == Some(3)
+                && read_u32(parsed.body, 12) == Some(0)
+                && read_u32(parsed.body, 20) == Some(0xffff_ffff)
+                && let Some(value) = read_i32(parsed.body, 16)
+            {
+                return Action::SetLanguage { value };
+            }
+            Action::Other {
+                section: sec_name.to_owned(),
+                index,
+            }
+        }
+        "FUNC_OFFLINE" => {
+            if parsed.body.len() == 24
+                && read_u32(parsed.body, 0) == Some(0)
+                && read_u32(parsed.body, 4) == Some(0x8000_0000)
+                && read_u32(parsed.body, 8) == Some(3)
+                && read_u32(parsed.body, 12) == Some(0)
+                && read_u32(parsed.body, 20) == Some(0)
+                && let Some(mode) = read_u32(parsed.body, 16)
+            {
+                return Action::SetDeviceMode { mode };
             }
             Action::Other {
                 section: sec_name.to_owned(),
@@ -875,5 +938,110 @@ mod tests {
             }
         );
         assert_eq!(action.summary(), "Protected(level=2, ActivateScreen(21))");
+    }
+
+    #[test]
+    fn decodes_set_language_activate_previous_screen_and_set_device_mode() {
+        let mut set_lang = vec![0u8; 24];
+        set_lang[0..4].copy_from_slice(&1u32.to_le_bytes());
+        set_lang[4..8].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+        set_lang[8..12].copy_from_slice(&3u32.to_le_bytes());
+        set_lang[16..20].copy_from_slice(&(-1i32).to_le_bytes());
+        set_lang[20..24].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+
+        let mut prev_scr = vec![0u8; 8];
+        prev_scr[0..4].copy_from_slice(&3u32.to_le_bytes());
+
+        let mut prev_scr_bad_word = prev_scr.clone();
+        prev_scr_bad_word[4..8].copy_from_slice(&1u32.to_le_bytes());
+
+        let mut prev_scr_bad_len = vec![0u8; 12];
+        prev_scr_bad_len[0..4].copy_from_slice(&3u32.to_le_bytes());
+
+        let mut set_lang_bad_word = set_lang.clone();
+        set_lang_bad_word[20..24].copy_from_slice(&0x800eu32.to_le_bytes());
+
+        let mut set_lang_bad_len = set_lang.clone();
+        set_lang_bad_len.push(0);
+
+        let mut dev_mode = vec![0u8; 24];
+        dev_mode[4..8].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+        dev_mode[8..12].copy_from_slice(&3u32.to_le_bytes());
+        dev_mode[16..20].copy_from_slice(&2u32.to_le_bytes());
+
+        let mut dev_mode_bad_word = dev_mode.clone();
+        dev_mode_bad_word[20..24].copy_from_slice(&1u32.to_le_bytes());
+
+        let mut dev_mode_bad_len = vec![0u8; 20];
+        dev_mode_bad_len[4..8].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+        dev_mode_bad_len[8..12].copy_from_slice(&3u32.to_le_bytes());
+
+        let data = Builder::new()
+            .device("OP277")
+            .section(
+                "FUNC_SETSYSVAR",
+                0x67,
+                vec![
+                    rec_with_refs(&[], &set_lang),
+                    rec_with_refs(&[], &prev_scr),
+                    rec_with_refs(&[], &prev_scr_bad_word),
+                    rec_with_refs(&[], &prev_scr_bad_len),
+                    rec_with_refs(&[], &set_lang_bad_word),
+                    rec_with_refs(&[], &set_lang_bad_len),
+                ],
+            )
+            .section(
+                "FUNC_OFFLINE",
+                0x6b,
+                vec![
+                    rec_with_refs(&[], &dev_mode),
+                    rec_with_refs(&[], &dev_mode_bad_word),
+                    rec_with_refs(&[], &dev_mode_bad_len),
+                ],
+            )
+            .build();
+        let container = Container::parse(&data).unwrap();
+
+        let lang = resolve_func(&container, "FUNC_SETSYSVAR", 0, &[], &[], 0);
+        assert_eq!(lang, Action::SetLanguage { value: -1 });
+        assert_eq!(lang.summary(), "SetLanguage(-1)");
+
+        let prev = resolve_func(&container, "FUNC_SETSYSVAR", 1, &[], &[], 0);
+        assert_eq!(prev, Action::ActivatePreviousScreen);
+        assert_eq!(prev.summary(), "ActivatePreviousScreen()");
+
+        for bad in 2..=5 {
+            assert_eq!(
+                resolve_func(&container, "FUNC_SETSYSVAR", bad, &[], &[], 0),
+                Action::Other {
+                    section: "FUNC_SETSYSVAR".into(),
+                    index: bad,
+                }
+            );
+        }
+
+        let mode = resolve_func(&container, "FUNC_OFFLINE", 0, &[], &[], 0);
+        assert_eq!(mode, Action::SetDeviceMode { mode: 2 });
+        assert_eq!(mode.summary(), "SetDeviceMode(2)");
+
+        for bad in 1..=2 {
+            assert_eq!(
+                resolve_func(&container, "FUNC_OFFLINE", bad, &[], &[], 0),
+                Action::Other {
+                    section: "FUNC_OFFLINE".into(),
+                    index: bad,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn message_window_ops_six_and_seven_are_named_others_stay_numbered() {
+        let show = Action::MessageWindow { index: 0, op: 6 };
+        let hide = Action::MessageWindow { index: 0, op: 7 };
+        let other = Action::MessageWindow { index: 0, op: 2 };
+        assert_eq!(show.summary(), "ShowAlarmWindow()");
+        assert_eq!(hide.summary(), "HideAlarmWindow()");
+        assert_eq!(other.summary(), "MessageWindow(op=2)");
     }
 }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[derive(clap::Args)]
 /// The plant's texts: manuals and descriptions kept in the project
 ///
-/// The plant's texts: `add` keeps manuals and descriptions in the project as originals (UTF-8, UTF-16 or cp1251/cp1252, read like an IO list; a PDF or a Word/Excel/ODF file is refused with the way to get text), and the command without `add` lists them
+/// The plant's texts: `add` keeps manuals and descriptions in the project as originals (UTF-8, UTF-16 or cp1251/cp1252, read like an IO list; a PDF or a Word/Excel/ODF file is refused with the way to get text), and the command without `add` lists them. Added texts are exported into `DIR/docs/` by `sclbench export` so an agent can cite them when naming variables.
 pub struct Docs {
     /// The .sclb
     project: PathBuf,

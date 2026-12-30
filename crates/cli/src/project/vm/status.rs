@@ -3,11 +3,115 @@
 
 use super::config::{Mode, VmConfig};
 use super::dialogs;
-use super::guest::{Guest, quote};
+use super::guest::{Guest, Output, quote};
 use super::hygiene::{self, Right};
 use std::time::Duration;
 
 const SHORT: Duration = Duration::from_secs(60);
+
+/// STEP 7 keeps every project it opened in this list and walks the whole list on
+/// every COM Remove and Copy of a block (about 0.8 ms per entry).
+const PROJECT_LIST_KEY: &str = r"Software\Siemens\STEP7\2.0\ObjectManagers\s7apromx";
+const PROJECT_LIST_SLOW_FROM: usize = 300;
+const PROJECT_LIST_MS_EACH: f64 = 0.8;
+
+/// Reads the project list, counting through PowerShell so no project path leaves
+/// the guest; read only.
+const PROJECT_LIST_BODY: &str = r#"
+try {
+  $base = $root + '\__KEY__'
+  if (-not (Test-Path -LiteralPath $base)) {
+    [Console]::Out.WriteLine('unknown key absent')
+    exit 0
+  }
+  $key = Get-Item -LiteralPath $base
+  $n = 0
+  foreach ($sub in @($key.GetSubKeyNames())) {
+    if ($sub -notmatch '^T.{8}$') { continue }
+    $k = $key.OpenSubKey($sub)
+    if ($null -eq $k) { continue }
+    foreach ($name in @($k.GetValueNames())) {
+      if ($k.GetValueKind($name) -eq [Microsoft.Win32.RegistryValueKind]::Binary) { $n++ }
+    }
+    $k.Close()
+  }
+  [Console]::Out.WriteLine("$n")
+} catch {
+  $m = $_.Exception.Message
+  if ($null -eq $m) { $m = 'registry read failed' }
+  $m = ($m -replace '\s+', ' ').Trim()
+  if ($m.Length -gt 120) { $m = $m.Substring(0, 120) }
+  [Console]::Out.WriteLine('unknown ' + $m)
+}
+exit 0
+"#;
+
+/// The script for `vm status`: in the guest the agent runs as SYSTEM, so the
+/// user's hive is under HKEY_USERS by SID; locally it is HKCU.
+fn project_list_script(cfg: &VmConfig) -> Result<String, String> {
+    let prefix = match cfg.mode {
+        Mode::Local => "$root = 'Registry::HKEY_CURRENT_USER'".to_string(),
+        Mode::Guest => {
+            let user = quote(&cfg.user)?;
+            format!(
+                "$u={user}; $n=$u; if ($n -notmatch '\\\\') {{ $n=\"$env:COMPUTERNAME\\$n\" }}; \
+                 try {{ $sid=([System.Security.Principal.NTAccount]::new($n)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} \
+                 catch {{ $sid='' }}; \
+                 if (-not $sid) {{ [Console]::Out.WriteLine('unknown no user SID'); exit 0 }}; \
+                 $root=\"Registry::HKEY_USERS\\$sid\"; \
+                 if (-not (Test-Path -LiteralPath $root)) {{ [Console]::Out.WriteLine('unknown user hive not loaded'); exit 0 }}"
+            )
+        }
+    };
+    Ok(format!(
+        "{prefix}\n{}",
+        PROJECT_LIST_BODY.replace("__KEY__", PROJECT_LIST_KEY)
+    ))
+}
+
+/// Reads the count from the script's answer (or why it could not be read).
+fn parse_project_list(out: &Output) -> Result<usize, String> {
+    let text = out.out.trim();
+    if out.exit != 0 {
+        return Err(format!("exit {}", out.exit));
+    }
+    if let Ok(count) = text.parse::<usize>() {
+        return Ok(count);
+    }
+    if let Some(rest) = text.strip_prefix("unknown") {
+        let reason = rest
+            .trim()
+            .trim_start_matches([':', '(', ' '])
+            .trim_end_matches(')')
+            .trim();
+        return Err(match reason.is_empty() {
+            true => "unreadable answer".into(),
+            false => reason.to_string(),
+        });
+    }
+    Err("unreadable answer".into())
+}
+
+fn project_list(guest: &dyn Guest, cfg: &VmConfig) -> Result<usize, String> {
+    let script = project_list_script(cfg)?;
+    let out = guest.exec(&script, SHORT)?;
+    parse_project_list(&out)
+}
+
+fn project_list_line(result: Result<usize, String>) -> String {
+    match result {
+        Err(reason) => format!("project list: unknown ({reason})"),
+        Ok(count) if count < PROJECT_LIST_SLOW_FROM => {
+            format!("project list: {count} projects")
+        }
+        Ok(count) => {
+            let ms = (count as f64 * PROJECT_LIST_MS_EACH).round() as u64;
+            format!(
+                "project list: {count} projects (STEP 7 walks the list on every change of a block, about {ms} ms each)"
+            )
+        }
+    }
+}
 
 /// `name  state` lines of `schtasks /Query /FO LIST` output: the `Status:` field.
 pub fn task_state(text: &str) -> String {
@@ -68,6 +172,7 @@ pub fn report(guest: &dyn Guest, cfg: &VmConfig) -> Result<(Vec<String>, bool), 
         )?;
         lines.push(format!("task {task}: {}", task_state(&out.out)));
     }
+    lines.push(project_list_line(project_list(guest, cfg)));
     match hygiene::list_windows(guest, cfg) {
         Ok(list) => {
             let shown = match list.trim() {
@@ -124,6 +229,7 @@ mod tests {
             ok("Get-Acl : no such path"),
             ok("Status: Ready"),
             ok("Status: Ready"),
+            ok("0"),
             ok(""),
         ]);
         let (lines, fit) = report(&g, &cfg).unwrap();
@@ -138,6 +244,7 @@ mod tests {
             ok("NotiFile.dat NOT-WRITABLE\r\nRegFile.dat writable\r\n"),
             ok("Status: Ready"),
             ok("Status: Running"),
+            ok("0"),
             ok(""),
         ]);
         let (lines, fit) = report(&g, &cfg).unwrap();
@@ -162,6 +269,7 @@ mod tests {
                 ok("NotiFile.dat writable\nRegFile.dat writable"),
                 ok("Status: Ready"),
                 ok("Status: Ready"),
+                ok("0"),
                 ok(windows),
             ]);
             let (lines, fit) = report(&g, &cfg).unwrap();
@@ -175,5 +283,137 @@ mod tests {
         );
         let (text, fit) = with("TextInputHost [9]: Microsoft Text Input Application");
         assert!(fit && !text.contains("BLOCKING"), "{text}");
+    }
+
+    #[test]
+    fn project_list_short_and_long_show_the_cost_only_from_three_hundred() {
+        let cfg = config::parse("domain=\"d\"\nshared_host=\"/s\"\nshared_guest='X:\\s'\nwork_guest='C:\\w'\nuser=\"dev\"\nimport_task=\"a\"\nsmoke_task=\"b\"\n").unwrap();
+        let run = |project: Result<Output, String>| {
+            let g = scripted(vec![
+                ok(""),
+                ok("NotiFile.dat writable\nRegFile.dat writable"),
+                ok("Status: Ready"),
+                ok("Status: Ready"),
+                project,
+                ok(""),
+            ]);
+            let (lines, fit) = report(&g, &cfg).unwrap();
+            (lines.join("\n"), fit)
+        };
+        let (short, fit) = run(ok("42\r\n"));
+        assert!(short.contains("project list: 42 projects"), "{short}");
+        assert!(!short.contains("walks the list"), "{short}");
+        assert!(fit);
+        let (below, _) = run(ok("299"));
+        assert!(below.contains("project list: 299 projects"), "{below}");
+        assert!(!below.contains("walks the list"), "{below}");
+        let (long, fit) = run(ok("820"));
+        assert!(
+            long.contains(
+                "project list: 820 projects (STEP 7 walks the list on every change of a block, about 656 ms each)"
+            ),
+            "{long}"
+        );
+        assert!(fit, "slow is not unfit: {long}");
+        let (edge, fit) = run(ok("300"));
+        assert!(edge.contains("about 240 ms each"), "{edge}");
+        assert!(fit);
+    }
+
+    #[test]
+    fn project_list_unknown_is_one_line_and_never_an_error() {
+        let cfg = config::parse("domain=\"d\"\nshared_host=\"/s\"\nshared_guest='X:\\s'\nwork_guest='C:\\w'\nuser=\"dev\"\nimport_task=\"a\"\nsmoke_task=\"b\"\n").unwrap();
+        let run = |project: Result<Output, String>| {
+            let g = scripted(vec![
+                ok(""),
+                ok("NotiFile.dat writable\nRegFile.dat writable"),
+                ok("Status: Ready"),
+                ok("Status: Ready"),
+                project,
+                ok(""),
+            ]);
+            let (lines, fit) = report(&g, &cfg).unwrap();
+            (lines.join("\n"), fit)
+        };
+        let (absent, fit) = run(ok("unknown key absent\r\n"));
+        assert!(
+            absent.contains("project list: unknown (key absent)"),
+            "{absent}"
+        );
+        assert!(fit);
+        let (hive, fit) = run(ok("unknown: user hive not loaded"));
+        assert!(
+            hive.contains("project list: unknown (user hive not loaded)"),
+            "{hive}"
+        );
+        assert!(fit);
+        let (broken, fit) = run(ok("not a count"));
+        assert!(
+            broken.contains("project list: unknown (unreadable answer)"),
+            "{broken}"
+        );
+        assert!(fit);
+        let (down, fit) = run(Err("agent down".into()));
+        assert!(
+            down.contains("project list: unknown (agent down)"),
+            "{down}"
+        );
+        assert!(fit);
+    }
+
+    #[test]
+    fn project_list_script_reads_only_and_chooses_the_hive_by_mode() {
+        let guest = config::parse("domain=\"d\"\nshared_host=\"/s\"\nshared_guest='X:\\s'\nwork_guest='C:\\w'\nuser=\"dev\"\nimport_task=\"a\"\nsmoke_task=\"b\"\n").unwrap();
+        let script = project_list_script(&guest).unwrap();
+        assert!(script.contains("HKEY_USERS"), "{script}");
+        assert!(script.contains("$u='dev'"), "{script}");
+        assert!(!script.contains("HKEY_CURRENT_USER"), "{script}");
+        let local = config::parse("mode=\"local\"\nwork_guest='C:\\w'\n").unwrap();
+        let script = project_list_script(&local).unwrap();
+        assert!(script.contains("HKEY_CURRENT_USER"), "{script}");
+        assert!(!script.contains("HKEY_USERS"), "{script}");
+        for write in [
+            "Set-Item",
+            "New-Item",
+            "Remove-Item",
+            "DeleteSubKey",
+            "SetValue",
+            "Copy-Item",
+            "Move-Item",
+        ] {
+            assert!(!script.contains(write), "{write} in {script}");
+        }
+    }
+
+    #[test]
+    fn project_list_accepts_a_number_and_refuses_other_answers() {
+        assert_eq!(
+            parse_project_list(&Output {
+                exit: 0,
+                out: " 12 \r\n".into()
+            }),
+            Ok(12)
+        );
+        assert_eq!(
+            parse_project_list(&Output {
+                exit: 0,
+                out: "unknown (key absent)".into()
+            }),
+            Err("key absent".into())
+        );
+        assert_eq!(
+            parse_project_list(&Output {
+                exit: 1,
+                out: "1".into()
+            }),
+            Err("exit 1".into())
+        );
+        assert_eq!(
+            parse_project_list(&Output {
+                exit: 0,
+                out: "oops".into()
+            }),
+            Err("unreadable answer".into())
+        );
     }
 }

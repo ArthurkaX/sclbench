@@ -4,8 +4,10 @@
 //! every pair of formats.
 
 use super::super::extract::{Input, PanelFile};
-use sclbench_hmi::wincc::{Database, Field};
-use sclbench_hmi::{AlarmText, DataType, InternalType, TagAddress, TagType, TextListValue};
+use sclbench_hmi::wincc::{Database, Field, Warning};
+use sclbench_hmi::{
+    Action, AlarmText, DataType, InternalType, RecipeDirection, TagAddress, TagType, TextListValue,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -42,9 +44,32 @@ pub struct Model {
     pub alarms: Vec<Alarm>,
     pub text_lists: Vec<TextList>,
     pub screens: Vec<Screen>,
+    /// Reader issues of a `.hmi` project, by reason with counts.
+    pub screen_issues: BTreeMap<String, usize>,
+    pub event_issues: BTreeMap<String, usize>,
+    pub limit_issues: BTreeMap<String, usize>,
+    /// Reader warnings of a `.hmi` project (for example row-count mismatch).
+    pub warnings: Vec<Warning>,
+    pub global_events: Vec<EventBinding>,
     pub limits: Vec<Limit>,
     pub recipes: Vec<Recipe>,
+    pub exclusions: ProjectExclusions,
     pub not_understood: Vec<NotUnderstood>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcludedDevice {
+    pub device: i64,
+    pub screens: usize,
+    pub widgets: usize,
+    pub events: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectExclusions {
+    pub devices: Vec<ExcludedDevice>,
+    pub template_screens: usize,
+    pub template_widgets: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,7 +178,7 @@ impl std::fmt::Display for ListValue {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListEntry {
     pub value: ListValue,
     pub texts: Vec<LocalizedText>,
@@ -169,6 +194,63 @@ pub struct TextList {
     pub understood: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventBinding {
+    pub key: String,
+    pub trigger: String,
+    pub actions: Vec<String>,
+    /// Actions before text rendering, used to match compiler wrappers across
+    /// formats without parsing the rendered text.
+    pub raw_actions: Vec<Action>,
+    /// Sections whose action record content is not read, one per action
+    /// (including actions nested in a list or security wrapper).
+    pub unread_sections: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WidgetRect {
+    pub x1: i64,
+    pub y1: i64,
+    pub x2: i64,
+    pub y2: i64,
+}
+
+impl WidgetRect {
+    pub fn label(&self) -> String {
+        format!("{},{}..{},{}", self.x1, self.y1, self.x2, self.y2)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetTagModel {
+    pub name: String,
+    pub address: String,
+    pub type_text: String,
+    pub via: String,
+}
+
+impl WidgetTagModel {
+    pub fn label(&self) -> String {
+        format!(
+            "{} ({}, {}, {})",
+            self.name, self.address, self.type_text, self.via
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetModel {
+    pub kind: String,
+    /// Project widget names are shown but never a difference: panels have none.
+    pub name: Option<String>,
+    pub rect: Option<WidgetRect>,
+    /// Project widget layer; panel widgets do not carry one.
+    pub layer: Option<i64>,
+    pub captions: Vec<LocalizedText>,
+    pub tag: Option<WidgetTagModel>,
+    pub text_list: Option<Vec<ListEntry>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Screen {
     pub number: Option<u32>,
@@ -176,10 +258,13 @@ pub struct Screen {
     pub width: u16,
     pub height: u16,
     pub widgets: usize,
+    pub widget_details: Vec<WidgetModel>,
+    pub events: Vec<EventBinding>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Limit {
+    #[allow(dead_code)]
     pub index: usize,
     pub name: Option<String>,
     pub tag: Option<String>,
@@ -187,6 +272,8 @@ pub struct Limit {
     pub value_type: u32,
     pub min: u32,
     pub max: u32,
+    pub min_text: String,
+    pub max_text: String,
     pub range: String,
     pub auth_level: Option<u32>,
 }
@@ -225,6 +312,281 @@ pub fn from_input(path: &str, input: Input) -> Model {
     match input {
         Input::Database { data, .. } => from_database(path, &data),
         Input::Panel(panel) => from_panel(path, &panel),
+    }
+}
+
+fn action_target(tag_name: &Option<String>, address: &Option<TagAddress>) -> String {
+    match (tag_name, address) {
+        (Some(name), Some(address)) => format!("{name} ({address})"),
+        (Some(name), None) => name.clone(),
+        (None, Some(address)) => address.to_string(),
+        (None, None) => "?".to_owned(),
+    }
+}
+
+pub(super) fn event_action_text(action: &Action, screen_names: &BTreeMap<u32, String>) -> String {
+    match action {
+        Action::ActivateScreen { screen_number } => match screen_names.get(screen_number) {
+            Some(name) => format!("ActivateScreen({name})"),
+            None => format!("ActivateScreen(#{screen_number})"),
+        },
+        Action::ActivatePreviousScreen => "ActivatePreviousScreen()".to_owned(),
+        Action::SetLanguage { value } => format!("SetLanguage({value})"),
+        Action::SetDeviceMode { mode } => format!("SetDeviceMode({mode})"),
+        Action::SetBit {
+            tag_name, address, ..
+        } => format!("SetBit({})", action_target(tag_name, address)),
+        Action::ResetBit {
+            tag_name, address, ..
+        } => format!("ResetBit({})", action_target(tag_name, address)),
+        Action::SetTagValue {
+            tag_name,
+            address,
+            value,
+            ..
+        } => format!("SetValue({}, {value})", action_target(tag_name, address)),
+        Action::QuitMessage => "AcknowledgeAlarm()".to_owned(),
+        Action::ClearMessages => "ClearMessages()".to_owned(),
+        Action::MessageWindow { op, .. } => Action::message_window_label(*op),
+        Action::UpdateArea { mode, id, .. } => format!("UpdateArea(mode={mode}, id={id})"),
+        Action::RecipeTransfer { direction, .. } => match direction {
+            RecipeDirection::ToPlc => "RecipeToPlc()".to_owned(),
+            RecipeDirection::FromPlc => "RecipeFromPlc()".to_owned(),
+        },
+        Action::List(items) => items
+            .iter()
+            .map(|item| event_action_text(item, screen_names))
+            .collect::<Vec<_>>()
+            .join("; "),
+        Action::Protected { level, inner } => format!(
+            "Protected(level={level}, {})",
+            event_action_text(inner, screen_names)
+        ),
+        Action::SecuritySkipped { section, .. } => format!("SecuritySkipped({section})"),
+        Action::Other { section, .. } => format!("Other({section})"),
+    }
+}
+
+fn collect_unread_action_sections(action: &Action, out: &mut Vec<String>) {
+    match action {
+        Action::Other { section, .. } | Action::SecuritySkipped { section, .. } => {
+            out.push(section.clone());
+        }
+        Action::RecipeTransfer { direction, .. } => out.push(
+            match direction {
+                RecipeDirection::ToPlc => "FUNC_RECIPE_TO_",
+                RecipeDirection::FromPlc => "FUNC_RECIPE_FRO",
+            }
+            .to_owned(),
+        ),
+        Action::MessageWindow { .. } => out.push("FUNC_MSGWIN".to_owned()),
+        Action::UpdateArea { .. } => out.push("FUNC_UPDATEAREA".to_owned()),
+        Action::List(items) => {
+            for item in items {
+                collect_unread_action_sections(item, out);
+            }
+        }
+        Action::Protected { inner, .. } => collect_unread_action_sections(inner, out),
+        Action::ActivateScreen { .. }
+        | Action::ActivatePreviousScreen
+        | Action::SetLanguage { .. }
+        | Action::SetDeviceMode { .. }
+        | Action::SetBit { .. }
+        | Action::ResetBit { .. }
+        | Action::SetTagValue { .. }
+        | Action::QuitMessage
+        | Action::ClearMessages => {}
+    }
+}
+
+fn event_bindings(
+    bindings: &[sclbench_hmi::KeyBinding],
+    screen_names: &BTreeMap<u32, String>,
+) -> Vec<EventBinding> {
+    bindings
+        .iter()
+        .map(|binding| {
+            let mut unread_sections = Vec::new();
+            for action in &binding.actions {
+                collect_unread_action_sections(action, &mut unread_sections);
+            }
+            EventBinding {
+                key: match binding.key_name.is_empty() {
+                    false => binding.key_name.clone(),
+                    true => match binding.slot_id {
+                        Some(slot) => format!("slot {slot}"),
+                        None => format!("VK_{:02X}", binding.vk),
+                    },
+                },
+                trigger: format!("{} (event {})", binding.edge, binding.event),
+                actions: binding
+                    .actions
+                    .iter()
+                    .map(|action| event_action_text(action, screen_names))
+                    .collect(),
+                raw_actions: binding.actions.clone(),
+                unread_sections,
+            }
+        })
+        .collect()
+}
+
+fn project_event_bindings(
+    bindings: &[sclbench_hmi::wincc::KeyEvent],
+    screen_names: &BTreeMap<u32, String>,
+) -> Vec<EventBinding> {
+    bindings
+        .iter()
+        .map(|binding| {
+            let mut unread_sections = Vec::new();
+            for action in &binding.actions {
+                collect_unread_action_sections(action, &mut unread_sections);
+            }
+            EventBinding {
+                key: binding.key_name.clone(),
+                trigger: match binding.edge {
+                    sclbench_hmi::KeyEdge::Press => "press (event 1)",
+                    sclbench_hmi::KeyEdge::Release => "release (event 3)",
+                }
+                .to_owned(),
+                actions: binding
+                    .actions
+                    .iter()
+                    .map(|action| event_action_text(action, screen_names))
+                    .collect(),
+                raw_actions: binding.actions.clone(),
+                unread_sections,
+            }
+        })
+        .collect()
+}
+
+fn project_widget(widget: &sclbench_hmi::wincc::Widget, data: &Database) -> WidgetModel {
+    let kind = match widget.kind {
+        sclbench_hmi::wincc::WidgetKind::TextField => "TextField",
+        sclbench_hmi::wincc::WidgetKind::Button => "Button",
+        sclbench_hmi::wincc::WidgetKind::IOField => "IOField",
+        sclbench_hmi::wincc::WidgetKind::SymbolicIOField => "SymbolicIOField",
+    };
+    let rect = widget
+        .x
+        .checked_add(widget.width)
+        .zip(widget.y.checked_add(widget.height))
+        .map(|(x2, y2)| WidgetRect {
+            x1: widget.x,
+            y1: widget.y,
+            x2,
+            y2,
+        });
+    let tag = widget
+        .tag_index
+        .and_then(|index| data.tags.get(index))
+        .map(|tag| WidgetTagModel {
+            name: tag.name.clone(),
+            address: field_text(&tag.address),
+            type_text: field_text(&tag.data_type),
+            via: "direct".to_owned(),
+        });
+    WidgetModel {
+        kind: kind.to_owned(),
+        name: Some(widget.name.clone()),
+        rect,
+        layer: Some(widget.layer),
+        captions: widget
+            .captions
+            .iter()
+            .map(|caption| LocalizedText {
+                lcid: caption.lcid,
+                language: caption.language.clone(),
+                text: caption.text.clone(),
+            })
+            .collect(),
+        tag,
+        text_list: None,
+    }
+}
+
+fn limit_bound_label(bound: &Option<Field<String>>) -> String {
+    match bound {
+        None => "-".to_owned(),
+        Some(Field::Understood(value)) => value.clone(),
+        Some(Field::NotUnderstood { reason, .. }) => {
+            if let Some(name) = reason.strip_prefix("tag reference ") {
+                format!("tag reference {name}")
+            } else {
+                format!("unresolved ({reason})")
+            }
+        }
+    }
+}
+
+fn limit_bound_u32(bound: &Option<Field<String>>) -> u32 {
+    match bound {
+        Some(Field::Understood(value)) => value.trim().parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn panel_list_entries(entries: &[sclbench_hmi::TextListEntry]) -> Vec<ListEntry> {
+    entries
+        .iter()
+        .map(|entry| ListEntry {
+            value: match entry.value {
+                TextListValue::Default => ListValue::Default,
+                TextListValue::Range { min, max } => ListValue::Range { min, max },
+                TextListValue::Value(value) => ListValue::Value(value),
+                TextListValue::Boolean(value) => ListValue::Boolean(value),
+            },
+            texts: entry.texts.iter().map(localized_from_panel).collect(),
+        })
+        .collect()
+}
+
+fn panel_widget(widget: &sclbench_hmi::Widget, data: &sclbench_hmi::Pdata) -> WidgetModel {
+    WidgetModel {
+        kind: widget.kind.to_string(),
+        name: None,
+        rect: widget.rect.map(|rect| WidgetRect {
+            x1: i64::from(rect.x1),
+            y1: i64::from(rect.y1),
+            x2: i64::from(rect.x2),
+            y2: i64::from(rect.y2),
+        }),
+        layer: None,
+        captions: match widget.captions.is_empty() {
+            false => widget
+                .captions
+                .iter()
+                .map(|caption| LocalizedText {
+                    lcid: Some(caption.lcid),
+                    language: sclbench_hmi::lcid_name(caption.lcid)
+                        .unwrap_or("?")
+                        .to_owned(),
+                    text: caption.text.clone(),
+                })
+                .collect(),
+            true => vec![LocalizedText {
+                lcid: None,
+                language: "caption".to_owned(),
+                text: widget.caption.clone(),
+            }],
+        },
+        tag: widget.tag.as_ref().map(|tag| WidgetTagModel {
+            name: tag.name.clone(),
+            address: tag.address.to_string(),
+            type_text: tag.data_type.to_string(),
+            via: match tag.via {
+                sclbench_hmi::BindingVia::Direct => "direct",
+                sclbench_hmi::BindingVia::Symbol => "symbol",
+            }
+            .to_owned(),
+        }),
+        text_list: widget
+            .tag
+            .as_ref()
+            .and_then(|tag| tag.symb_index)
+            .and_then(|index| data.text_lists.iter().find(|list| list.index == index))
+            .map(|list| panel_list_entries(&list.entries)),
     }
 }
 
@@ -352,19 +714,7 @@ fn from_panel(path: &str, panel: &PanelFile) -> Model {
                 name: None,
                 tag: tag.map(|tag| tag.name.clone()),
                 address: tag.map(|tag| tag.address.to_string()),
-                entries: list
-                    .entries
-                    .iter()
-                    .map(|entry| ListEntry {
-                        value: match entry.value {
-                            TextListValue::Default => ListValue::Default,
-                            TextListValue::Range { min, max } => ListValue::Range { min, max },
-                            TextListValue::Value(value) => ListValue::Value(value),
-                            TextListValue::Boolean(value) => ListValue::Boolean(value),
-                        },
-                        texts: entry.texts.iter().map(localized_from_panel).collect(),
-                    })
-                    .collect(),
+                entries: panel_list_entries(&list.entries),
                 understood: true,
             }
         })
@@ -373,6 +723,15 @@ fn from_panel(path: &str, panel: &PanelFile) -> Model {
     for (&number, &screen_index) in &data.screen_numbers {
         number_by_screen.entry(screen_index).or_insert(number);
     }
+    let screen_names: BTreeMap<u32, String> = data
+        .screen_numbers
+        .iter()
+        .filter_map(|(number, index)| {
+            data.screens
+                .get(*index)
+                .map(|screen| (*number, screen.name.clone()))
+        })
+        .collect();
     let screens = data
         .screens
         .iter()
@@ -382,8 +741,21 @@ fn from_panel(path: &str, panel: &PanelFile) -> Model {
             width: screen.width,
             height: screen.height,
             widgets: screen.widgets.len(),
+            widget_details: screen
+                .widgets
+                .iter()
+                .map(|widget| panel_widget(widget, data))
+                .collect(),
+            events: data
+                .events
+                .by_screen
+                .iter()
+                .find(|events| events.screen_index == screen.index)
+                .map(|events| event_bindings(&events.bindings, &screen_names))
+                .unwrap_or_default(),
         })
         .collect();
+    let global_events = event_bindings(&data.events.global, &screen_names);
     let limits = data
         .limits
         .iter()
@@ -397,6 +769,8 @@ fn from_panel(path: &str, panel: &PanelFile) -> Model {
                 value_type: limit.value_type,
                 min: limit.min,
                 max: limit.max,
+                min_text: limit.min.to_string(),
+                max_text: limit.max.to_string(),
                 range: limit.range_text(),
                 auth_level: limit.auth_level,
             }
@@ -426,8 +800,14 @@ fn from_panel(path: &str, panel: &PanelFile) -> Model {
         alarms,
         text_lists,
         screens,
+        screen_issues: BTreeMap::new(),
+        event_issues: BTreeMap::new(),
+        limit_issues: BTreeMap::new(),
+        warnings: Vec::new(),
+        global_events,
         limits,
         recipes,
+        exclusions: ProjectExclusions::default(),
         not_understood,
     }
 }
@@ -609,6 +989,149 @@ fn from_database(path: &str, data: &Database) -> Model {
             }
         })
         .collect();
+    let selected_device = data
+        .screens
+        .iter()
+        .filter(|screen| !matches!(screen.kind, sclbench_hmi::wincc::ScreenKind::Template))
+        .map(|screen| screen.device)
+        .min()
+        .or_else(|| data.screens.first().map(|screen| screen.device))
+        .or_else(|| data.events.global.iter().map(|events| events.device).min());
+    let mut excluded_devices: BTreeMap<i64, ExcludedDevice> = BTreeMap::new();
+    let mut template_screens = 0;
+    let mut template_widgets = 0;
+    for screen in &data.screens {
+        if matches!(screen.kind, sclbench_hmi::wincc::ScreenKind::Template) {
+            template_screens += 1;
+            template_widgets += screen.widgets.len();
+            continue;
+        }
+        if Some(screen.device) == selected_device {
+            continue;
+        }
+        let entry = excluded_devices
+            .entry(screen.device)
+            .or_insert_with(|| ExcludedDevice {
+                device: screen.device,
+                screens: 0,
+                widgets: 0,
+                events: 0,
+            });
+        entry.screens += 1;
+        entry.widgets += screen.widgets.len();
+    }
+    for events in &data.events.global {
+        if Some(events.device) == selected_device {
+            continue;
+        }
+        excluded_devices
+            .entry(events.device)
+            .or_insert_with(|| ExcludedDevice {
+                device: events.device,
+                screens: 0,
+                widgets: 0,
+                events: 0,
+            })
+            .events += events.bindings.len();
+    }
+    for events in &data.events.by_screen {
+        if Some(events.device) == selected_device {
+            continue;
+        }
+        excluded_devices
+            .entry(events.device)
+            .or_insert_with(|| ExcludedDevice {
+                device: events.device,
+                screens: 0,
+                widgets: 0,
+                events: 0,
+            })
+            .events += events.bindings.len();
+    }
+    let exclusions = ProjectExclusions {
+        devices: excluded_devices.into_values().collect(),
+        template_screens,
+        template_widgets,
+    };
+    let screen_names: BTreeMap<u32, String> = data
+        .screens
+        .iter()
+        .filter_map(|screen| {
+            u32::try_from(screen.number)
+                .ok()
+                .map(|number| (number, screen.name.clone()))
+        })
+        .collect();
+    let screens = data
+        .screens
+        .iter()
+        .filter(|screen| {
+            Some(screen.device) == selected_device
+                && !matches!(screen.kind, sclbench_hmi::wincc::ScreenKind::Template)
+        })
+        .map(|screen| Screen {
+            number: if matches!(screen.kind, sclbench_hmi::wincc::ScreenKind::Overview) {
+                None
+            } else {
+                u32::try_from(screen.number).ok()
+            },
+            name: screen.name.clone(),
+            width: screen
+                .size
+                .as_ref()
+                .and_then(|size| u16::try_from(size.width).ok())
+                .unwrap_or(0),
+            height: screen
+                .size
+                .as_ref()
+                .and_then(|size| u16::try_from(size.height).ok())
+                .unwrap_or(0),
+            widgets: screen.widgets.len(),
+            widget_details: screen
+                .widgets
+                .iter()
+                .map(|widget| project_widget(widget, data))
+                .collect(),
+            events: data
+                .events
+                .by_screen
+                .iter()
+                .find(|events| {
+                    Some(events.device) == selected_device && events.screen_number == screen.number
+                })
+                .map(|events| project_event_bindings(&events.bindings, &screen_names))
+                .unwrap_or_default(),
+        })
+        .collect();
+    let global_events = data
+        .events
+        .global
+        .iter()
+        .find(|events| Some(events.device) == selected_device)
+        .map(|events| project_event_bindings(&events.bindings, &screen_names))
+        .unwrap_or_default();
+    let limits = data
+        .limits
+        .iter()
+        .map(|limit| {
+            let tag = data.tags.get(limit.tag_index);
+            let min_text = limit_bound_label(&limit.low);
+            let max_text = limit_bound_label(&limit.high);
+            Limit {
+                index: limit.tag_index,
+                name: None,
+                tag: tag.map(|tag| tag.name.clone()),
+                address: tag.map(|tag| field_text(&tag.address)),
+                value_type: 0,
+                min: limit_bound_u32(&limit.low),
+                max: limit_bound_u32(&limit.high),
+                min_text: min_text.clone(),
+                max_text: max_text.clone(),
+                range: format!("{min_text}..{max_text}"),
+                auth_level: None,
+            }
+        })
+        .collect();
     Model {
         path: path.to_owned(),
         format: FormatKind::Project,
@@ -619,9 +1142,15 @@ fn from_database(path: &str, data: &Database) -> Model {
         tags,
         alarms,
         text_lists,
-        screens: Vec::new(),
-        limits: Vec::new(),
+        screens,
+        screen_issues: data.screen_issues.clone(),
+        event_issues: data.event_issues.clone(),
+        limit_issues: data.limit_issues.clone(),
+        warnings: data.warnings.clone(),
+        global_events,
+        limits,
         recipes: Vec::new(),
+        exclusions,
         not_understood,
     }
 }
@@ -630,4 +1159,350 @@ fn field_text<T: std::fmt::Display>(field: &Field<T>) -> String {
     field
         .display_text()
         .unwrap_or_else(|| "<missing>".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unread_event_actions_walk_lists_and_keep_section_names_only() {
+        let action = Action::Protected {
+            level: 1,
+            inner: Box::new(Action::List(vec![
+                Action::Other {
+                    section: "FUNC_SETSYSVAR".into(),
+                    index: 3,
+                },
+                Action::MessageWindow { index: 9, op: 2 },
+                Action::RecipeTransfer {
+                    direction: RecipeDirection::FromPlc,
+                    index: 4,
+                },
+                Action::SecuritySkipped {
+                    section: "FUNC_SETPASSWOR".into(),
+                    index: 2,
+                },
+                Action::UpdateArea {
+                    index: 5,
+                    mode: 1,
+                    id: 7,
+                },
+                Action::ClearMessages,
+                Action::ActivatePreviousScreen,
+                Action::SetLanguage { value: -1 },
+                Action::SetDeviceMode { mode: 2 },
+            ])),
+        };
+        let mut sections = Vec::new();
+        collect_unread_action_sections(&action, &mut sections);
+        assert_eq!(
+            sections,
+            vec![
+                "FUNC_SETSYSVAR",
+                "FUNC_MSGWIN",
+                "FUNC_RECIPE_FRO",
+                "FUNC_SETPASSWOR",
+                "FUNC_UPDATEAREA"
+            ]
+        );
+    }
+
+    fn project_widget(name: &str) -> sclbench_hmi::wincc::Widget {
+        sclbench_hmi::wincc::Widget {
+            captions: Vec::new(),
+            tag_index: None,
+            group: None,
+            kind: sclbench_hmi::wincc::WidgetKind::Button,
+            name: name.into(),
+            layer: 0,
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 10,
+        }
+    }
+
+    fn project_screen(
+        device: i64,
+        number: i64,
+        name: &str,
+        kind: sclbench_hmi::wincc::ScreenKind,
+        widgets: usize,
+    ) -> sclbench_hmi::wincc::Screen {
+        sclbench_hmi::wincc::Screen {
+            size: Some(sclbench_hmi::wincc::Size {
+                width: 320,
+                height: 240,
+            }),
+            device,
+            device_type: "Panel".into(),
+            number,
+            name: name.into(),
+            kind,
+            duplicate_number: false,
+            widgets: (0..widgets)
+                .map(|index| project_widget(&format!("W{index}")))
+                .collect(),
+        }
+    }
+
+    fn key_event(key: &str) -> sclbench_hmi::wincc::KeyEvent {
+        sclbench_hmi::wincc::KeyEvent {
+            key_name: key.into(),
+            key_code: 1,
+            edge: sclbench_hmi::KeyEdge::Press,
+            actions: vec![Action::SetBit {
+                tag: None,
+                tag_name: Some("T".into()),
+                address: None,
+            }],
+        }
+    }
+
+    fn multi_device_database() -> Database {
+        Database {
+            limits: Vec::new(),
+            limit_issues: BTreeMap::new(),
+            screens: vec![
+                project_screen(1, 1, "Main", sclbench_hmi::wincc::ScreenKind::Ordinary, 1),
+                project_screen(
+                    1,
+                    -1,
+                    "Template",
+                    sclbench_hmi::wincc::ScreenKind::Template,
+                    1,
+                ),
+                project_screen(2, 1, "Second", sclbench_hmi::wincc::ScreenKind::Ordinary, 2),
+            ],
+            screen_issues: BTreeMap::new(),
+            events: sclbench_hmi::wincc::ProjectEvents {
+                global: vec![
+                    sclbench_hmi::wincc::GlobalKeyEvents {
+                        device: 1,
+                        bindings: vec![key_event("F1")],
+                    },
+                    sclbench_hmi::wincc::GlobalKeyEvents {
+                        device: 2,
+                        bindings: vec![key_event("F2"), key_event("F3")],
+                    },
+                ],
+                by_screen: vec![sclbench_hmi::wincc::ScreenKeyEvents {
+                    device: 2,
+                    screen_number: 1,
+                    screen_name: "Second".into(),
+                    bindings: vec![key_event("F4")],
+                }],
+                lifecycle_not_read: 0,
+            },
+            event_issues: BTreeMap::new(),
+            tags: Vec::new(),
+            connections: Vec::new(),
+            languages: Vec::new(),
+            alarms: Vec::new(),
+            text_lists: Vec::new(),
+            system_message_count: 0,
+            analog_alarm_count: 0,
+            controller_alarm_count: 0,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn widget_database(x: i64, layer: i64) -> Database {
+        let mut data = multi_device_database();
+        data.screens.clear();
+        data.events.global.clear();
+        data.events.by_screen.clear();
+        let mut screen = project_screen(1, 1, "Main", sclbench_hmi::wincc::ScreenKind::Ordinary, 1);
+        screen.widgets[0].x = x;
+        screen.widgets[0].y = 0;
+        screen.widgets[0].width = 10;
+        screen.widgets[0].height = 10;
+        screen.widgets[0].layer = layer;
+        data.screens.push(screen);
+        data
+    }
+
+    #[test]
+    fn project_widget_negative_coordinates_and_layers_are_compared_as_numbers() {
+        let a = from_database("synthetic", &widget_database(-1, 3));
+        assert_eq!(
+            a.screens[0].widget_details[0].rect,
+            Some(WidgetRect {
+                x1: -1,
+                y1: 0,
+                x2: 9,
+                y2: 10,
+            })
+        );
+        assert_eq!(a.screens[0].widget_details[0].layer, Some(3));
+        let shifted = from_database("synthetic", &widget_database(-2, 3));
+        let report = crate::hmi::diff::compare::compare(&a, &shifted);
+        assert!(report.differs, "{report:?}");
+        let screens = report.screens.as_ref().unwrap();
+        assert_eq!(screens.differs, 1, "{screens:?}");
+        let fields = &screens.differ_rows[0].fields;
+        assert!(
+            fields.iter().any(|field| {
+                field.name.contains("position")
+                    && field.a == "-1,0..9,10"
+                    && field.b == "-2,0..8,10"
+            }),
+            "{fields:?}"
+        );
+
+        let relaid = from_database("synthetic", &widget_database(-1, 4));
+        let report = crate::hmi::diff::compare::compare(&a, &relaid);
+        assert!(report.differs, "{report:?}");
+        let screens = report.screens.as_ref().unwrap();
+        assert_eq!(screens.differs, 1, "{screens:?}");
+        let fields = &screens.differ_rows[0].fields;
+        assert!(
+            fields
+                .iter()
+                .any(|field| { field.name.contains("layer") && field.a == "3" && field.b == "4" }),
+            "{fields:?}"
+        );
+    }
+
+    #[test]
+    fn database_warnings_reach_not_compared_by_table_section_or_general_line() {
+        let mut a_data = widget_database(-1, 3);
+        a_data.warnings = vec![
+            Warning {
+                table: "HmiScreenItemTable",
+                rows_read: 3,
+                catalog_rows: 5,
+            },
+            Warning {
+                table: "FutureTable",
+                rows_read: 1,
+                catalog_rows: 2,
+            },
+        ];
+        let mut b_data = a_data.clone();
+        b_data.warnings.clear();
+        let a = from_database("synthetic", &a_data);
+        let b = from_database("synthetic", &b_data);
+        assert_eq!(a.warnings, a_data.warnings);
+        let report = crate::hmi::diff::compare::compare(&a, &b);
+        assert!(!report.differs, "{report:?}");
+        assert_eq!(report.exit_code, 0);
+        assert!(report.not_understood.is_empty());
+        let screen = report
+            .not_compared
+            .iter()
+            .find(|row| row.sections == vec!["screens"])
+            .expect("screen warning row");
+        assert_eq!(screen.only_in, Some("A"));
+        assert!(
+            screen
+                .what
+                .contains("table HmiScreenItemTable: 3 rows read, catalog rcrows is 5"),
+            "{screen:?}"
+        );
+        let general = report
+            .not_compared
+            .iter()
+            .find(|row| row.sections.is_empty())
+            .expect("general warning row");
+        assert_eq!(general.only_in, Some("A"));
+        assert!(
+            general
+                .what
+                .contains("table FutureTable: 1 rows read, catalog rcrows is 2"),
+            "{general:?}"
+        );
+    }
+
+    #[test]
+    fn other_devices_and_template_content_are_named_not_compared_with_counts() {
+        let mut data = multi_device_database();
+        let model = from_database("synthetic", &data);
+        assert_eq!(model.screens.len(), 1);
+        assert_eq!(model.screens[0].name, "Main");
+        assert_eq!(model.global_events.len(), 1);
+        assert_eq!(
+            model.exclusions,
+            ProjectExclusions {
+                devices: vec![ExcludedDevice {
+                    device: 2,
+                    screens: 1,
+                    widgets: 2,
+                    events: 3,
+                }],
+                template_screens: 1,
+                template_widgets: 1,
+            }
+        );
+        let mut clean_data = multi_device_database();
+        clean_data.screens.clear();
+        clean_data.events.global.clear();
+        clean_data.events.by_screen.clear();
+        let clean = from_database("synthetic", &clean_data);
+        let report = crate::hmi::diff::compare::compare(&model, &clean);
+        let device = report
+            .not_compared
+            .iter()
+            .find(|row| row.what.contains("device 2: "))
+            .expect("device exclusion row");
+        assert!(device.what.contains("1 screen"), "{device:?}");
+        assert!(device.what.contains("2 widgets"), "{device:?}");
+        assert!(
+            device.what.contains("3 key and button bindings"),
+            "{device:?}"
+        );
+        assert_eq!(device.only_in, Some("A"));
+        assert_eq!(device.sections, vec!["screens", "events"]);
+        let template = report
+            .not_compared
+            .iter()
+            .find(|row| row.what.contains("template screen content: "))
+            .expect("template exclusion row");
+        assert!(
+            template.what.contains("1 template screen, 1 widget"),
+            "{template:?}"
+        );
+        assert_eq!(template.sections, vec!["screens"]);
+
+        // The selected device has no global events: another device's global
+        // bindings are not used as their fallback.
+        data.events.global.retain(|events| events.device == 2);
+        let model = from_database("synthetic", &data);
+        assert!(model.global_events.is_empty());
+        assert_eq!(model.exclusions.devices[0].events, 3);
+    }
+
+    #[test]
+    fn project_actions_known_only_by_name_keep_their_unread_sections() {
+        let bindings = project_event_bindings(
+            &[sclbench_hmi::wincc::KeyEvent {
+                key_name: "F1".into(),
+                key_code: 1,
+                edge: sclbench_hmi::KeyEdge::Press,
+                actions: vec![Action::Other {
+                    section: "FUNC_SETSYSVAR".into(),
+                    index: 0,
+                }],
+            }],
+            &BTreeMap::new(),
+        );
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].unread_sections, vec!["FUNC_SETSYSVAR"]);
+    }
+
+    #[test]
+    fn message_window_ops_six_and_seven_are_named_others_stay_numbered() {
+        let names = BTreeMap::new();
+        for (op, expected) in [
+            (6, "ShowAlarmWindow()"),
+            (7, "HideAlarmWindow()"),
+            (2, "MessageWindow(op=2)"),
+        ] {
+            assert_eq!(
+                event_action_text(&Action::MessageWindow { index: 0, op }, &names),
+                expected
+            );
+        }
+    }
 }

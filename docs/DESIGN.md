@@ -123,7 +123,24 @@ bit alarms (number, class, trigger and acknowledge tag/bit with PLC address, and
 default text per project language), and its text lists (name, each value/range
 with text per project language), by contents rather than extension and read
 only; a database of another version (not 611 or 782) or without the flexible
-tables is refused with a clear reason. Screens are not read yet, Siemens system message texts are
+tables is refused with a clear reason. The reader joins active `HmiScreenTable` and
+`HmiScreenItemTable` rows through `HmiBasicTable` object and parent IDs. Screen
+numbers are local to DeviceNumber. The overview is number zero. Of the
+internal screens numbered −1, only the named template is shown. The reader
+keeps overlapping direct items separate, flags duplicate numbers and counts
+unsupported and nested items in `screen_issues`. Text fields and buttons
+use the localized Text and TextOff references. Numeric and symbolic fields
+show the tag of a single enabled ProcessValue binding. Screen sizes are
+design dimensions, so the overview strip can be smaller than the panel.
+
+ByteBlob properties use bounded typed records. Only single-leaf LOB trees
+on pages allocated to the owning table are followed. An unsupported shape
+or property leaves the affected size, caption or binding unresolved.
+Low and high tag bounds use constant references to `HmiConstValueTable`.
+JSON `limits` preserves decimal text and the active tag index. Unresolved
+bounds have null values and a reason, absent bounds have neither a value
+nor a reason. Project events, recipes, intermediate limits, button on-state
+text and widget text-list links are still unread. Siemens system message texts are
 counted only, analog and controller alarms are counted and named as not read when
 present, and user administration is never read. `sclbench hmi add PLANT.sclb
 FILE.hmi` keeps the whole `.hmi` file byte for byte as an original of kind
@@ -198,21 +215,44 @@ list already taken by another list's near match is not claimed again), and for
 two unnamed sides as `probably the same list`; the rest are `not paired` (no
 name is claimed) and are counted as a difference, as are `probably` near
 matches, for every pair of formats. An unnamed list may appear several times
-in a backup (one per use). Languages and connection names (with connection
-parameters only when both sides hold them) are compared, and for two panels
-screens (by number, then name), limits and recipes are compared too; what only
-one format holds (comments, alarm classes, text list types/ranges in a `.hmi`;
-screens, limits, recipes, events, pictures, dynamic links, area pointers, system
-areas, LED assignments, connection parameters and tag cycle times in a panel)
-is said once as `not compared: ... (only in A|B)`, and what both hold but is not
-compared as `not compared yet: ...`. Rows the reader did not understand are
-listed as `not understood`, with their reason and number, and never count as
-equal or different. Text output prints counts per section first, then rows,
-cutting a section to 20 rows with `and N more (--all)`; JSON is always complete.
-Exit 0 only when everything compared is equal; 1 when anything compared
-differs (including renamed tags, `probably` near matches, `not paired` lists,
-`spaces only` text differences and only-in rows) or an input cannot be read
-(like the other compare commands); 2 on parse diagnostics.
+in a backup (one per use). In a `.hmi` project against a panel, lists only the
+project has are reported as `only in the project (a panel holds only the lists
+its screens use)` and do not count as a difference; when a project list was
+compiled more than once the same count is annotated `N project lists compiled
+more than once` so the numbers add up. Languages and connection names (with
+connection parameters only when both sides hold them) are compared. For two
+panels, screens are paired by number then name and compare size, widget count
+and, for widgets paired by content or position, position, caption, tag and
+text list (a moved but otherwise equal widget is one position row); limits are
+paired by content (tag, address, range, type and access level), equal content
+is the same wherever it stands, the remaining limits of one tag pair in order
+as `differs`, and limits of different tags never pair; events (global and per
+screen) are paired by key/widget and trigger with duplicates in order, one row
+per difference naming the screen or global, the key and old -> new action with
+screen and tag names, never internal indexes, so a reordered file with the same
+meaning has no difference; actions met in paired bindings whose record content
+is not read (`Other` sections, skipped password sections, recipe transfer,
+`MessageWindow` and `UpdateArea` records) also make one `not compared yet` row
+`the content of N event actions (sections, sorted)`, per-side when the counts
+differ, with password sections named only; record indexes are not compared;
+recipes are compared too. What a format does not hold (comments, alarm classes,
+text list types/ranges in a `.hmi`; for a project against a panel screens,
+events, limits and recipes; for two projects these four on both sides;
+pictures, dynamic links, area pointers, system areas, LED assignments,
+connection parameters, tag cycle times and scaling, tag access levels in a
+panel) is said once as `not compared: ... (only in A|B)` or, when both sides
+lack it, as `not compared yet: ...`. Each JSON `not_compared` row also carries
+its stable `sections` machine keys beside the English text. When nothing
+compared differs, the text ends with one line `no difference in what was
+compared; not compared: ...` naming everything not compared, whatever the
+reason. Rows the reader did not understand are listed as
+`not understood`, with their reason and number, and never count as equal or
+different. Text output prints counts per section first, then rows, cutting a
+section to 20 rows with `and N more (--all)`; JSON is always complete. Exit 0
+only when everything compared is equal; 1 when anything compared differs
+(including renamed tags, `probably` near matches, `not paired` lists, `spaces
+only` text differences and only-in rows) or an input cannot be read (like the
+other compare commands); 2 on parse diagnostics.
 
 Panel projects (WinCC flexible `PDATA.FWX`, `sclbench hmi add`) are evidence of
 rank 6 like documents: their tags, alarm texts, text lists (value to text), screen
@@ -335,7 +375,7 @@ the sync folder's `s7sync.ini`); `U` then compares at once, `Shift+U` or the
 window's `Change…` picks another. `Show difference` reads both sides straight
 from their folders with `sclbench project diff-text` (no scratch copy), and
 `R Take from upload` reuses `online_restore`: the upload tree is copied into a
-fresh marked scratch copy (`sclbench-upload-scratch.txt`, never written and
+fresh marked scratch copy (`sclbench-scratch.txt`, never written and
 never passed to COM itself), then the project write, merged DB source,
 positional mark, source update, sync/`.sclb` and stamps are the CPU take's.
 
@@ -1849,7 +1889,8 @@ owner decides what stays a plan. Nothing outside this section may rely on it.
 keeping and showing a `.hmi` project database is built for tags, alarms, their
 texts, text lists and project languages: `sclbench hmi show FILE.hmi [--json]`
 lists them read only, and `sclbench hmi add PLANT.sclb FILE.hmi` keeps the whole
-file as `hmi-project`. Screens in a `.hmi` database are not read yet, LOB-stored
+file as `hmi-project`. Project screen layouts and constant tag limits are
+available in `hmi show` only. LOB-stored
 language texts are not read, Siemens system message texts are counted only, and
 `hmi dump` and `hmi extract` do not use a kept `.hmi` yet (they name it as kept
 and not used); export and context show its evidence through the same matcher as

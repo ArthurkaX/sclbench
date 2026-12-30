@@ -13,7 +13,12 @@ use std::collections::{BTreeMap, HashMap};
 
 const NO_BIT: i64 = 0x7fff_ffff;
 
+pub(super) type FullTexts = HashMap<(usize, i64), Result<String, String>>;
+
 pub(super) struct Extras {
+    pub text_table: Option<Table>,
+    pub text_index: HashMap<[u8; 16], usize>,
+    pub full_texts: FullTexts,
     pub languages: Vec<Language>,
     pub alarms: Vec<Alarm>,
     pub text_lists: Vec<TextList>,
@@ -139,11 +144,160 @@ fn parse_text_index(table: Option<&Table>) -> Result<HashMap<[u8; 16], usize>, E
     Ok(index)
 }
 
+fn read_varint_len(bytes: &[u8], pos: &mut usize) -> Result<usize, &'static str> {
+    let mut len: usize = 0;
+    let mut shift = 0u32;
+    loop {
+        let &b = bytes.get(*pos).ok_or("truncated text length")?;
+        *pos += 1;
+        len |= usize::from(b & 0x7f)
+            .checked_shl(shift)
+            .ok_or("text length overflow")?;
+        if b & 0x80 == 0 {
+            return Ok(len);
+        }
+        shift += 7;
+        if shift >= 28 {
+            return Err("unsupported text length");
+        }
+    }
+}
+
+fn read_hashtable_string<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a str, &'static str> {
+    if bytes.get(*pos) != Some(&0x0e) {
+        return Err("unexpected TextHashtable string tag");
+    }
+    *pos += 1;
+    let len = read_varint_len(bytes, pos)?;
+    let end = pos.checked_add(len).ok_or("text length overflow")?;
+    let slice = bytes.get(*pos..end).ok_or("truncated TextHashtable text")?;
+    *pos = end;
+    std::str::from_utf8(slice).map_err(|_| "invalid TextHashtable UTF-8")
+}
+
+fn unescape_text_xml(raw: &str) -> String {
+    let inner = raw
+        .strip_prefix("<text>")
+        .and_then(|s| s.strip_suffix("</text>"))
+        .unwrap_or(raw);
+    if !inner.contains('&') {
+        return inner.to_owned();
+    }
+    inner
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// Parse WinCC flexible `HmiTextTable.TextHashtable` (`ByteBlob` `0x11` map of
+/// locale -> `<text>...</text>` UTF-8 strings).
+fn decode_text_hashtable(bytes: &[u8]) -> Result<BTreeMap<String, String>, &'static str> {
+    if bytes.len() < 27 + 9 {
+        return Err("truncated TextHashtable header");
+    }
+    let end = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    if end < 27 || end > bytes.len() {
+        return Err("invalid TextHashtable end offset");
+    }
+    if bytes[4..16] != [0; 12] || &bytes[16..23] != b"\x05Start\x11" {
+        return Err("unexpected TextHashtable header");
+    }
+    if !bytes[end..].starts_with(b"\x08TypeInfo") {
+        return Err("missing TextHashtable TypeInfo");
+    }
+    let count = u32::from_le_bytes([bytes[23], bytes[24], bytes[25], bytes[26]]) as usize;
+    let body = &bytes[..end];
+    let mut pos = 27;
+    let mut out = BTreeMap::new();
+    for _ in 0..count {
+        let key = read_hashtable_string(body, &mut pos)?;
+        let value = read_hashtable_string(body, &mut pos)?;
+        out.insert(key.to_owned(), unescape_text_xml(value));
+    }
+    if pos != end {
+        return Err("TextHashtable count mismatch");
+    }
+    Ok(out)
+}
+
+fn resolve_full_text(
+    db: &mdf::Database<'_>,
+    text_table: Option<&Table>,
+    languages: &[Language],
+) -> FullTexts {
+    let mut out = FullTexts::new();
+    let Some(table) = text_table else {
+        return out;
+    };
+    let hash_col = table.column("TextHashtable");
+    let lobs = db.lobs("HmiTextTable");
+    for (row_idx, row) in table.rows().iter().enumerate() {
+        for language in languages {
+            let col_name = format!("Language{}", language.number);
+            let Some(col) = table.column(&col_name) else {
+                continue;
+            };
+            let Some(Value::Text(inline)) = row.get(col) else {
+                continue;
+            };
+            if inline.chars().count() != 100 {
+                continue;
+            }
+            let Some(hcol) = hash_col else {
+                out.insert(
+                    (row_idx, language.number),
+                    Err(format!(
+                        "text for {} is cut at 100 characters (TextHashtable column missing)",
+                        language.name
+                    )),
+                );
+                continue;
+            };
+            let resolved = match row.get(hcol) {
+                Some(Value::Bytes(bytes)) => decode_text_hashtable(bytes).map_err(String::from),
+                Some(Value::LobPointer(ptr)) => lobs
+                    .as_ref()
+                    .map_err(ToString::to_string)
+                    .and_then(|l| l.read(ptr).map_err(|e| e.to_string()))
+                    .and_then(|b| decode_text_hashtable(b).map_err(String::from)),
+                _ => Err("missing TextHashtable".to_owned()),
+            };
+            let result = match resolved {
+                Ok(map) => match map.get(&language.name) {
+                    Some(full)
+                        if full.chars().count() >= 100 && full.starts_with(inline.as_str()) =>
+                    {
+                        Ok(full.clone())
+                    }
+                    Some(_) => Err(format!(
+                        "text for {} is cut at 100 characters (TextHashtable entry does not match inline prefix)",
+                        language.name
+                    )),
+                    None => Err(format!(
+                        "text for {} is cut at 100 characters (no {} entry in TextHashtable)",
+                        language.name, language.name
+                    )),
+                },
+                Err(e) => Err(format!(
+                    "text for {} is cut at 100 characters ({e})",
+                    language.name
+                )),
+            };
+            out.insert((row_idx, language.number), result);
+        }
+    }
+    out
+}
+
 fn read_localized(
     table: &Table,
-    row: &Row,
+    row_index: usize,
+    full_texts: &FullTexts,
     languages: &[Language],
 ) -> (Vec<LocalizedText>, Vec<String>) {
+    let row = &table.rows()[row_index];
     let mut texts = Vec::with_capacity(languages.len());
     let mut problems = Vec::new();
     for language in languages {
@@ -157,7 +311,14 @@ fn read_localized(
                 String::new()
             }
             Some(index) => match row.get(index) {
-                Some(Value::Text(text)) => text.clone(),
+                Some(Value::Text(text)) => match full_texts.get(&(row_index, language.number)) {
+                    Some(Ok(full)) => full.clone(),
+                    Some(Err(reason)) => {
+                        problems.push(reason.clone());
+                        text.clone()
+                    }
+                    None => text.clone(),
+                },
                 Some(Value::Null) => String::new(),
                 Some(Value::LobPointer(_)) => {
                     problems.push(format!(
@@ -185,17 +346,22 @@ fn read_localized(
     (texts, problems)
 }
 
-fn texts_by_id(
+pub(super) struct TextContext<'a> {
+    pub table: Option<&'a Table>,
+    pub index: &'a HashMap<[u8; 16], usize>,
+    pub full_texts: &'a FullTexts,
+    pub basics: &'a HashMap<[u8; 16], BasicRow>,
+    pub languages: &'a [Language],
+}
+
+pub(super) fn texts_by_id(
     id: Option<[u8; 16]>,
-    text_table: Option<&Table>,
-    text_index: &HashMap<[u8; 16], usize>,
-    basics: &HashMap<[u8; 16], BasicRow>,
-    languages: &[Language],
+    ctx: &TextContext<'_>,
 ) -> (Vec<LocalizedText>, Vec<String>) {
     let Some(id) = id else {
         return (Vec::new(), vec!["no text row is referenced".into()]);
     };
-    let Some(table) = text_table else {
+    let Some(table) = ctx.table else {
         return (
             Vec::new(),
             vec![format!(
@@ -204,13 +370,13 @@ fn texts_by_id(
             )],
         );
     };
-    let Some(&position) = text_index.get(&id) else {
+    let Some(&position) = ctx.index.get(&id) else {
         return (
             Vec::new(),
             vec![format!("text row {} is missing", guid_hex(&id))],
         );
     };
-    if basics.get(&id).is_some_and(|basic| !basic.active()) {
+    if ctx.basics.get(&id).is_some_and(|basic| !basic.active()) {
         return (
             Vec::new(),
             vec![format!(
@@ -219,7 +385,7 @@ fn texts_by_id(
             )],
         );
     }
-    read_localized(table, &table.rows()[position], languages)
+    read_localized(table, position, ctx.full_texts, ctx.languages)
 }
 
 fn parse_classes(
@@ -400,16 +566,13 @@ fn resolve_acknowledge(
 fn parse_alarms(
     table: Option<&Table>,
     class_table: Option<&Table>,
-    text_table: Option<&Table>,
-    basics: &HashMap<[u8; 16], BasicRow>,
     tags: &HashMap<[u8; 16], TagLink>,
-    languages: &[Language],
-    text_index: &HashMap<[u8; 16], usize>,
+    ctx: &TextContext<'_>,
 ) -> Result<Vec<Alarm>, Error> {
     let Some(table) = table else {
         return Ok(Vec::new());
     };
-    let classes = parse_classes(class_table, basics)?;
+    let classes = parse_classes(class_table, ctx.basics)?;
     let id_column = super::required_column(table, "HmiBitMessageTable", "Id")?;
     let number_column = super::required_column(table, "HmiBitMessageTable", "MessageNumber")?;
     let class_column = super::required_column(table, "HmiBitMessageTable", "MessageClassId")?;
@@ -424,7 +587,7 @@ fn parse_alarms(
     let mut alarms = Vec::new();
     for row in table.rows() {
         let id = guid_at(row, id_column, "HmiBitMessageTable", "Id")?;
-        if !active_basic(basics, &id) {
+        if !active_basic(ctx.basics, &id) {
             continue;
         }
         let message_number = integer_at(row, number_column, "HmiBitMessageTable", "MessageNumber")?;
@@ -472,7 +635,7 @@ fn parse_alarms(
         )?;
         let acknowledge = resolve_acknowledge(ack_tag, ack_bit, tags);
         let text_id = optional_guid_at(row, text_column, "HmiBitMessageTable", "DefaultTextId")?;
-        let (texts, problems) = texts_by_id(text_id, text_table, text_index, basics, languages);
+        let (texts, problems) = texts_by_id(text_id, ctx);
         alarms.push(Alarm {
             message_number,
             number: message_number,
@@ -547,20 +710,17 @@ fn parse_ranges(
 fn parse_text_lists(
     table: Option<&Table>,
     range_table: Option<&Table>,
-    text_table: Option<&Table>,
-    basics: &HashMap<[u8; 16], BasicRow>,
-    languages: &[Language],
-    text_index: &HashMap<[u8; 16], usize>,
+    ctx: &TextContext<'_>,
 ) -> Result<Vec<TextList>, Error> {
     let Some(table) = table else {
         return Ok(Vec::new());
     };
-    let mut ranges = parse_ranges(range_table, basics)?;
+    let mut ranges = parse_ranges(range_table, ctx.basics)?;
     let id_column = super::required_column(table, "HmiTextListTable", "Id")?;
     let mut pending = Vec::new();
     for row in table.rows() {
         let id = guid_at(row, id_column, "HmiTextListTable", "Id")?;
-        let Some(basic) = basics.get(&id) else {
+        let Some(basic) = ctx.basics.get(&id) else {
             continue;
         };
         if !basic.active() {
@@ -573,8 +733,7 @@ fn parse_text_lists(
         let entries = entries
             .into_iter()
             .map(|range| {
-                let (texts, problems) =
-                    texts_by_id(range.handle, text_table, text_index, basics, languages);
+                let (texts, problems) = texts_by_id(range.handle, ctx);
                 TextListEntry {
                     min: range.from,
                     max: range.to,
@@ -629,24 +788,25 @@ pub(super) fn read_extras(
 
     let languages = parse_languages(language_table.as_ref(), basics)?;
     let text_index = parse_text_index(text_table.as_ref())?;
+    let full_texts = resolve_full_text(db, text_table.as_ref(), &languages);
+    let text_ctx = TextContext {
+        table: text_table.as_ref(),
+        index: &text_index,
+        full_texts: &full_texts,
+        basics,
+        languages: &languages,
+    };
     let alarms = parse_alarms(
         message_table.as_ref(),
         class_table.as_ref(),
-        text_table.as_ref(),
-        basics,
         tags,
-        &languages,
-        &text_index,
+        &text_ctx,
     )?;
-    let text_lists = parse_text_lists(
-        list_table.as_ref(),
-        range_table.as_ref(),
-        text_table.as_ref(),
-        basics,
-        &languages,
-        &text_index,
-    )?;
+    let text_lists = parse_text_lists(list_table.as_ref(), range_table.as_ref(), &text_ctx)?;
     Ok(Extras {
+        text_table,
+        text_index,
+        full_texts,
         languages,
         alarms,
         text_lists,
@@ -666,4 +826,59 @@ pub(super) fn read_extras(
             basics,
         )?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encode_varint(mut n: usize, out: &mut Vec<u8>) {
+        loop {
+            let mut b = (n & 0x7f) as u8;
+            n >>= 7;
+            if n != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if n == 0 {
+                break;
+            }
+        }
+    }
+
+    fn hashtable_blob(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut out = vec![0u8; 16];
+        out.extend_from_slice(b"\x05Start\x11");
+        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for (k, v) in entries {
+            out.push(0x0e);
+            encode_varint(k.len(), &mut out);
+            out.extend_from_slice(k.as_bytes());
+            out.push(0x0e);
+            encode_varint(v.len(), &mut out);
+            out.extend_from_slice(v.as_bytes());
+        }
+        let end = out.len() as u32;
+        out[..4].copy_from_slice(&end.to_le_bytes());
+        out.extend_from_slice(b"\x08TypeInfo\0\0\0\0");
+        out
+    }
+
+    #[test]
+    fn decodes_text_hashtable_with_varint_lengths_and_entities() {
+        let full = "A".repeat(120) + " <tag> & \"q\"";
+        let wrapped = format!(
+            "<text>{}</text>",
+            "A".repeat(120) + " &lt;tag&gt; &amp; &quot;q&quot;"
+        );
+        let blob = hashtable_blob(&[("de-DE", &wrapped)]);
+        let map = decode_text_hashtable(&blob).unwrap();
+        assert_eq!(map.get("de-DE").map(String::as_str), Some(full.as_str()));
+
+        // Truncated or mismatched blobs are refused.
+        assert!(decode_text_hashtable(&blob[..10]).is_err());
+        let mut bad = blob.clone();
+        bad[23] = 2;
+        assert!(decode_text_hashtable(&bad).is_err());
+    }
 }

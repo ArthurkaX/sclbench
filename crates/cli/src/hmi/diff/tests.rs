@@ -1,7 +1,8 @@
 use super::compare::compare;
 use super::model::{
-    Alarm, AlarmBitAddress, Connection, ConnectionDetails, FormatKind, Limit, ListEntry, ListValue,
-    LocalizedText, Model, NotUnderstood, Recipe, Screen, Tag, TextList, language_label,
+    Alarm, AlarmBitAddress, Connection, ConnectionDetails, EventBinding, FormatKind, Limit,
+    ListEntry, ListValue, LocalizedText, Model, NotUnderstood, Recipe, Screen, Tag, TextList,
+    WidgetModel, WidgetRect, WidgetTagModel, language_label,
 };
 use super::{ROW_LIMIT, text as render_text};
 
@@ -17,8 +18,14 @@ fn model(format: FormatKind) -> Model {
         alarms: Vec::new(),
         text_lists: Vec::new(),
         screens: Vec::new(),
+        screen_issues: std::collections::BTreeMap::new(),
+        event_issues: std::collections::BTreeMap::new(),
+        limit_issues: std::collections::BTreeMap::new(),
+        warnings: Vec::new(),
+        global_events: Vec::new(),
         limits: Vec::new(),
         recipes: Vec::new(),
+        exclusions: Default::default(),
         not_understood: Vec::new(),
     }
 }
@@ -316,7 +323,9 @@ fn text_lists_pair_by_entries_and_a_near_match_is_only_a_probably() {
     );
     assert_eq!(report.text_lists.probably_rows[0].entries.len(), 1);
     assert_eq!(report.text_lists.not_paired, 1);
-    assert_eq!(report.text_lists.only_a, 2);
+    assert_eq!(report.text_lists.only_a, 0);
+    assert_eq!(report.text_lists.only_in_project, 2);
+    assert_eq!(report.text_lists.repeated, 1);
     assert_eq!(report.text_lists.only_b, 0);
     assert!(report.differs);
 }
@@ -424,6 +433,8 @@ fn languages_connections_and_two_panels_screens_limits_recipes() {
         width: 320,
         height: 240,
         widgets: 2,
+        widget_details: Vec::new(),
+        events: Vec::new(),
     });
     b.screens.push(Screen {
         number: Some(1),
@@ -431,6 +442,8 @@ fn languages_connections_and_two_panels_screens_limits_recipes() {
         width: 320,
         height: 240,
         widgets: 3,
+        widget_details: Vec::new(),
+        events: Vec::new(),
     });
     a.limits.push(Limit {
         index: 0,
@@ -440,6 +453,8 @@ fn languages_connections_and_two_panels_screens_limits_recipes() {
         value_type: 2,
         min: 0,
         max: 10,
+        min_text: "0".into(),
+        max_text: "10".into(),
         range: "0..10".into(),
         auth_level: None,
     });
@@ -451,6 +466,8 @@ fn languages_connections_and_two_panels_screens_limits_recipes() {
         value_type: 2,
         min: 0,
         max: 20,
+        min_text: "0".into(),
+        max_text: "20".into(),
         range: "0..20".into(),
         auth_level: None,
     });
@@ -476,7 +493,7 @@ fn languages_connections_and_two_panels_screens_limits_recipes() {
         report
             .not_compared
             .iter()
-            .any(|row| row.only_in.is_none() && row.what.contains("events"))
+            .any(|row| row.only_in.is_none() && row.what.contains("pictures"))
     );
 }
 
@@ -687,8 +704,12 @@ fn a_near_match_must_be_unique_on_both_sides() {
     );
     assert_eq!(report.text_lists.not_paired, 1);
     assert_eq!(report.text_lists.not_paired_b_rows.len(), 1);
-    assert_eq!(report.text_lists.only_a, 1);
-    assert_eq!(report.text_lists.only_a_rows[0].name.as_deref(), Some("N2"));
+    assert_eq!(report.text_lists.only_a, 0);
+    assert_eq!(report.text_lists.only_in_project, 1);
+    assert_eq!(
+        report.text_lists.only_in_project_rows[0].name.as_deref(),
+        Some("N2")
+    );
     assert!(report.differs);
 }
 
@@ -825,3 +846,690 @@ fn duplicate_text_list_entries_are_kept_and_compared_by_count_and_texts() {
     assert_eq!(report.text_lists.entries_differ, 0);
     assert!(!report.differs);
 }
+
+#[test]
+fn events_compare_global_and_per_screen_bindings_and_ignore_indexes() {
+    let binding = |key: &str, trigger: &str, actions: &[&str]| EventBinding {
+        key: key.into(),
+        trigger: trigger.into(),
+        actions: actions.iter().map(|a| (*a).into()).collect(),
+        raw_actions: Vec::new(),
+        unread_sections: Vec::new(),
+    };
+    let mut a = model(FormatKind::Fwx);
+    let mut b = model(FormatKind::Fwx);
+    a.global_events = vec![
+        binding("F1", "press (event 1)", &["SetBit(Start)"]),
+        binding("F2", "release (event 3)", &["ClearMessages()"]),
+    ];
+    b.global_events = vec![
+        binding("F2", "release (event 3)", &["ClearMessages()"]),
+        binding("F1", "press (event 1)", &["ResetBit(Start)"]),
+    ];
+    a.screens.push(Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        widgets: 0,
+        widget_details: Vec::new(),
+        events: vec![
+            binding("F3", "press (event 1)", &["ActivateScreen(First)"]),
+            binding("F4", "press (event 1)", &["ActivateScreen(Second)"]),
+        ],
+    });
+    b.screens.push(Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        widgets: 0,
+        widget_details: Vec::new(),
+        events: vec![
+            binding("F4", "press (event 1)", &["ActivateScreen(Second)"]),
+            binding("F3", "press (event 1)", &["ActivateScreen(Other)"]),
+        ],
+    });
+    let report = compare(&a, &b);
+    let events = report.events.clone().unwrap();
+    assert_eq!(events.in_both, 4);
+    assert_eq!(events.differs, 2);
+    assert_eq!(events.only_a, 0);
+    assert_eq!(events.only_b, 0);
+    assert_eq!(events.rows.len(), 2);
+    let text = render_text(&report, true);
+    assert!(text.contains("Keys and buttons: 4 in both"), "{text}");
+    assert!(text.contains("global | F1 press"), "{text}");
+    assert!(text.contains("SetBit(Start) -> ResetBit(Start)"), "{text}");
+    assert!(text.contains("screen 1 Main | F3 press"), "{text}");
+    assert!(
+        text.contains("ActivateScreen(First) -> ActivateScreen(Other)"),
+        "{text}"
+    );
+    assert_eq!(report.exit_code, 1);
+
+    let mut c = model(FormatKind::Fwx);
+    c.global_events = vec![
+        binding("F1", "press (event 1)", &["SetBit(Start)"]),
+        binding("F2", "release (event 3)", &["ClearMessages()"]),
+    ];
+    c.screens.push(Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        widgets: 0,
+        widget_details: Vec::new(),
+        events: vec![
+            binding("F3", "press (event 1)", &["ActivateScreen(First)"]),
+            binding("F4", "press (event 1)", &["ActivateScreen(Second)"]),
+        ],
+    });
+    let report = compare(&a, &c);
+    assert_eq!(report.events.as_ref().unwrap().differs, 0);
+    assert!(!report.differs);
+}
+
+#[test]
+fn limits_pair_by_content_then_same_tag_and_never_different_tags() {
+    let limit = |index: usize, name: Option<&str>, tag: &str, range: &str, max: u32| Limit {
+        index,
+        name: name.map(str::to_owned),
+        tag: Some(tag.into()),
+        address: Some(format!("DB1.{tag}")),
+        value_type: 2,
+        min: 0,
+        max,
+        min_text: "0".into(),
+        max_text: max.to_string(),
+        range: range.into(),
+        auth_level: None,
+    };
+    let mut a = model(FormatKind::Fwx);
+    a.limits = vec![
+        limit(0, Some("One~0"), "T1", "0..10", 10),
+        limit(1, Some("Two~1"), "T2", "0..20", 20),
+        limit(2, Some("Three~2"), "T3", "0..30", 30),
+    ];
+    let mut b = model(FormatKind::Fwx);
+    b.limits = vec![
+        limit(7, Some("Two~7"), "T2", "0..20", 20),
+        limit(8, Some("Three~8"), "T3", "0..99", 99),
+        limit(9, Some("One~9"), "T1", "0..10", 10),
+        limit(10, Some("Other~10"), "T4", "0..30", 30),
+    ];
+    let report = compare(&a, &b);
+    let limits = report.limits.as_ref().unwrap();
+    assert_eq!(limits.in_both, 3);
+    assert_eq!(limits.differs, 1);
+    assert_eq!(limits.only_a, 0);
+    assert_eq!(limits.only_b, 1);
+    assert_eq!(limits.differ_rows[0].name.as_deref(), Some("Three~2"));
+    assert_eq!(limits.differ_rows[0].fields[0].name, "range");
+    let text = render_text(&report, true);
+    assert!(
+        text.contains("Limits: 3 in both, 0 only in A, 1 only in B, 1 differs"),
+        "{text}"
+    );
+    assert!(!text.contains("differs: ?"), "{text}");
+    assert!(report.differs);
+}
+
+#[test]
+fn screens_compare_widget_caption_tag_text_list_and_position() {
+    let caption = |text: &str| LocalizedText {
+        lcid: Some(1031),
+        language: "de-DE".into(),
+        text: text.into(),
+    };
+    let widget =
+        |kind: &str, x1: i64, caption_text: &str, tag_name: &str, list: Option<&str>| WidgetModel {
+            kind: kind.into(),
+            name: None,
+            rect: Some(WidgetRect {
+                x1,
+                y1: 0,
+                x2: x1 + 10,
+                y2: 10,
+            }),
+            captions: vec![caption(caption_text)],
+            tag: Some(WidgetTagModel {
+                name: tag_name.into(),
+                address: format!("DB1.{tag_name}"),
+                type_text: "Int".into(),
+                via: "direct".into(),
+            }),
+            layer: None,
+            text_list: list.map(|text| {
+                vec![ListEntry {
+                    value: ListValue::Range { min: 0, max: 0 },
+                    texts: vec![caption(text)],
+                }]
+            }),
+        };
+    let screen = |widgets: Vec<WidgetModel>| Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        widgets: widgets.len(),
+        widget_details: widgets,
+        events: Vec::new(),
+    };
+    let mut a = model(FormatKind::Fwx);
+    a.screens
+        .push(screen(vec![widget("VIEW_BUTTONS", 0, "Start", "T1", None)]));
+    let mut b = model(FormatKind::Fwx);
+    b.screens
+        .push(screen(vec![widget("VIEW_BUTTONS", 5, "Start", "T1", None)]));
+    let report = compare(&a, &b);
+    let screens = report.screens.as_ref().unwrap();
+    assert_eq!(screens.differs, 1);
+    assert_eq!(screens.differ_rows[0].fields.len(), 1);
+    assert_eq!(
+        screens.differ_rows[0].fields[0].name,
+        "widget VIEW_BUTTONS position"
+    );
+    assert!(report.differs);
+
+    let mut c = model(FormatKind::Fwx);
+    c.screens.push(screen(vec![widget(
+        "VIEW_OUT",
+        0,
+        "Changed",
+        "T2",
+        Some("Alpha"),
+    )]));
+    let mut d = model(FormatKind::Fwx);
+    d.screens.push(screen(vec![widget(
+        "VIEW_OUT",
+        0,
+        "Start",
+        "T1",
+        Some("Beta"),
+    )]));
+    let report = compare(&c, &d);
+    let fields = &report.screens.as_ref().unwrap().differ_rows[0].fields;
+    let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+    assert!(names.contains(&"widget VIEW_OUT caption"), "{names:?}");
+    assert!(names.contains(&"widget VIEW_OUT tag"), "{names:?}");
+    assert!(names.contains(&"widget VIEW_OUT text list"), "{names:?}");
+}
+
+#[test]
+fn project_only_text_lists_are_not_a_difference_and_repeats_are_said() {
+    let used = list(
+        Some("Used"),
+        vec![entry(
+            ListValue::Range { min: 0, max: 0 },
+            vec![loc(1031, "de-DE", "used")],
+        )],
+    );
+    let unused = list(
+        Some("Unused"),
+        vec![entry(
+            ListValue::Range { min: 0, max: 0 },
+            vec![loc(1031, "de-DE", "unused")],
+        )],
+    );
+    let mut a = model(FormatKind::Project);
+    a.text_lists = vec![used.clone(), unused];
+    let mut b = model(FormatKind::Fwx);
+    b.text_lists = vec![
+        list(
+            None,
+            vec![entry(
+                ListValue::Range { min: 0, max: 0 },
+                vec![loc(1031, "de-DE", "used")],
+            )],
+        ),
+        list(
+            None,
+            vec![entry(
+                ListValue::Range { min: 0, max: 0 },
+                vec![loc(1031, "de-DE", "used")],
+            )],
+        ),
+    ];
+    let report = compare(&a, &b);
+    assert_eq!(report.text_lists.same, 2);
+    assert_eq!(report.text_lists.repeated, 1);
+    assert_eq!(report.text_lists.only_in_project, 1);
+    assert_eq!(report.text_lists.only_a, 0);
+    assert_eq!(report.text_lists.only_b, 0);
+    assert!(!report.differs);
+    assert_eq!(report.exit_code, 0);
+    let text = render_text(&report, true);
+    assert!(
+        text.contains("(1 project list compiled more than once)"),
+        "{text}"
+    );
+    assert!(text.contains("1 only in the project"), "{text}");
+    assert!(
+        text.contains("only in the project (a panel holds only the lists its screens use):"),
+        "{text}"
+    );
+
+    let mut panel = model(FormatKind::Fwx);
+    panel.text_lists = vec![used];
+    let mut project = model(FormatKind::Project);
+    project.text_lists = vec![
+        list(
+            Some("Used"),
+            vec![entry(
+                ListValue::Range { min: 0, max: 0 },
+                vec![loc(1031, "de-DE", "used")],
+            )],
+        ),
+        list(
+            Some("More"),
+            vec![entry(
+                ListValue::Range { min: 0, max: 0 },
+                vec![loc(1031, "de-DE", "more")],
+            )],
+        ),
+    ];
+    let report = compare(&panel, &project);
+    assert_eq!(report.text_lists.only_in_project, 1);
+    assert_eq!(report.text_lists.only_a, 0);
+    assert_eq!(report.text_lists.only_b, 0);
+    assert!(!report.differs);
+    let text = render_text(&report, true);
+    assert!(text.contains("only in the project"), "{text}");
+}
+
+#[test]
+fn an_equal_text_ends_with_what_was_not_compared_yet() {
+    let mut a = model(FormatKind::Project);
+    let mut b = model(FormatKind::Project);
+    a.tags.push(Tag {
+        name: "T".into(),
+        address: "DB1.DBW0".into(),
+        type_text: "Int".into(),
+        connection: Some("CPU".into()),
+        internal: false,
+        understood: true,
+    });
+    b.tags = a.tags.clone();
+    let report = compare(&a, &b);
+    assert!(!report.differs);
+    assert_eq!(report.exit_code, 0);
+    let text = render_text(&report, true);
+    let last = text.lines().last().unwrap_or("");
+    assert!(
+        last.starts_with("no difference in what was compared; not compared: "),
+        "{text}"
+    );
+    assert!(last.contains("comments"), "{text}");
+
+    let mut panel_a = model(FormatKind::Fwx);
+    let mut panel_b = model(FormatKind::Fwx);
+    panel_a.screens.push(Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        widgets: 0,
+        widget_details: Vec::new(),
+        events: Vec::new(),
+    });
+    panel_b.screens = panel_a.screens.clone();
+    let report = compare(&panel_a, &panel_b);
+    assert!(!report.differs);
+    let text = render_text(&report, true);
+    let last = text.lines().last().unwrap_or("");
+    assert!(
+        last.starts_with("no difference in what was compared; not compared: "),
+        "{text}"
+    );
+    assert!(last.contains("pictures"), "{text}");
+
+    let mut c = model(FormatKind::Project);
+    c.tags = a.tags.clone();
+    c.tags[0].name = "Renamed".into();
+    let report = compare(&a, &c);
+    assert!(report.differs);
+    let text = render_text(&report, true);
+    assert!(
+        !text.contains("no difference in what was compared"),
+        "{text}"
+    );
+}
+
+#[test]
+fn unread_event_action_content_is_counted_in_paired_bindings_and_says_so() {
+    let binding = |key: &str, trigger: &str, actions: &[&str], unread: &[&str]| EventBinding {
+        key: key.into(),
+        trigger: trigger.into(),
+        actions: actions.iter().map(|a| (*a).into()).collect(),
+        raw_actions: Vec::new(),
+        unread_sections: unread.iter().map(|s| (*s).into()).collect(),
+    };
+    let mut a = model(FormatKind::Fwx);
+    let mut b = model(FormatKind::Fwx);
+    // Same visible action text (a system variable record we do not read),
+    // both sides have two unread actions in paired bindings.
+    let actions = ["Other(FUNC_OFFLINE)", "Other(FUNC_SETSYSVAR)"];
+    a.global_events = vec![binding(
+        "F1",
+        "press (event 1)",
+        &actions,
+        &["FUNC_SETSYSVAR", "FUNC_OFFLINE"],
+    )];
+    b.global_events = vec![binding(
+        "F1",
+        "press (event 1)",
+        &actions,
+        &["FUNC_OFFLINE", "FUNC_SETSYSVAR"],
+    )];
+    let report = compare(&a, &b);
+    assert!(!report.differs);
+    assert_eq!(report.exit_code, 0);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.what.starts_with("parameters not compared in"))
+        .expect("event action content row");
+    assert_eq!(
+        row.what,
+        "parameters not compared in 2 event actions (FUNC_OFFLINE, FUNC_SETSYSVAR)"
+    );
+    assert_eq!(row.only_in, None);
+    assert_eq!(row.sections, vec!["events"]);
+    let text = render_text(&report, true);
+    assert!(
+        text.contains(
+            "not compared yet: parameters not compared in 2 event actions (FUNC_OFFLINE, FUNC_SETSYSVAR)"
+        ),
+        "{text}"
+    );
+    let last = text.lines().last().unwrap_or("");
+    assert!(
+        last.starts_with("no difference in what was compared; not compared: "),
+        "{text}"
+    );
+    assert!(
+        last.contains("parameters not compared in 2 event actions"),
+        "{text}"
+    );
+
+    // Unequal counts are said per side; an unpaired binding is not counted.
+    let mut c = model(FormatKind::Fwx);
+    let mut d = model(FormatKind::Fwx);
+    c.global_events = vec![
+        binding(
+            "F1",
+            "press (event 1)",
+            &actions,
+            &["FUNC_OFFLINE", "FUNC_SETSYSVAR"],
+        ),
+        binding(
+            "F2",
+            "press (event 1)",
+            &["Other(FUNC_EXTRA)"],
+            &["FUNC_EXTRA"],
+        ),
+    ];
+    d.global_events = vec![binding(
+        "F1",
+        "press (event 1)",
+        &actions,
+        &["FUNC_OFFLINE"],
+    )];
+    let report = compare(&c, &d);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.what.starts_with("parameters not compared in"))
+        .expect("event action content row");
+    assert_eq!(
+        row.what,
+        "parameters not compared in 2 in A, 1 in B event actions (FUNC_OFFLINE, FUNC_SETSYSVAR)"
+    );
+}
+
+#[test]
+fn equal_project_other_actions_say_parameters_not_compared_with_a_count() {
+    let binding = EventBinding {
+        key: "F1".into(),
+        trigger: "press (event 1)".into(),
+        actions: vec!["Other(FUNC_SETSYSVAR)".into()],
+        raw_actions: vec![sclbench_hmi::Action::Other {
+            section: "FUNC_SETSYSVAR".into(),
+            index: 0,
+        }],
+        unread_sections: vec!["FUNC_SETSYSVAR".into()],
+    };
+    let mut a = model(FormatKind::Project);
+    a.global_events = vec![binding.clone()];
+    let mut b = model(FormatKind::Project);
+    b.global_events = vec![binding];
+    let report = compare(&a, &b);
+    assert!(!report.differs, "{report:?}");
+    assert_eq!(report.events.as_ref().unwrap().in_both, 1);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.sections == vec!["events"])
+        .expect("not compared row for unread parameters");
+    assert_eq!(
+        row.what,
+        "parameters not compared in 1 event action (FUNC_SETSYSVAR)"
+    );
+    assert_eq!(row.only_in, None);
+}
+
+#[test]
+fn changed_device_mode_is_an_event_difference_and_not_unread() {
+    let binding = |key: &str, mode: u32| EventBinding {
+        key: key.into(),
+        trigger: "press (event 1)".into(),
+        actions: vec![format!("SetDeviceMode({mode})")],
+        raw_actions: Vec::new(),
+        unread_sections: Vec::new(),
+    };
+    let mut a = model(FormatKind::Fwx);
+    let mut b = model(FormatKind::Fwx);
+    a.global_events = vec![binding("F13", 2)];
+    b.global_events = vec![binding("F13", 0)];
+    let report = compare(&a, &b);
+    assert!(report.differs);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(report.events.as_ref().expect("events diff").differs, 1);
+    assert!(
+        report
+            .not_compared
+            .iter()
+            .all(|row| !row.what.starts_with("parameters not compared in"))
+    );
+}
+
+#[test]
+fn equal_project_comparisons_compare_screens_events_and_limits_and_name_what_is_left() {
+    let panel = model(FormatKind::Fwx);
+    let project = model(FormatKind::Project);
+    for (a, b) in [(&project, &panel), (&panel, &project), (&project, &project)] {
+        let report = compare(a, b);
+        assert!(!report.differs);
+        assert_eq!(report.exit_code, 0);
+        assert!(report.screens.is_some());
+        assert!(report.events.is_some());
+        assert!(report.limits.is_some());
+        let text = render_text(&report, true);
+        let last = text.lines().last().unwrap_or("");
+        assert!(
+            last.starts_with("no difference in what was compared; not compared: "),
+            "{text}"
+        );
+        assert!(last.contains("comments"), "{text}");
+        let json = serde_json::to_value(&report).unwrap();
+        let rows = json["not_compared"].as_array().unwrap();
+        assert!(
+            rows.iter().all(|row| {
+                let sections = row["sections"].as_array().unwrap();
+                !sections
+                    .iter()
+                    .any(|key| key == "screens" || key == "events" || key == "limits")
+            }),
+            "{json}"
+        );
+        if !a.format.is_panel() && !b.format.is_panel() {
+            assert!(rows.iter().any(|row| row["what"] == "recipes"), "{json}");
+        }
+    }
+}
+
+#[test]
+fn compare_sources_names_the_side_that_failed_with_equal_file_names() {
+    use super::{CompareSide, PanelSource, compare_sources};
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "sclbench-diff-side-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let first = root.join("first");
+    let second = root.join("second");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let good = sclbench_hmi::wincc::sample::project_bytes();
+    let a = first.join("project.hmi");
+    let b = second.join("project.hmi");
+    std::fs::write(&a, b"not a project").unwrap();
+    std::fs::write(&b, &good).unwrap();
+    let error = compare_sources(&PanelSource::path(&a), &PanelSource::path(&b)).unwrap_err();
+    assert_eq!(error.side, CompareSide::A, "{error:?}");
+    assert!(error.message.contains("first"));
+
+    std::fs::write(&a, &good).unwrap();
+    std::fs::write(&b, b"not a project").unwrap();
+    let error = compare_sources(&PanelSource::path(&a), &PanelSource::path(&b)).unwrap_err();
+    assert_eq!(error.side, CompareSide::B, "{error:?}");
+    assert!(error.message.contains("second"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn mixed_named_and_unnamed_near_match_keeps_a_and_b_in_text_json_and_both_directions() {
+    let mut named = model(FormatKind::Project);
+    named.text_lists = vec![list(
+        Some("Choice"),
+        vec![
+            entry(
+                ListValue::Range { min: 0, max: 0 },
+                vec![loc(1031, "de-DE", "Off")],
+            ),
+            entry(
+                ListValue::Range { min: 1, max: 1 },
+                vec![loc(1031, "de-DE", "Start")],
+            ),
+        ],
+    )];
+    let mut unnamed = model(FormatKind::Fwx);
+    unnamed.text_lists = vec![list(
+        None,
+        vec![
+            entry(
+                ListValue::Range { min: 0, max: 0 },
+                vec![loc(1031, "de-DE", "Off")],
+            ),
+            entry(
+                ListValue::Range { min: 1, max: 1 },
+                vec![loc(1031, "de-DE", "Run")],
+            ),
+        ],
+    )];
+    for (a, b, a_text, b_text) in [
+        (&named, &unnamed, "Start", "Run"),
+        (&unnamed, &named, "Run", "Start"),
+    ] {
+        let report = compare(a, b);
+        assert_eq!(report.text_lists.probably, 1);
+        let row = &report.text_lists.probably_rows[0];
+        let entry = row
+            .entries
+            .iter()
+            .find(|entry| entry.value == "range 1..=1")
+            .expect("value 1 differs");
+        assert_eq!(
+            entry.a.as_ref().unwrap()[0].text,
+            a_text,
+            "A column in {a_text}/{b_text}"
+        );
+        assert_eq!(
+            entry.b.as_ref().unwrap()[0].text,
+            b_text,
+            "B column in {a_text}/{b_text}"
+        );
+        let rendered = render_text(&report, false);
+        let expected = format!("1: de-DE (0x0407): \"{a_text}\" -> de-DE (0x0407): \"{b_text}\"");
+        assert!(rendered.contains(&expected), "{rendered}");
+        let value = serde_json::to_value(&report).unwrap();
+        let json_entry = value["text_lists"]["probably_rows"][0]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["value"] == "range 1..=1")
+            .unwrap();
+        assert_eq!(json_entry["a"][0]["text"], a_text);
+        assert_eq!(json_entry["b"][0]["text"], b_text);
+    }
+}
+
+#[test]
+fn kept_panels_and_compare_sources_leave_an_older_store_untouched() {
+    let path = std::env::temp_dir().join(format!(
+        "sclbench-hmi-diff-readonly-old-{}.sclb",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let bytes = sclbench_hmi::wincc::sample::project_bytes();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE original (
+                 id INTEGER PRIMARY KEY,
+                 kind TEXT NOT NULL,
+                 imported_from TEXT NOT NULL,
+                 imported_at TEXT NOT NULL DEFAULT ''
+             );
+             CREATE TABLE original_file (
+                 original INTEGER NOT NULL,
+                 path TEXT NOT NULL,
+                 bytes BLOB NOT NULL,
+                 PRIMARY KEY (original, path)
+             );
+             INSERT INTO meta (key, value) VALUES ('format', 'sclbench project'), ('schema', '10');
+             INSERT INTO original (id, kind, imported_from) VALUES (7, 'hmi-project', '/in/Project.hmi');",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO original_file (original, path, bytes) VALUES (7, 'Project', ?1)",
+            [&bytes],
+        )
+        .unwrap();
+    }
+    let before = std::fs::read(&path).unwrap();
+    let names = super::kept_panels(&path).unwrap_or_else(|e| panic!("{}", e.message()));
+    assert_eq!(names, vec!["Project".to_owned()]);
+    let a = super::PanelSource::kept(&path, "Project");
+    let report = super::compare_sources(&a, &a).unwrap();
+    assert_eq!(report.a.format, "hmi-project");
+    assert!(super::compare_sources(&a, &super::PanelSource::kept(&path, "Missing")).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let schema: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(schema, "10");
+    drop(conn);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[path = "cross_tests.rs"]
+mod cross_tests;

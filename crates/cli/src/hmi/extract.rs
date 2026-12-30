@@ -57,7 +57,7 @@ pub(super) enum Input {
     Panel(Box<PanelFile>),
     Database {
         bytes: Vec<u8>,
-        data: sclbench_hmi::wincc::Database,
+        data: Box<sclbench_hmi::wincc::Database>,
     },
 }
 
@@ -65,7 +65,7 @@ pub(super) fn read_panel(file: &Path) -> Result<PanelFile, Failure> {
     match read_input(file)? {
         Input::Panel(panel) => Ok(*panel),
         Input::Database { .. } => Err(Failure::diagnostics(format!(
-            "{}: this is a WinCC flexible .hmi project database (HmiEs); `sclbench hmi add` keeps it whole, `sclbench hmi show {}` lists its tags, alarms, texts, text lists and languages (read only; screens are not read yet), and `sclbench hmi propose` names from its tags when it is kept in a .sclb; a .hmi project database is not used by `hmi dump` or `hmi extract` yet",
+            "{}: this is a WinCC flexible .hmi project database (HmiEs); `sclbench hmi add` keeps it whole, `sclbench hmi show {}` lists its tags, alarms, texts, text lists and languages (read only; screen layout, field tags and constant limits included), and `sclbench hmi propose` names from its tags when it is kept in a .sclb; a .hmi project database is not used by `hmi dump` or `hmi extract` yet",
             file.display(),
             file.display()
         ))),
@@ -81,7 +81,10 @@ pub(super) fn read_input_bytes(file: &Path, input: Vec<u8>) -> Result<Input, Fai
     if sclbench_hmi::wincc::is_database(&input) {
         let data = sclbench_hmi::wincc::parse(&input)
             .map_err(|error| Failure::diagnostics(format!("{}: {error}", file.display())))?;
-        return Ok(Input::Database { bytes: input, data });
+        return Ok(Input::Database {
+            bytes: input,
+            data: Box::new(data),
+        });
     }
     Ok(Input::Panel(Box::new(read_panel_bytes(file, input)?)))
 }
@@ -97,7 +100,7 @@ pub(super) fn read_panel_bytes(file: &Path, input: Vec<u8>) -> Result<PanelFile,
         let extracted = psb::extract(&input).map_err(|error| {
             if extension == "hmi" {
                 return Failure::diagnostics(format!(
-                    "{}: not a WinCC flexible .hmi project database or a supported panel file; a .hmi project database is read only by `hmi show` for its tags, alarms, texts, text lists and languages (screens are not read yet), and a .hmi project database is kept whole by `hmi add`, read by `hmi show`, proposed from by `hmi propose` from its .sclb, and not used by `hmi dump` or `hmi extract`; accepted inputs are a PDATA.FWX (.fwx), a supported OP277 ProSave .psb backup, or a .sclb with kept panels",
+                    "{}: not a WinCC flexible .hmi project database or a supported panel file; a .hmi project database is read only by `hmi show` for its tags, alarms, texts, text lists and languages (screen layout, field tags and constant limits included), and a .hmi project database is kept whole by `hmi add`, read by `hmi show`, proposed from by `hmi propose` from its .sclb, and not used by `hmi dump` or `hmi extract`; accepted inputs are a PDATA.FWX (.fwx), a supported OP277 ProSave .psb backup, or a .sclb with kept panels",
                     file.display()
                 ));
             }

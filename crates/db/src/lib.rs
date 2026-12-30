@@ -393,9 +393,30 @@ impl Store {
         Self::checked(conn, path)
     }
 
+    /// Opens an existing project without writing to it: no schema upgrade
+    /// runs; a schema this version cannot read is refused as for [`Self::open`].
+    pub fn open_read_only(path: &Path) -> Result<Self, Error> {
+        let not = |why: String| Error::NotAProject {
+            path: path.to_owned(),
+            why,
+        };
+        if !path.is_file() {
+            return Err(not("no such file".into()));
+        }
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Self::checked_with(conn, path, false)
+    }
+
     /// The project `conn` holds, upgraded to [`SCHEMA`]; `path` names it in
     /// a refusal.
     fn checked(conn: Connection, path: &Path) -> Result<Self, Error> {
+        Self::checked_with(conn, path, true)
+    }
+
+    /// The project `conn` holds; when `upgrade` is set an older schema is
+    /// taken to [`SCHEMA`], otherwise it stays as it is.
+    fn checked_with(conn: Connection, path: &Path, upgrade: bool) -> Result<Self, Error> {
         let not = |why: String| Error::NotAProject {
             path: path.to_owned(),
             why,
@@ -421,7 +442,7 @@ impl Store {
             }
         };
         let mut store = Store { conn };
-        if schema < SCHEMA {
+        if upgrade && schema < SCHEMA {
             store.upgrade()?;
         }
         Ok(store)
@@ -1647,5 +1668,64 @@ mod tests {
             store.merge_decisions(None),
             Err(Error::UnknownMergeChoice { .. })
         ));
+    }
+    #[test]
+    fn read_only_open_reads_an_older_schema_and_leaves_it_alone() {
+        let path = std::env::temp_dir().join(format!(
+            "sclbench-db-readonly-old-{}.sclb",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(CREATE).unwrap();
+            conn.execute_batch(
+                "INSERT INTO meta (key, value) VALUES ('format', 'sclbench project'), ('schema', '10');
+                 INSERT INTO original (id, kind, imported_from) VALUES (7, 'hmi-panel', '/in/Panel.fwx');
+                 INSERT INTO original_file (original, path, bytes) VALUES (7, 'Panel', x'010203');",
+            )
+            .unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+        let store = Store::open_read_only(&path).unwrap();
+        assert_eq!(store.hmi_originals().unwrap().len(), 1);
+        drop(store);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let conn =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let schema: String = conn
+            .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(schema, "10");
+        drop(conn);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn read_only_open_refuses_a_schema_this_version_cannot_read() {
+        let path = std::env::temp_dir().join(format!(
+            "sclbench-db-readonly-new-{}.sclb",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(CREATE).unwrap();
+            conn.execute_batch(
+                "INSERT INTO meta (key, value) VALUES ('format', 'sclbench project'), ('schema', '12');",
+            )
+            .unwrap();
+        }
+        let error = match Store::open_read_only(&path) {
+            Ok(_) => panic!("schema 12 must be refused"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(&error, Error::NotAProject { why, .. } if why.contains("schema 12 (this version reads 1 to 11)")),
+            "{error}"
+        );
+        std::fs::remove_file(&path).unwrap();
     }
 }

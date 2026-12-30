@@ -39,6 +39,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 [dev-dependencies]
 # synthetic .hmi project databases for integration tests (invented data)
 sclbench-hmi = { workspace = true, features = ["testdb"] }
+# old-store fixtures for read-only comparison tests
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Registry"] }

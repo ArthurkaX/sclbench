@@ -62,6 +62,7 @@ pub(crate) struct Match<RA, RB, RD> {
     pub only_a: Vec<RA>,
     pub only_b: Vec<RB>,
     pub differs: Vec<RD>,
+    pub pairs: Vec<(usize, usize)>,
 }
 
 /// Pairs two lists, runs `compare` on each pair and turns the leftovers and
@@ -86,6 +87,7 @@ pub(crate) fn match_items<A, B, RA, RB, RD>(
         only_a: pairing.only_a.iter().map(|&ai| row_a(&a[ai])).collect(),
         only_b: pairing.only_b.iter().map(|&bi| row_b(&b[bi])).collect(),
         differs,
+        pairs: pairing.pairs,
     }
 }
 

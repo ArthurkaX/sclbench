@@ -9,6 +9,8 @@ mod guide;
 mod guide_state;
 pub mod job;
 mod merge;
+mod panel_diff;
+mod panel_diff_window;
 mod panels;
 mod refresh;
 pub mod shell;
@@ -28,7 +30,7 @@ use crate::tree::{
     source::SourcePane,
     symbols::SymbolsPane,
 };
-use gpui_kit::component::input::EditorState;
+use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::*;
 use sclbench_cli::project::view::{BlockEntry, BlockText, ProjectView, Status};
 use sclbench_cli::report::pipeline::Badge;
@@ -103,6 +105,18 @@ pub struct Workbench {
     pub settings: Settings,
     /// The guide's face of the window and what its cards hold.
     pub guide: guide_state::GuideState,
+    /// The panel comparison window, when open, and its background read.
+    pub panel_diff: Option<Arc<panel_diff::PanelDiffState>>,
+    pub panel_diff_scroll: UniformListScrollHandle,
+    pub panel_diff_rail_scroll: ScrollHandle,
+    pub panel_diff_detail_scroll: ScrollHandle,
+    pub panel_diff_verdict_scroll: ScrollHandle,
+    pub panel_diff_section_note_scroll: ScrollHandle,
+    pub panel_diff_task: Option<Task<()>>,
+    pub panel_diff_dialog: Option<Task<()>>,
+    /// The text filter over the active comparison section's rows.
+    pub panel_diff_filter: Entity<InputState>,
+    _panel_diff_filter: Subscription,
     /// Variables of the selected block, the name being given, proposals.
     pub names: NameState,
     /// Per program, per entry: what the lifter made of it, `None` while it
@@ -146,6 +160,18 @@ impl Workbench {
         let (statuses, queue) = initial_statuses(&project);
         let names = Self::name_state(&project, window, cx);
         let panel = Self::proposal_panel(window, cx);
+        let panel_diff_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows   Ctrl+F"));
+        let panel_diff_filter_events =
+            cx.subscribe_in(&panel_diff_filter, window, |this, _, event, _window, cx| {
+                if let InputEvent::Change = event {
+                    let query = this.panel_diff_filter.read(cx).value().to_string();
+                    if let Some(state) = &mut this.panel_diff {
+                        Arc::make_mut(state).set_filter(query);
+                    }
+                    cx.notify();
+                }
+            });
         let view = match first {
             Some(_) => View::Block,
             None => View::Summary,
@@ -179,6 +205,16 @@ impl Workbench {
             pane: Pane::Scl,
             settings,
             guide: guide_state::GuideState::new(mode, window, cx),
+            panel_diff: None,
+            panel_diff_scroll: UniformListScrollHandle::new(),
+            panel_diff_rail_scroll: ScrollHandle::new(),
+            panel_diff_detail_scroll: ScrollHandle::new(),
+            panel_diff_verdict_scroll: ScrollHandle::new(),
+            panel_diff_section_note_scroll: ScrollHandle::new(),
+            panel_diff_task: None,
+            panel_diff_dialog: None,
+            panel_diff_filter,
+            _panel_diff_filter: panel_diff_filter_events,
             names,
             statuses,
             queue,

@@ -85,6 +85,9 @@ fn a_project_against_a_panel_reports_differences_and_what_is_not_compared() {
     assert!(ran.out.contains("Tags: "), "{}", ran.out);
     assert!(ran.out.contains("Alarms: "), "{}", ran.out);
     assert!(ran.out.contains("Text lists: "), "{}", ran.out);
+    assert!(ran.out.contains("Screens: "), "{}", ran.out);
+    assert!(ran.out.contains("Keys and buttons: "), "{}", ran.out);
+    assert!(ran.out.contains("Limits: "), "{}", ran.out);
     assert!(ran.out.contains("not compared:"), "{}", ran.out);
     assert!(ran.out.contains("only in"), "{}", ran.out);
     let (code, value) = json(sclbench(&[
@@ -100,7 +103,27 @@ fn a_project_against_a_panel_reports_differences_and_what_is_not_compared() {
     assert_eq!(value["a"]["format"], "hmi-project");
     assert_eq!(value["b"]["format"], "fwx");
     assert_eq!(value["b"]["device"], "PanelOne");
-    assert!(value["screens"].is_null());
+    assert!(value["screens"].is_object());
+    assert!(value["events"].is_object());
+    assert!(value["limits"].is_object());
+    assert!(value["recipes"].is_null());
+    assert!(value["explanations"].is_array());
+    let not_compared = value["not_compared"].as_array().unwrap();
+    assert!(
+        not_compared.iter().any(|row| {
+            row["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|key| matches!(key.as_str(), Some("screens" | "events" | "limits")))
+        }),
+        "{not_compared:?}"
+    );
+    assert!(
+        not_compared
+            .iter()
+            .all(|row| row["what"].as_str().is_some_and(|what| !what.is_empty()))
+    );
     assert_eq!(fs::read(&hmi).unwrap(), before);
     // --all prints the same counts and no cut notice when the section is short.
     let all = sclbench(&[

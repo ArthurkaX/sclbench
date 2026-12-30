@@ -19,6 +19,9 @@ use sclbench_cli::project::view::Status;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.panel_diff.is_some() {
+            return self.render_panel_diff(window, cx);
+        }
         let theme = cx.theme();
         v_flex()
             .size_full()
@@ -51,6 +54,7 @@ impl Render for Workbench {
                     },
                 ))
             })
+            .into_any_element()
     }
 }
 

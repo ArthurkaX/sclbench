@@ -69,6 +69,8 @@ pub struct TextListDiff {
     pub not_paired: usize,
     pub only_a: usize,
     pub only_b: usize,
+    pub only_in_project: usize,
+    pub repeated: usize,
     pub entries_differ: usize,
     pub not_understood_a: usize,
     pub not_understood_b: usize,
@@ -78,6 +80,7 @@ pub struct TextListDiff {
     pub not_paired_b_rows: Vec<ListSummary>,
     pub only_a_rows: Vec<ListSummary>,
     pub only_b_rows: Vec<ListSummary>,
+    pub only_in_project_rows: Vec<ListSummary>,
     pub differ_rows: Vec<ListDifferRow>,
 }
 
@@ -336,7 +339,11 @@ fn match_mixed_exact(
             .filter_map(|&index| named[index].name.clone())
             .collect();
         for &index in &equal_indices {
-            used_named[index] = true;
+            if used_named[index] {
+                diff.repeated += 1;
+            } else {
+                used_named[index] = true;
+            }
         }
         unnamed_exact[ui] = true;
         diff.same += 1;
@@ -387,12 +394,17 @@ fn match_mixed(
         used_named[named_index] = true;
         let list = left[li].1;
         diff.probably += 1;
+        let entries = if named_is_a {
+            diff_entries(candidate, list)
+        } else {
+            diff_entries(list, candidate)
+        };
         diff.probably_rows.push(ProbablyRow {
             side: unnamed_side,
             list: ListSummary::from_list(list),
             name: candidate.name.clone(),
             other: Some(ListSummary::from_list(candidate)),
-            entries: diff_entries(list, candidate),
+            entries,
         });
     }
     for (index, (_, list)) in left.iter().enumerate() {
@@ -430,6 +442,8 @@ pub(super) fn compare_text_lists(a: &Model, b: &Model) -> TextListDiff {
         not_paired: 0,
         only_a: 0,
         only_b: 0,
+        only_in_project: 0,
+        repeated: 0,
         entries_differ: 0,
         not_understood_a: super::not_understood_count(a, "text list"),
         not_understood_b: super::not_understood_count(b, "text list"),
@@ -439,6 +453,7 @@ pub(super) fn compare_text_lists(a: &Model, b: &Model) -> TextListDiff {
         not_paired_b_rows: Vec::new(),
         only_a_rows: Vec::new(),
         only_b_rows: Vec::new(),
+        only_in_project_rows: Vec::new(),
         differ_rows: Vec::new(),
     };
     match (named_a, named_b) {
@@ -452,7 +467,13 @@ pub(super) fn compare_text_lists(a: &Model, b: &Model) -> TextListDiff {
             }
         }
     }
+    if !a.format.is_panel() && b.format.is_panel() {
+        diff.only_in_project_rows = std::mem::take(&mut diff.only_a_rows);
+    } else if a.format.is_panel() && !b.format.is_panel() {
+        diff.only_in_project_rows = std::mem::take(&mut diff.only_b_rows);
+    }
     diff.only_a = diff.only_a_rows.len();
     diff.only_b = diff.only_b_rows.len();
+    diff.only_in_project = diff.only_in_project_rows.len();
     diff
 }

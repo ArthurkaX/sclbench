@@ -55,10 +55,18 @@ into STEP 7, and keep the history.
 - **Works beside SIMATIC Manager.** The tray companion `s7daemon` keeps the open project's
   blocks and sources as text files in a git folder, both ways, compares the project with the
   CPU or with an upload, and takes single blocks from either (see below).
-- **Evidence for the names.** Tags, alarms and screens of WinCC flexible panel backups, tags,
-  alarms and text lists of `.hmi` projects, your IO list, and the names of an older offline
-  project whose blocks match the upload. The Guide shows what each file gave and what is still
-  missing; `hmi diff` compares a panel's project with its backup.
+- **Evidence for the names.** Tags, alarms and screens of WinCC flexible panel backups
+  (`.fwx`, supported OP277 `.psb`), tags, alarms, text lists, screen layouts, key events and
+  constant limits of `.hmi` projects, your IO list, and the names of an older offline project
+  whose blocks match the upload. The Guide's Evidence step shows what each file gave and what is
+  still missing.
+- **Is the panel project the one the panel runs?** `Compare panels…` puts a WinCC flexible
+  `.hmi` project and a panel backup, or any two of them, side by side: screens, keys and
+  buttons, tags, alarms, text lists, limits and connections. It only reads, and says what it
+  could not compare. `sclbench hmi diff A B` does the same on the command line.
+
+  <img src="img/compare-panels.gif" alt="Compare panels on a made-up bottling line: the .hmi project against the panel backup; F3 on screen Filler sets another bit, the limit of Filler.Level_SP is 95 instead of 80, screen Conveyor has another caption and one more field, two tags have other addresses and one is new; the rows are filtered, and what was not compared is listed" width="100%">
+
 - **Changes after the recovery.** An edited block is kept with its history, and only the changes
   are written into STEP 7. `project stamps` lists the time stamp conflicts STEP 7 would report.
 - **A report for colleagues:** one self-contained HTML file with the summary, every block
@@ -72,8 +80,8 @@ You need STEP 7 V5.x with S7-SCL; PLCSIM for the run check.
    [Releases](https://github.com/ArthurkaX/sclbench/releases) and unzip it anywhere.
 2. Start `sclbench-gui.exe`. The program is not code-signed: if SmartScreen stops it, choose
    "More info", then "Run anyway".
-3. Open the folder of a STEP 7 project and follow the Guide's six steps: Project; Symbols,
-   IO, docs; Reconstruction STL → SCL; Names and comments; Review names; Save for STEP 7.
+3. Open the folder of a STEP 7 project and follow the Guide's six steps: Project; Evidence;
+   Reconstruction; Names and comments; Review names; Save.
    In step 6 the window writes the build into STEP 7, compares the blocks that still differ,
    accepts a difference, or keeps the original of a block (a withdrawn keep can be undone).
 4. Before writing into STEP 7, run `sclbench.exe vm status` once: it checks that STEP 7's
@@ -148,7 +156,8 @@ Not tested yet: real hardware (only PLCSIM), and TIA Portal projects (not suppor
 
 ## Build from source
 
-Rust edition 2024 with a current stable toolchain (1.94 does not build it; 1.100 does).
+Rust edition 2024 with a current stable toolchain (1.94 does not build it; 1.100 does — run
+`rustup update stable` if needed).
 
 ```sh
 cargo build --release                 # target/release/sclbench

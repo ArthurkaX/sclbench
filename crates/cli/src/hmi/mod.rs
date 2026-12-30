@@ -1,7 +1,7 @@
 //! WinCC flexible panel evidence from files, backups and project stores:
 //! `hmi show` reads one `PDATA.FWX` file, a panel kept in a `.sclb`, or the
 //! tags, alarms, texts, text lists and languages of a WinCC flexible `.hmi`
-//! project database (read only; screens are not read yet);
+//! project database (read only; screen layout, field tags and constant limits included);
 //! `hmi add`, `hmi list` and `hmi extract` keep, list and extract panel
 //! originals; [`join`] matches their evidence to the program's DB layouts,
 //! and [`propose`] turns meaningful tag names into proposals.
@@ -14,6 +14,7 @@ mod extract;
 pub mod join;
 mod output;
 mod project_db;
+mod project_events;
 pub mod propose;
 mod show;
 mod store;

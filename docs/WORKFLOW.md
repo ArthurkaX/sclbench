@@ -9,8 +9,9 @@ one holding the `.s7p`), `C:\work` the guest's working root, `vm1` the libvirt d
 Every command has `--help`; the run ledger (step 13) records what was done. The GUI
 Guide walks the same road in six steps (Project; Evidence; Reconstruction; Names and
 comments; Review names; Save): steps 2, 5, 6, 7, 8 and 9 below are those (its Evidence
-takes the offline project of step 4 too), and the VM steps 10 to 12 are the advanced
-option the Guide leaves out.
+takes the offline project of step 4 too, and provides `Compare panels…` for comparing two
+`.fwx`/`.psb`/`.hmi` files), and the VM steps 10 to 12 are the advanced option the Guide
+leaves out.
 
 ## 1. Get an upload
 
@@ -130,90 +131,104 @@ no step for this.
   lists every kept project, panel, IO list, symbol table and document with what it gave,
   the IO addresses and DB members nothing describes yet, and the addresses two sources
   name differently (both quoted, none picked).
-- Panel projects: `sclbench hmi add PLANT.sclb FILE.fwx|FILE.psb|FILE.hmi...` keeps WinCC
-  flexible PDATA.FWX projects and `.hmi` project databases byte for byte (the whole file,
-  its user administration included, which may hold passwords; sclbench never reads or shows
-  that part, so share the `.sclb` accordingly). A supported OP277 ProSave `.psb` backup is
-  extracted first and only its PDATA.FWX is kept; other panel types and ProSave formats are
-  refused. A `.hmi` project database is kept whole as `hmi-project` and `hmi-panel` remains
-  FWX-only; the kind is recognised by contents, not extension. Names are unique over both HMI
-  kinds: `--replace` replaces only the same kind, the other kind is refused and `--name` is
-  the way out; two rows of one name found when reading are an error naming both. Every file
-  of a batch is parsed before anything is kept. The receipt (text and JSON) and `hmi list`
-  give format, size, SHA-256 and for `.hmi` the counts of tags, tags with comments, alarms,
-  text lists, not understood rows and warnings; `hmi list` lists both kinds with format.
-  `hmi show FILE.hmi [--json]` reads a WinCC flexible `.hmi` project database (SQL
-  Server data file version 611 or 782; recognised by contents, read only): tags (name, PLC address in the `.fwx` reader's normal form, data
-  type, length/array count, connection and comment), project languages by LCID, bit alarms
-  (number, class, trigger and acknowledge tag/bit with PLC address, text per language) and
-  text lists (name, values/ranges with text per language); screens are not read yet, Siemens
-  system message texts and analog/controller alarms are counted or named as not read, and
-  user administration is never read. `hmi show` prints a kept panel or project database (a
-  `.sclb` with `--panel NAME`, showing a kept `.hmi` exactly as the file itself), a `.fwx`
-  file directly, a supported OP277 `.psb` backup, or a `.hmi` project database;
-  `hmi extract FILE.psb --out FILE.fwx` extracts a backup alone. `status` and the HTML report
-  count a kept `.hmi` as `hmi-project` with its tags, alarms and text lists, never
-  `unknown device` or `0 connections`. `dump` and `extract` name a kept `.hmi`
-  as kept and not used by that command yet, while FWX panels beside it continue as before;
-  with only a kept `.hmi` they say so plainly, never "no panels". `hmi propose` reads a
-  kept `.hmi` through the same checks as a `.fwx`, showing each tag's comment beside its
-  line as evidence only and naming panel, format, tag, address, connection and the first
-  12 hex digits of the kept file's SHA-256 in a `.hmi` proposal's reason (a `.fwx`
-  proposal keeps its reason and gains the SHA-256 prefix).
-  `sclbench hmi diff A B [--json] [--all]` compares a `.hmi` project database, a
-  `.fwx` or a supported `.psb` backup with another (read only, no `.sclb`): tags
-  paired by name then by unique address/type (renamed is a difference, internal
-  panel tags apart), alarms by number in order (duplicates pair in order, the rest
-  only in one side; trigger/acknowledge bit and connection where both sides know
-  it, text per language, spaces-only counted apart and still a difference), text
-  lists by entries (every entry of a repeated range kept and compared by count
-  and texts; same, unique-best-on-both-sides `probably NAME` or `probably the
-  same list` for two unnamed sides, `not paired` is a difference), languages,
-  connections, and for two panels screens, limits and recipes; counts per section
-  come first and rows are cut to 20 unless `--all`, JSON is complete. Exit 0 only
-  when everything compared is equal; 1 on any difference (renamed tags, probably
-  matches, not paired lists, spaces-only text differences, only-in rows) or an
-  input that cannot be read; 2 on parse diagnostics.
-  `hmi dump FILE --out DIR`
-  writes one panel as a new folder of texts (tags, screens, alarms, key actions, address
-  cross-references), SVG outlines of the screens and the BMP pictures; which key does what is
-  inferred from the file's structure, and marked so. `export` writes
-  `hmi/PANEL.md` per panel: connections, evidence by DB and address and M/I/Q, and
-  screens, with nearby labels marked as guesses and addresses in no block of the
-  program counted and listed; a kept `.hmi` also has a `hmi/NAME.md` with connections
-  (GUID kept, fixed per-panel index over ids in use, equal labels shown apart and every
-  line naming its own connection), evidence by DB and address and M/I/Q with tags,
-  comments as rank 6 evidence (quoted with tag, connection and address, repeated ones
-  counted on how many addresses, never a word's comment on its bits), alarms with
-  trigger and acknowledge and texts per language, named text lists apart (no guessed
-  tag link), tags not understood with reason, warnings and `screens: not read` (never
-  `0 screens`); DB files point to it as to a `.fwx`, and quoted text is escaped so a
-  line break or Markdown sign makes no new row or heading. Where a `.fwx` and a `.hmi`
-  give the same address with another tag name, type or alarm text, both are quoted
-  under their own names and the line says they differ (no claim which is newer or
-  runs). `context PLANT.sclb BLOCK --only hmi` (and `SYMBOLS ADDR --only hmi`) shows
-  the same panel evidence at the addresses used, with the tag's comment quoted, capped
-  at 20 with the full list in the export and how many hits were left out, including
-  how many of those carry a difference. When a panel has several PLC connections each
-  line names its connection (a project with one block folder holding blocks is used
-  even when other live folders are empty).
-  `sclbench hmi propose PLANT.sclb [--panel NAME] [--connection N] [--dry-run] [--json]`
-  proposes names from the panel's meaningful tags for exact DB members and M/I/Q symbols (source `hmi`),
-  printing proposals and skips by reason with counts, never accepting and writing nothing on `--dry-run`.
-  A kept `.hmi` project database gives its meaningful tag names the same way, with tags not
-  understood and tags without a resolved connection skipped with the reason, and comments
-  shown beside proposed and skipped lines only as evidence.
-  In s7daemon's quick window `0 More` → `E Project evidence` lists the kept HMI panels and
-  project databases, IO lists and documents; its file dialog offers `*.psb;*.fwx;*.hmi` for
-  panels and `*.xlsx;*.csv;*.sdf;*.asc` for IO lists (`.xlsx` first), and it adds panel backups or `.hmi`
-  project databases (`A`, `sclbench hmi add --json`), IO lists (`I`, `sclbench io import
-  --json`, a refusal showing the first errors and count), text documents (`D`, `sclbench docs … add --json`) and proposes
-  names from an offline project (`O`, `sclbench names-from --json` on a `.sclb` or a `.s7p`
-  folder; proposals only), one file at a time from the system file dialog, then refreshes
-  `sclbench export`, and copies the line for an agent restoring the plant (`sclbench export`,
-  `context … --only hmi`, `hmi propose --dry-run`; names are proposed, not accepted); without a
-  `.sclb` it can create one from the project folder after a confirmation and link it in
-  `s7sync.ini`.
+- Panel projects:
+  - **Add:** `sclbench hmi add PLANT.sclb FILE.fwx|FILE.psb|FILE.hmi...` keeps WinCC flexible
+    PDATA.FWX projects and `.hmi` project databases whole byte for byte (including user
+    administration, which may hold passwords; sclbench never reads or shows that part, so share
+    the `.sclb` accordingly). For a supported OP277 ProSave `.psb` backup, its embedded
+    `PDATA.FWX` is extracted first and kept whole; other panel types and ProSave formats are
+    refused. A `.hmi` project database is kept whole as `hmi-project` and `hmi-panel` remains
+    FWX-only; the kind is recognised by contents, not extension. Names are unique over both HMI
+    kinds: `--replace` replaces only the same kind, the other kind is refused and `--name` is
+    the way out; two rows of one name found when reading are an error naming both. Every file
+    of a batch is parsed before anything is kept. The receipt (text and JSON) and `hmi list`
+    give format, size, SHA-256 and for `.hmi` the counts of tags, tags with comments, alarms,
+    text lists, not understood rows and warnings; `hmi list` lists both kinds with format.
+  - **Show and extract:** `hmi show FILE.hmi [--json]` reads a WinCC flexible `.hmi` project
+    database (SQL Server data file version 611 or 782; recognised by contents, read only):
+    tags (name, PLC address in the `.fwx` reader's normal form, data type, length/array count,
+    connection and comment), project languages by LCID, bit alarms (number, class, trigger and
+    acknowledge tag/bit with PLC address, text per language), text lists (name, values/ranges
+    with text per language), and key events with their function actions. With `--json`, check
+    `screens` for each device's screen numbers, names, design sizes and direct widget
+    rectangles and layers. Text fields and idle buttons show localized captions, numeric and
+    symbolic fields show tag bindings. Check `limits` for constant low and high bounds by tag.
+    Review `screen_issues`, `limit_issues` and individual bound reasons before relying on
+    missing values. Button events, screen lifecycle events and recipes remain unread. Siemens
+    system message texts and analog/controller alarms are counted or named as not read, and
+    user administration is never read. `hmi show` prints a kept panel or project database (a
+    `.sclb` with `--panel NAME`, showing a kept `.hmi` exactly as the file itself), a `.fwx`
+    file directly, a supported OP277 `.psb` backup, or a `.hmi` project database;
+    `hmi extract FILE.psb --out FILE.fwx` extracts a backup alone. `status` and the HTML report
+    count a kept `.hmi` as `hmi-project` with its tags, alarms and text lists, never
+    `unknown device` or `0 connections`. `dump` and `extract` name a kept `.hmi` as kept and
+    not used by that command yet, while FWX panels beside it continue as before; with only a
+    kept `.hmi` they say so plainly, never "no panels".
+  - **Compare:** `sclbench hmi diff A B [--json] [--all]` compares any two `.hmi`, `.fwx` or
+    supported `.psb` files (read only, no `.sclb`), including screens, key events and constant
+    limits for `.hmi` projects as well as panel backups:
+    - Tags pair by exact name, then unique address/type (renamed counts as a difference; internal
+      panel tags are listed apart and ignored when only the panel has them).
+    - Alarms pair by number in order (trigger/acknowledge bit, connection where both know it,
+      text per language; spaces-only differences are counted apart and still count).
+    - Text lists pair by entries (`same`, unique-best `probably NAME` / `probably the same list`,
+      or `not paired`); against a `.hmi` project, project-only lists are `only in the project` and
+      do not count as a difference.
+    - Screens pair by number then name (`OverView` and `Overview` in a project against a panel
+      ignore casing and header height when width matches; widgets are still compared).
+      Equal-content widgets pair by nearest position so identical widgets shifted by a pixel are
+      not swapped.
+    - Limits pair by tag and value; against a `.hmi` project, duplicate panel records are
+      deduplicated, and limits missing from the panel whose tag is on no screen that was read are
+      listed as `only in the project` and named under `not compared`: neither equal nor different.
+    - Events pair global and per-screen key/widget bindings by key and trigger in order, naming
+      screens and tags (no internal indexes); decoded actions include `SetLanguage`,
+      `ActivatePreviousScreen` and `SetDeviceMode`. Recipes are compared between two panels.
+    - Everything left out is listed under `not compared` / `not compared yet` (unread widget
+      kinds appear once when equal on two `.hmi` projects, or labelled `in A`/`in B` when
+      different); JSON carries stable `sections` keys. Counts come first, rows cut to 20 unless
+      `--all` (`--json` is complete). Exit 0 only when everything compared is equal; 1 on any
+      difference or unreadable input; 2 on parse diagnostics.
+  - **Dump and export:** `hmi dump FILE --out DIR` writes one panel as a new folder of texts
+    (tags, screens, alarms, key actions, address cross-references), SVG outlines of the screens
+    and the BMP pictures; which key does what is inferred from the file's structure, and marked
+    so. `export` writes `hmi/PANEL.md` per panel: connections, evidence by DB and address and
+    M/I/Q, and screens, with nearby labels marked as guesses and addresses in no block of the
+    program counted and listed; a kept `.hmi` also has a `hmi/NAME.md` with connections (GUID
+    kept, fixed per-panel index over ids in use, equal labels shown apart and every line naming
+    its own connection), evidence by DB and address and M/I/Q with tags, comments as rank 6
+    evidence (quoted with tag, connection and address, repeated ones counted on how many
+    addresses, never a word's comment on its bits), alarms with trigger and acknowledge and
+    texts per language, named text lists apart (no guessed tag link), tags not understood with
+    reason, warnings and `screens: not read` (never `0 screens`; `export` does not yet write
+    `.hmi` screen layouts, key events or constant limits — use `hmi show` or `hmi diff`); DB
+    files point to it as to a `.fwx`, and quoted text is escaped so a line break or Markdown sign
+    makes no new row or heading. Where a `.fwx` and a `.hmi` give the same address with another tag name, type or
+    alarm text, both are quoted under their own names and the line says they differ (no claim
+    which is newer or runs). `context PLANT.sclb BLOCK --only hmi` (and `SYMBOLS ADDR --only hmi`)
+    shows the same panel evidence at the addresses used, with the tag's comment quoted, capped
+    at 20 with the full list in the export and how many hits were left out, including how many
+    of those carry a difference. When a panel has several PLC connections each line names its
+    connection (a project with one block folder holding blocks is used even when other live
+    folders are empty).
+  - **Propose names:** `sclbench hmi propose PLANT.sclb [--panel NAME] [--connection N] [--dry-run] [--json]`
+    proposes names from the panel's meaningful tags for exact DB members and M/I/Q symbols (source `hmi`),
+    printing proposals and skips by reason with counts, never accepting and writing nothing on `--dry-run`.
+    A kept `.hmi` project database gives its meaningful tag names the same way, with tags not
+    understood and tags without a resolved connection skipped with the reason, and comments
+    shown beside proposed and skipped lines only as evidence.
+  - **In s7daemon:** In s7daemon's quick window `0 More` → `E Project evidence` lists the kept
+    HMI panels and project databases, IO lists and documents; its file dialog offers
+    `*.psb;*.fwx;*.hmi` for panels and `*.xlsx;*.csv;*.sdf;*.asc` for IO lists (`.xlsx` first),
+    and it adds panel backups or `.hmi` project databases (`A`, `sclbench hmi add --json`), IO
+    lists (`I`, `sclbench io import --json`, a refusal showing the first errors and count),
+    text documents (`D`, `sclbench docs … add --json`) and proposes names from an offline
+    project (`O`, `sclbench names-from --json` on a `.sclb` or a `.s7p` folder; proposals
+    only), one file at a time from the system file dialog, then refreshes `sclbench export`,
+    and copies the line for an agent restoring the plant (`sclbench export`,
+    `context … --only hmi`, `hmi propose --dry-run`; names are proposed, not accepted); without a
+    `.sclb` it can create one from the project folder after a confirmation and link it in
+    `s7sync.ini`.
 - Symbols: `sclbench symbols PLANT.sclb` lists the program's symbols (the symbol table's and
   those the code uses) with the name shown; a symbol is named like a variable of the block
   `SYMBOLS` (`rename PLANT.sclb SYMBOLS M10.3 pump_on`).
@@ -442,7 +457,9 @@ sclbench vm smoke --project GUEST_REBUILT --record PLANT.sclb --note rebuild
 ```
 
 - `vm status`: agent answers, STEP 7 helper and PLCSIM processes, the NotiFile/RegFile
-  right, the two tasks, windows of the user's session; exit 1 on a window of STEP 7, PLCSIM or
+  right, the two tasks, STEP 7's project list (its entry count, and from 300 the cost STEP 7
+  pays on every change of a block; unknown when the list cannot be read, never unfit), windows
+  of the user's session; exit 1 on a window of STEP 7, PLCSIM or
   `SCSDialogX` left open (a job in the guest closes it by PID first; on this PC it refuses without
   `--kill-step7`). A silent agent means the VM itself
   hangs (it happens after hours of work): restart it by hand, sclbench cannot.

@@ -4,6 +4,7 @@
 
 mod alarms;
 mod common;
+mod events;
 mod matching;
 mod misc;
 mod panels;
@@ -12,6 +13,7 @@ mod text_lists;
 
 pub use alarms::*;
 pub use common::{FieldPair, TextRow};
+pub use events::*;
 pub use misc::*;
 pub use panels::*;
 pub use tags::*;
@@ -42,6 +44,7 @@ pub struct Alike {
 pub struct NotCompared {
     pub what: String,
     pub only_in: Option<&'static str>,
+    pub sections: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,8 +68,12 @@ pub struct Report {
     pub languages: LanguageDiff,
     pub connections: ConnectionDiff,
     pub screens: Option<ScreenDiff>,
+    pub events: Option<EventDiff>,
     pub limits: Option<LimitDiff>,
     pub recipes: Option<RecipeDiff>,
+    /// Compiler or panel-runtime additions that are explained once instead of
+    /// counted as differences.
+    pub explanations: Vec<String>,
     pub not_compared: Vec<NotCompared>,
     pub not_understood: Vec<NotUnderstoodRow>,
     pub differs: bool,
@@ -74,10 +81,7 @@ pub struct Report {
 }
 
 const PANEL_ONLY: &[&str] = &[
-    "screens",
-    "limits",
     "recipes",
-    "events",
     "pictures",
     "dynamic links",
     "area pointers",
@@ -88,7 +92,50 @@ const PANEL_ONLY: &[&str] = &[
     "tag access levels",
 ];
 
-const PROJECT_ONLY: &[&str] = &["comments", "alarm classes", "text list types and ranges"];
+const PANEL_ONLY_KEYS: &[&str] = &[
+    "recipes",
+    "pictures",
+    "dynamic_links",
+    "area_pointers",
+    "system_areas",
+    "led_assignments",
+    "connection_parameters",
+    "tag_cycle_times_and_scaling",
+    "tag_access_levels",
+];
+
+const PROJECT_ONLY: &[&str] = &[
+    "comments",
+    "alarm classes",
+    "text list types and ranges",
+    "widget text-list links",
+    "button events",
+    "screen lifecycle events",
+];
+
+const PROJECT_ONLY_KEYS: &[&str] = &[
+    "comments",
+    "alarm_classes",
+    "text_list_types_and_ranges",
+    "widget_text_list_links",
+    "button_events",
+    "screen_lifecycle_events",
+];
+
+const PANELS_NOT_COMPARED: &str = "pictures, dynamic links, area pointers, system areas, LED assignments, tag cycle times and scaling, tag access levels";
+
+const PANELS_NOT_COMPARED_KEYS: &[&str] = &[
+    "pictures",
+    "dynamic_links",
+    "area_pointers",
+    "system_areas",
+    "led_assignments",
+    "tag_cycle_times_and_scaling",
+    "tag_access_levels",
+];
+
+const BOTH_PROJECTS_NOT_COMPARED: &str = "recipes";
+const BOTH_PROJECTS_KEYS: &[&str] = &["recipes"];
 
 fn summary(model: &Model) -> FileSummary {
     FileSummary {
@@ -106,14 +153,12 @@ pub fn compare(a: &Model, b: &Model) -> Report {
     let text_lists = text_lists::compare_text_lists(a, b);
     let languages = misc::compare_languages(a, b);
     let connections = misc::compare_connections(a, b);
-    let (screens, limits, recipes) = match (a.format.is_panel(), b.format.is_panel()) {
-        (true, true) => (
-            Some(panels::compare_screens(a, b)),
-            Some(panels::compare_limits(a, b)),
-            Some(panels::compare_recipes(a, b)),
-        ),
-        _ => (None, None, None),
-    };
+    let screens = panels::compare_screens(a, b);
+    let event_comparison = events::compare_events(a, b, &screens.pairs);
+    let events = Some(event_comparison.diff);
+    let limits = Some(panels::compare_limits(a, b));
+    let recipes =
+        (a.format.is_panel() && b.format.is_panel()).then(|| panels::compare_recipes(a, b));
     let alike = Alike {
         tags_a: a.tags.len(),
         tags_b: b.tags.len(),
@@ -149,9 +194,10 @@ pub fn compare(a: &Model, b: &Model) -> Report {
         + connections.only_a
         + connections.only_b
         + connections.differs
-        + screens
+        + events
             .as_ref()
             .map_or(0, |d| section_differs(d.only_a, d.only_b, d.differs))
+        + section_differs(screens.only_a, screens.only_b, screens.differs)
         + limits
             .as_ref()
             .map_or(0, |d| section_differs(d.only_a, d.only_b, d.differs))
@@ -159,6 +205,70 @@ pub fn compare(a: &Model, b: &Model) -> Report {
             .as_ref()
             .map_or(0, |d| section_differs(d.only_a, d.only_b, d.differs))
         > 0;
+    let mut not_compared = not_compared(a, b);
+    if screens.widgets_paired_in_order > 0 {
+        not_compared.push(NotCompared {
+            what: format!(
+                "the nearest widget pairing limit was reached; {} widget pair{} paired in order",
+                screens.widgets_paired_in_order,
+                if screens.widgets_paired_in_order == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ),
+            only_in: None,
+            sections: vec!["screens"],
+        });
+    }
+    let unread_layers = panels::unread_layer_widgets(a, b, &screens.pairs);
+    if unread_layers > 0 {
+        let side = if a.format.is_panel() { "B" } else { "A" };
+        not_compared.push(NotCompared {
+            what: format!(
+                "the layer of {} project widget{} is not compared with the panel",
+                unread_layers,
+                if unread_layers == 1 { "" } else { "s" }
+            ),
+            only_in: Some(side),
+            sections: vec!["screens"],
+        });
+    }
+    let ignored_overview_heights = panels::ignored_overview_heights(a, b, &screens.pairs);
+    if ignored_overview_heights > 0 {
+        not_compared.push(NotCompared {
+            what: format!(
+                "the height of {ignored_overview_heights} paired overview screen{} is ignored when the width matches",
+                if ignored_overview_heights == 1 { "" } else { "s" }
+            ),
+            only_in: None,
+            sections: vec!["screens"],
+        });
+    }
+    not_compared.extend(event_comparison.not_compared);
+    if let Some(what) = events.as_ref().and_then(EventDiff::unread_action_row) {
+        not_compared.push(NotCompared {
+            what,
+            only_in: None,
+            sections: vec!["events"],
+        });
+    }
+    if let Some(row) = not_compared_panel_widget_kinds(a, b) {
+        not_compared.push(row);
+    }
+    not_compared.extend(not_compared_reader_issues(a, b));
+    not_compared.extend(not_compared_reader_warnings(a, b));
+    not_compared.extend(not_compared_project_exclusions(a, b));
+    if let Some(limits) = limits.as_ref().filter(|limits| limits.only_in_project > 0) {
+        not_compared.push(NotCompared {
+            what: format!(
+                "limits only in the project, of tags on no screen that was read ({})",
+                limits.only_in_project
+            ),
+            only_in: Some(if a.format.is_panel() { "B" } else { "A" }),
+            sections: vec!["limits"],
+        });
+    }
     Report {
         a: summary(a),
         b: summary(b),
@@ -168,10 +278,12 @@ pub fn compare(a: &Model, b: &Model) -> Report {
         text_lists,
         languages,
         connections,
-        screens,
+        screens: Some(screens),
+        events,
         limits,
         recipes,
-        not_compared: not_compared(a, b),
+        explanations: event_comparison.explanations,
+        not_compared,
         not_understood,
         differs,
         exit_code: u8::from(differs),
@@ -206,6 +318,246 @@ pub(super) fn not_understood_count(model: &Model, kind: &str) -> usize {
         .count()
 }
 
+fn not_compared_panel_widget_kinds(a: &Model, b: &Model) -> Option<NotCompared> {
+    let (panel, side) = match (a.format.is_panel(), b.format.is_panel()) {
+        (true, false) => (a, "A"),
+        (false, true) => (b, "B"),
+        _ => return None,
+    };
+    let supported = ["VIEW_OUT", "VIEW_IN", "VIEW_COMBOBOX", "VIEW_BUTTONS"];
+    let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for screen in &panel.screens {
+        for widget in &screen.widget_details {
+            if !supported.contains(&widget.kind.as_str()) {
+                *counts.entry(widget.kind.as_str()).or_insert(0) += 1;
+            }
+        }
+    }
+    if counts.is_empty() {
+        return None;
+    }
+    let total: usize = counts.values().sum();
+    let kinds = counts
+        .iter()
+        .map(|(kind, count)| format!("{kind} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(NotCompared {
+        what: format!("{total} panel widgets of kinds not read in .hmi projects ({kinds})"),
+        only_in: Some(side),
+        sections: vec!["screens"],
+    })
+}
+
+fn count_text(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+fn not_compared_project_exclusions(a: &Model, b: &Model) -> Vec<NotCompared> {
+    let mut rows = Vec::new();
+    for (model, side) in [(a, "A"), (b, "B")] {
+        if model.format.is_panel() {
+            continue;
+        }
+        for excluded in &model.exclusions.devices {
+            let mut sections = Vec::new();
+            if excluded.screens > 0 || excluded.widgets > 0 {
+                sections.push("screens");
+            }
+            if excluded.events > 0 {
+                sections.push("events");
+            }
+            rows.push(NotCompared {
+                what: format!(
+                    "device {}: {}, {}, {}",
+                    excluded.device,
+                    count_text(excluded.screens, "screen", "screens"),
+                    count_text(excluded.widgets, "widget", "widgets"),
+                    count_text(
+                        excluded.events,
+                        "key and button binding",
+                        "key and button bindings"
+                    ),
+                ),
+                only_in: Some(side),
+                sections,
+            });
+        }
+        if model.exclusions.template_screens > 0 || model.exclusions.template_widgets > 0 {
+            rows.push(NotCompared {
+                what: format!(
+                    "template screen content: {}, {}",
+                    count_text(
+                        model.exclusions.template_screens,
+                        "template screen",
+                        "template screens"
+                    ),
+                    count_text(model.exclusions.template_widgets, "widget", "widgets"),
+                ),
+                only_in: Some(side),
+                sections: vec!["screens"],
+            });
+        }
+    }
+    // The same exclusion on both sides is one line for the reader.
+    let (in_a, in_b): (Vec<NotCompared>, Vec<NotCompared>) =
+        rows.into_iter().partition(|row| row.only_in == Some("A"));
+    let mut joined = Vec::new();
+    for mut row in in_a {
+        if in_b
+            .iter()
+            .any(|other| other.what == row.what && other.sections == row.sections)
+        {
+            row.only_in = None;
+            row.what.push_str(" (the same count in both)");
+        }
+        joined.push(row);
+    }
+    let left: Vec<NotCompared> = in_b
+        .into_iter()
+        .filter(|row| {
+            !joined.iter().any(|other| {
+                other.only_in.is_none()
+                    && other.what.starts_with(&row.what)
+                    && other.sections == row.sections
+            })
+        })
+        .collect();
+    joined.extend(left);
+    joined
+}
+
+/// What a `.hmi` reader could not take of one section, in one line: every
+/// reason with its count, nothing dropped.
+fn reader_issues_text(kind: &str, issues: &std::collections::BTreeMap<String, usize>) -> String {
+    let total: usize = issues.values().sum();
+    let reasons = issues
+        .iter()
+        .map(|(reason, count)| {
+            let item = reason
+                .strip_prefix("unsupported screen item \"")
+                .and_then(|rest| rest.strip_suffix('"'));
+            match item {
+                Some("Softkey") => format!("Softkey labels {count} (key actions are read)"),
+                Some(item) => format!("{item} {count}"),
+                None => format!("{reason} {count}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let noun = count_text(total, "item", "items");
+    format!("{noun} of the .hmi {kind} not read: {reasons}")
+}
+
+fn warning_section(table: &str) -> Option<&'static str> {
+    match table {
+        "HmiTagTable" | "HmiAddressTable" | "HmiDataTypeTable" => Some("tags"),
+        "HmiScreenTable" | "HmiScreenItemTable" | "HmiDynamicTable" => Some("screens"),
+        "HmiFunctionListTable"
+        | "HmiFunctionListEntryTable"
+        | "HmiParameterInstanceTable"
+        | "HmiSystemFunctionTable" => Some("events"),
+        "HmiConstValueTable" => Some("limits"),
+        "HmiProjectLanguageTable" => Some("languages"),
+        "HmiTextTable" | "HmiTextListTable" | "HmiTextImageRangeTable" => Some("text_lists"),
+        "HmiMessageClassTable"
+        | "HmiBitMessageTable"
+        | "HmiAnalogMessageTable"
+        | "HmiSystemMessageTable"
+        | "S7HmiAlarmSMsgTable" => Some("alarms"),
+        _ => None,
+    }
+}
+
+fn warning_groups(
+    warnings: &[sclbench_hmi::wincc::Warning],
+) -> std::collections::BTreeMap<Option<&'static str>, Vec<String>> {
+    let mut groups: std::collections::BTreeMap<Option<&'static str>, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for warning in warnings {
+        groups
+            .entry(warning_section(warning.table))
+            .or_default()
+            .push(warning.to_string());
+    }
+    groups
+}
+
+fn warning_text(warnings: &[String]) -> String {
+    let count = warnings.len();
+    format!(
+        "{} of the .hmi reader: {}",
+        count_text(count, "warning", "warnings"),
+        warnings.join("; ")
+    )
+}
+
+fn not_compared_reader_warnings(a: &Model, b: &Model) -> Vec<NotCompared> {
+    let both_projects = !a.format.is_panel() && !b.format.is_panel();
+    let a_groups = warning_groups(&a.warnings);
+    let b_groups = warning_groups(&b.warnings);
+    if both_projects && a_groups == b_groups {
+        return a_groups
+            .into_iter()
+            .map(|(section, warnings)| NotCompared {
+                what: format!("{} (the same in both)", warning_text(&warnings)),
+                only_in: None,
+                sections: section.into_iter().collect(),
+            })
+            .collect();
+    }
+    let mut rows = Vec::new();
+    for (model, side) in [(a, "A"), (b, "B")] {
+        if model.format.is_panel() {
+            continue;
+        }
+        for (section, warnings) in warning_groups(&model.warnings) {
+            rows.push(NotCompared {
+                what: warning_text(&warnings),
+                only_in: Some(side),
+                sections: section.into_iter().collect(),
+            });
+        }
+    }
+    rows
+}
+
+fn not_compared_reader_issues(a: &Model, b: &Model) -> Vec<NotCompared> {
+    let both_projects = !a.format.is_panel() && !b.format.is_panel();
+    let groups = [
+        ("screens", &a.screen_issues, &b.screen_issues),
+        ("events", &a.event_issues, &b.event_issues),
+        ("limits", &a.limit_issues, &b.limit_issues),
+    ];
+    let mut rows = Vec::new();
+    for (section, in_a, in_b) in groups {
+        if both_projects && in_a == in_b {
+            if !in_a.is_empty() {
+                rows.push(NotCompared {
+                    what: format!("{} (the same in both)", reader_issues_text(section, in_a)),
+                    only_in: None,
+                    sections: vec![section],
+                });
+            }
+            continue;
+        }
+        for (issues, side) in [(in_a, "A"), (in_b, "B")] {
+            if !issues.is_empty() {
+                rows.push(NotCompared {
+                    what: reader_issues_text(section, issues),
+                    only_in: Some(side),
+                    sections: vec![section],
+                });
+            }
+        }
+    }
+    rows
+}
+
 fn not_compared(a: &Model, b: &Model) -> Vec<NotCompared> {
     let joined = |items: &[&str]| items.join(", ");
     match (a.format.is_panel(), b.format.is_panel()) {
@@ -213,30 +565,42 @@ fn not_compared(a: &Model, b: &Model) -> Vec<NotCompared> {
             NotCompared {
                 what: joined(PROJECT_ONLY),
                 only_in: Some("A"),
+                sections: PROJECT_ONLY_KEYS.to_vec(),
             },
             NotCompared {
                 what: joined(PANEL_ONLY),
                 only_in: Some("B"),
+                sections: PANEL_ONLY_KEYS.to_vec(),
             },
         ],
         (true, false) => vec![
             NotCompared {
                 what: joined(PANEL_ONLY),
                 only_in: Some("A"),
+                sections: PANEL_ONLY_KEYS.to_vec(),
             },
             NotCompared {
                 what: joined(PROJECT_ONLY),
                 only_in: Some("B"),
+                sections: PROJECT_ONLY_KEYS.to_vec(),
             },
         ],
         (true, true) => vec![NotCompared {
-            what: "events, pictures, dynamic links, area pointers, system areas, LED assignments, tag cycle times and scaling, tag access levels"
-                .to_owned(),
+            what: PANELS_NOT_COMPARED.to_owned(),
             only_in: None,
+            sections: PANELS_NOT_COMPARED_KEYS.to_vec(),
         }],
-        (false, false) => vec![NotCompared {
-            what: joined(PROJECT_ONLY),
-            only_in: None,
-        }],
+        (false, false) => vec![
+            NotCompared {
+                what: joined(PROJECT_ONLY),
+                only_in: None,
+                sections: PROJECT_ONLY_KEYS.to_vec(),
+            },
+            NotCompared {
+                what: BOTH_PROJECTS_NOT_COMPARED.to_owned(),
+                only_in: None,
+                sections: BOTH_PROJECTS_KEYS.to_vec(),
+            },
+        ],
     }
 }

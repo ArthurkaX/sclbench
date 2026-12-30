@@ -1,20 +1,27 @@
 //! Render tags, alarms, text lists and languages read from a WinCC flexible
 //! `.hmi` project database.
 
+use super::project_events;
 use crate::exit::Failure;
 use sclbench_hmi::wincc::{
     Alarm, AlarmBit, Database, Field, Language, LocalizedText, Tag, TextList,
 };
 use serde::Serialize;
 
-const NOT_READ: &str = "screens are not read yet; user administration is never read; Siemens system message texts are counted only";
-const NOT_READ_HEADING: &str = "screens";
+const NOTE: &str = "screen layout, captions, field tags and constant limits; user administration is never read; Siemens system message texts are counted only";
+const NOT_READ_HEADING: &str = "button on-state captions, button events, screen lifecycle events, widget text lists, other dynamics, intermediate limits and recipes";
 
 #[derive(Serialize)]
 struct JsonFile<'a> {
     format: &'static str,
     read_only: bool,
-    not_read: [&'static str; 1],
+    not_read: &'static [&'static str],
+    limits: Vec<serde_json::Value>,
+    limit_issues: &'a std::collections::BTreeMap<String, usize>,
+    screens: Vec<serde_json::Value>,
+    screen_issues: &'a std::collections::BTreeMap<String, usize>,
+    events: serde_json::Value,
+    event_issues: &'a std::collections::BTreeMap<String, usize>,
     note: &'static str,
     languages: Vec<JsonLanguage<'a>>,
     tag_count: usize,
@@ -123,12 +130,113 @@ pub fn run(data: &Database, json: bool) -> Result<(), Failure> {
     }
 }
 
+fn screen_json(s: &sclbench_hmi::wincc::Screen, data: &Database) -> serde_json::Value {
+    use serde_json::json;
+    let widgets: Vec<_> = s
+        .widgets
+        .iter()
+        .map(|w| {
+            let tag = w.tag_index.and_then(|i| data.tags.get(i));
+            json!({
+                "kind":format!("{:?}",w.kind), "name":w.name, "group":w.group, "layer":w.layer,
+                "x":w.x,"y":w.y,"width":w.width,"height":w.height,
+                "captions":json_localized(&w.captions), "tag_index":w.tag_index,
+                "tag":tag.map(|t|&t.name)
+            })
+        })
+        .collect();
+    json!({
+       "device":s.device, "device_type":s.device_type, "number":s.number,
+       "name":s.name, "kind":format!("{:?}",s.kind),
+       "width":s.size.as_ref().map(|v|v.width),"height":s.size.as_ref().map(|v|v.height),
+       "duplicate_number":s.duplicate_number, "widgets":widgets
+    })
+}
+
+fn layout_text(out: &mut String, data: &Database) {
+    use std::fmt::Write;
+    let _ = writeln!(out, "Screens ({}):", data.screens.len());
+    for s in &data.screens {
+        let _ = writeln!(
+            out,
+            "  Device {} ({}) {:?} #{} {}{}",
+            s.device,
+            one_line(&s.device_type),
+            s.kind,
+            s.number,
+            one_line(&s.name),
+            if s.duplicate_number {
+                " [duplicate number]"
+            } else {
+                ""
+            }
+        );
+        if let Some(size) = &s.size {
+            let _ = writeln!(out, "    Size {}x{}", size.width, size.height);
+        }
+        for w in &s.widgets {
+            let _ = writeln!(
+                out,
+                "    {:?} {} layer {} at {},{} size {}x{}{}",
+                w.kind,
+                one_line(&w.name),
+                w.layer,
+                w.x,
+                w.y,
+                w.width,
+                w.height,
+                w.group
+                    .as_deref()
+                    .map(|g| format!(" (group {})", one_line(g)))
+                    .unwrap_or_default()
+            );
+            if !w.captions.is_empty() {
+                let _ = writeln!(out, "      Caption {}", text_line(&w.captions));
+            }
+            if let Some(tag) = w.tag_index.and_then(|i| data.tags.get(i)) {
+                let _ = writeln!(out, "      Tag #{} {}", tag.index, one_line(&tag.name));
+            }
+        }
+    }
+    for (reason, count) in &data.screen_issues {
+        let _ = writeln!(out, "  Screen issue ({count}): {}", one_line(reason));
+    }
+}
+
 fn json_document(data: &Database) -> Result<String, Failure> {
     let file = JsonFile {
         format: "WinCC flexible .hmi project database (HmiEs)",
         read_only: true,
-        not_read: ["screens"],
-        note: NOT_READ,
+        not_read: &[
+            "button on-state captions",
+            "button events",
+            "screen lifecycle events",
+            "other dynamics",
+            "widget text lists",
+            "intermediate limits",
+            "recipes",
+        ],
+        limits: data
+            .limits
+            .iter()
+            .map(|l| {
+                let low = l.low.as_ref();
+                let high = l.high.as_ref();
+                serde_json::json!({
+                    "tag_index":l.tag_index, "tag":data.tags[l.tag_index].name,
+                    "min":low.filter(|v|v.is_understood()).and_then(Field::display_text),
+                    "max":high.filter(|v|v.is_understood()).and_then(Field::display_text),
+                    "min_reason":low.and_then(Field::reason),
+                    "max_reason":high.and_then(Field::reason)
+                })
+            })
+            .collect(),
+        limit_issues: &data.limit_issues,
+        screens: data.screens.iter().map(|s| screen_json(s, data)).collect(),
+        screen_issues: &data.screen_issues,
+        events: project_events::json_for(data),
+        event_issues: &data.event_issues,
+        note: NOTE,
         languages: data
             .languages
             .iter()
@@ -357,6 +465,26 @@ pub fn text(data: &Database) -> String {
         let languages: Vec<String> = data.languages.iter().map(language_label).collect();
         out.push_str(&format!("Languages: {}\n", languages.join(", ")));
     }
+    layout_text(&mut out, data);
+    project_events::text(&mut out, data);
+    out.push_str(&format!("Limits ({}):\n", data.limits.len()));
+    for l in &data.limits {
+        let bound = |v: &Option<Field<String>>| match v {
+            None => "-".into(),
+            Some(Field::Understood(n)) => n.clone(),
+            Some(Field::NotUnderstood { reason, .. }) => format!("not understood ({reason})"),
+        };
+        out.push_str(&format!(
+            "  #{} {} min {} max {}\n",
+            l.tag_index,
+            one_line(&data.tags[l.tag_index].name),
+            bound(&l.low),
+            bound(&l.high)
+        ));
+    }
+    for (reason, count) in &data.limit_issues {
+        out.push_str(&format!("  Limit issue ({count}): {}\n", one_line(reason)));
+    }
     for warning in &data.warnings {
         out.push_str(&format!("Warning: {warning}\n"));
     }
@@ -483,6 +611,12 @@ mod tests {
 
     fn sample() -> Database {
         Database {
+            limits: vec![],
+            limit_issues: Default::default(),
+            screens: vec![],
+            screen_issues: Default::default(),
+            events: Default::default(),
+            event_issues: Default::default(),
             connections: Vec::new(),
             tags: vec![
                 tag(
@@ -606,7 +740,10 @@ mod tests {
     #[test]
     fn text_shows_languages_alarms_text_lists_and_not_read_notes() {
         let text = text(&sample());
-        assert!(text.contains("Not read yet: screens."), "{text}");
+        assert!(
+            text.contains("Not read yet: button on-state captions"),
+            "{text}"
+        );
         assert!(
             text.contains("Languages: de-DE (0x0407), language 1"),
             "{text}"
@@ -661,7 +798,7 @@ mod tests {
         assert_eq!(value["warnings"][0]["table"], "HmiAddressTable");
         assert_eq!(value["warnings"][0]["rows_read"], 4);
         assert_eq!(value["warnings"][0]["catalog_rows"], 99);
-        assert_eq!(value["not_read"], serde_json::json!(["screens"]));
+        assert_eq!(value["not_read"][0], "button on-state captions");
         assert_eq!(value["languages"][0]["lcid"], 1031);
         assert_eq!(value["languages"][1]["lcid"], serde_json::Value::Null);
         assert_eq!(value["languages"][1]["name"], "language 1");
@@ -696,5 +833,176 @@ mod tests {
         assert_eq!(missing["type"], "Int");
         assert_eq!(missing["understood"], false);
         assert_eq!(value["tags"][0]["understood"], true);
+    }
+
+    #[test]
+    fn text_and_json_show_events_and_event_issues() {
+        let mut data = sample();
+        data.events = sclbench_hmi::wincc::ProjectEvents {
+            global: vec![sclbench_hmi::wincc::GlobalKeyEvents {
+                device: 1,
+                bindings: vec![sclbench_hmi::wincc::KeyEvent {
+                    key_name: "F1".into(),
+                    key_code: 200,
+                    edge: sclbench_hmi::KeyEdge::Press,
+                    actions: vec![
+                        sclbench_hmi::Action::SetLanguage { value: -1 },
+                        sclbench_hmi::Action::Other {
+                            section: "ClearAlarmBufferProtoolLegacy".into(),
+                            index: 0,
+                        },
+                    ],
+                }],
+            }],
+            by_screen: vec![sclbench_hmi::wincc::ScreenKeyEvents {
+                device: 1,
+                screen_number: 1,
+                screen_name: "Main".into(),
+                bindings: vec![sclbench_hmi::wincc::KeyEvent {
+                    key_name: "F2".into(),
+                    key_code: 210,
+                    edge: sclbench_hmi::KeyEdge::Release,
+                    actions: vec![sclbench_hmi::Action::ActivatePreviousScreen],
+                }],
+            }],
+            lifecycle_not_read: 2,
+        };
+        data.event_issues
+            .insert("softkey Softkey_F1 disagrees with KeyCode".into(), 3);
+        let rendered = text(&data);
+        assert!(
+            rendered.contains("Events (global 1, 1 screen, 2 lifecycle not read):"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(
+                "F1 press (KeyCode 200): SetLanguage(-1); ClearAlarmBufferProtoolLegacy[0]"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("F2 release (KeyCode 210): ActivatePreviousScreen()"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Event issue (3): softkey Softkey_F1 disagrees with KeyCode"),
+            "{rendered}"
+        );
+        let Ok(document) = json_document(&data) else {
+            panic!("cannot render JSON");
+        };
+        let value: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert_eq!(value["events"]["global"][0]["device"], 1);
+        assert_eq!(
+            value["events"]["global"][0]["bindings"][0]["key_name"],
+            "F1"
+        );
+        assert_eq!(value["events"]["global"][0]["bindings"][0]["key_code"], 200);
+        assert_eq!(value["events"]["global"][0]["bindings"][0]["edge"], "press");
+        assert_eq!(
+            value["events"]["global"][0]["bindings"][0]["actions"][0],
+            "SetLanguage(-1)"
+        );
+        assert_eq!(
+            value["events"]["by_screen"][0]["bindings"][0]["actions"][0],
+            "ActivatePreviousScreen()"
+        );
+        assert_eq!(value["events"]["lifecycle_not_read"], 2);
+        assert_eq!(
+            value["event_issues"]["softkey Softkey_F1 disagrees with KeyCode"],
+            3
+        );
+        assert!(
+            value["not_read"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "button events")
+        );
+        assert!(
+            value["not_read"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "screen lifecycle events")
+        );
+        assert!(
+            !value["not_read"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "events")
+        );
+    }
+
+    #[test]
+    fn unsupported_bounds_are_never_shown_as_constants() {
+        let mut d = sample();
+        d.limits.push(sclbench_hmi::wincc::Limits {
+            tag_index: 0,
+            low: Some(Field::Understood("-3".into())),
+            high: Some(Field::NotUnderstood {
+                raw: Some("ref".into()),
+                reason: "unsupported reference".into(),
+            }),
+        });
+        let Ok(doc) = json_document(&d) else {
+            panic!("JSON serialization failed")
+        };
+        let j: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        assert!(j["limits"][0]["max"].is_null());
+        assert_eq!(j["limits"][0]["max_reason"], "unsupported reference");
+        assert!(text(&d).contains("min -3 max not understood (unsupported reference)"));
+    }
+
+    #[test]
+    fn layout_has_device_size_layer_localized_text_and_issue_counts() {
+        use sclbench_hmi::wincc::{Screen, ScreenKind, Size, Widget, WidgetKind};
+        let mut data = sample();
+        data.screens.push(Screen {
+            device: 3,
+            device_type: "Panel".into(),
+            number: 7,
+            kind: ScreenKind::Ordinary,
+            name: "Main".into(),
+            duplicate_number: true,
+            size: Some(Size {
+                width: 200,
+                height: 80,
+            }),
+            widgets: vec![Widget {
+                group: None,
+                kind: WidgetKind::Button,
+                name: "Key".into(),
+                x: 1,
+                y: 2,
+                width: 20,
+                height: 10,
+                layer: 3,
+                captions: vec![localized(1033, "en-US", "Start")],
+                tag_index: None,
+            }],
+        });
+        data.screen_issues.insert("nested screen item".into(), 2);
+        let Ok(doc) = json_document(&data) else {
+            panic!("JSON serialization failed")
+        };
+        let json: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        let s = &json["screens"][0];
+        assert_eq!(s["device"], 3);
+        assert_eq!(s["width"], 200);
+        assert_eq!(s["widgets"][0]["layer"], 3);
+        assert_eq!(s["widgets"][0]["captions"][0]["text"], "Start");
+        assert_eq!(json["screen_issues"]["nested screen item"], 2);
+        let out = text(&data);
+        for expected in [
+            "#7 Main [duplicate number]",
+            "Size 200x80",
+            "layer 3",
+            "Start",
+            "Screen issue (2): nested screen item",
+        ] {
+            assert!(out.contains(expected), "{out}")
+        }
     }
 }

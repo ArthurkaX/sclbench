@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[derive(clap::Args)]
 /// The user's IO list as evidence for the names of the I/Q/PI/PQ symbols
 ///
-/// The user's IO list (addresses, tags, descriptions) as evidence for the names of the I/Q/PI/PQ symbols: `import` keeps a list and proposes its rows, `check` compares it with the IO the code uses, `template` writes the table to fill
+/// The user's IO list (addresses, tags, descriptions) as evidence for the names of the I/Q/PI/PQ symbols: `import` keeps a list and proposes its rows, `check` compares it with the IO the code uses, `template` writes the table to fill. Typical order: `io template PLANT.sclb IO.xlsx` -> fill in Tag and Description -> `io import PLANT.sclb IO.xlsx` -> `io check PLANT.sclb`.
 pub struct Io {
     #[command(subcommand)]
     action: IoCommand,

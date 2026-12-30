@@ -1,9 +1,9 @@
-//! Tags, alarms, their texts, text lists and project languages from a WinCC
+//! Tags, limits, alarms, texts, screen layout and project languages from a WinCC
 //! flexible `.hmi` project database (`HmiEs`).
 //!
 //! This is read-only and does not open every table: only the tag, address,
 //! basic-object, data-type, message, text, text-list and language tables are
-//! read. Screens and user administration (`HmiRTUser*`, passwords) are never
+//! read along with screen, item, dynamic and constant tables. User administration is never
 //! read.
 
 use crate::address::{Address, Area, DataType, InternalType, TagAddress, TagType};
@@ -281,6 +281,12 @@ impl TextList {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Database {
+    pub limits: Vec<Limits>,
+    pub limit_issues: std::collections::BTreeMap<String, usize>,
+    pub screens: Vec<Screen>,
+    pub screen_issues: std::collections::BTreeMap<String, usize>,
+    pub events: ProjectEvents,
+    pub event_issues: std::collections::BTreeMap<String, usize>,
     pub tags: Vec<Tag>,
     /// Connections used by the project's active tags, in fixed GUID order;
     /// an index here is the per-panel connection index.
@@ -311,6 +317,7 @@ struct AddressRow {
 }
 
 struct BasicRow {
+    device: Option<i64>,
     name: String,
     parent: Option<[u8; 16]>,
     deleted: bool,
@@ -325,6 +332,7 @@ impl BasicRow {
 }
 
 pub(super) struct TagLink {
+    index: usize,
     name: String,
     address: Field<TagAddress>,
     connection_guid: Option<String>,
@@ -589,6 +597,7 @@ fn parse_basics(table: &Table) -> Result<HashMap<[u8; 16], BasicRow>, Error> {
             .insert(
                 id,
                 BasicRow {
+                    device: screens::value(table, row, "DeviceNumber").and_then(Value::as_i64),
                     name,
                     parent,
                     deleted,
@@ -748,6 +757,10 @@ pub fn parse(data: &[u8]) -> Result<Database, Error> {
     };
 
     let mut tags = Vec::new();
+    let mut limit_rows = Vec::new();
+    let mut limit_issues = Default::default();
+    let constants =
+        limits::Constants::read(&db, &tag_table, &basics, &mut warnings, &mut limit_issues);
     let mut tag_links = HashMap::new();
     let mut connection_names: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::new();
@@ -817,9 +830,11 @@ pub fn parse(data: &[u8]) -> Result<Database, Error> {
         }
         let comment = optional_text_at(&tag_table, row, "Comment", "HmiTagTable")?;
         let index = tags.len();
+        limit_rows.push((row, index));
         tag_links.insert(
             tag_id,
             TagLink {
+                index,
                 name: name.clone(),
                 address: address.clone(),
                 connection_guid: connection_guid.clone(),
@@ -860,8 +875,39 @@ pub fn parse(data: &[u8]) -> Result<Database, Error> {
             .as_ref()
             .and_then(|guid| connection_indices.get(guid).copied());
     }
+    let mut limits = Vec::new();
+    for (row, index) in limit_rows {
+        if let Some(range) = constants.range(&tag_table, row, index, &tag_links) {
+            limits.push(range);
+        }
+    }
     let extras = messages::read_extras(&db, &basics, &tag_links, &mut warnings)?;
+    let mut screen_issues = Default::default();
+    let screens = screens::read(
+        &extras,
+        &tag_links,
+        &db,
+        &basic_table,
+        &basics,
+        &mut warnings,
+        &mut screen_issues,
+    );
+    let mut event_issues = Default::default();
+    let events = events::read(
+        &db,
+        &basics,
+        &tag_links,
+        &basic_table,
+        &mut warnings,
+        &mut event_issues,
+    );
     Ok(Database {
+        limits,
+        limit_issues,
+        screens,
+        screen_issues,
+        events,
+        event_issues,
         tags,
         connections,
         languages: extras.languages,
@@ -874,8 +920,18 @@ pub fn parse(data: &[u8]) -> Result<Database, Error> {
     })
 }
 
+mod limits;
 mod messages;
+pub use limits::Limits;
+mod events;
+mod properties;
+mod screens;
+pub use events::{GlobalKeyEvents, KeyEvent, ProjectEvents, ScreenKeyEvents};
+pub use properties::Size;
+pub use screens::{Screen, ScreenKind, Widget, WidgetKind};
 
+#[cfg(test)]
+mod events_tests;
 #[cfg(any(test, feature = "testdb"))]
 pub mod sample;
 #[cfg(test)]

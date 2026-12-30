@@ -131,7 +131,12 @@ impl<'a> StringStore<'a> {
         let Some(raw) = u32_at(self.data, 0x24 + slot * 4) else {
             return String::new();
         };
-        let offset = (raw & 0x7fff_ffff) as usize;
+        // Bit 0x8000_0000 marks an empty/absent language slot (the low 31 bits
+        // still point to a fallback or unrelated string in the pool).
+        if raw & 0x8000_0000 != 0 {
+            return String::new();
+        }
+        let offset = raw as usize;
         let Some(start) = self.text_base.checked_add(offset) else {
             return String::new();
         };
@@ -218,4 +223,25 @@ fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
 fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
     let bytes = data.get(offset..offset.checked_add(4)?)?;
     Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testfile::string_store;
+
+    #[test]
+    fn high_bit_slot_in_string_store_is_empty() {
+        let mut raw = string_store(&[0x0407, 0x0419], &[vec!["Hello"], vec!["World"]]);
+        // Set bit 0x8000_0000 on language 1 (second slot of string id 1).
+        let slot1 = 0x24 + 4;
+        let val = u32::from_le_bytes([raw[slot1], raw[slot1 + 1], raw[slot1 + 2], raw[slot1 + 3]]);
+        raw[slot1..slot1 + 4].copy_from_slice(&(val | 0x8000_0000).to_le_bytes());
+
+        let store = StringStore::parse(&raw).unwrap();
+        assert_eq!(store.read(1, 0), "Hello");
+        assert_eq!(store.read(1, 1), "");
+        assert_eq!(store.read_all(1), vec!["Hello".to_owned(), String::new()]);
+        assert_eq!(store.read_first(1), "Hello");
+    }
 }

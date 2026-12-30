@@ -8,6 +8,8 @@
 mod catalog;
 mod error;
 mod iam;
+mod lob;
+pub(crate) use lob::Lobs;
 mod page;
 mod record;
 #[cfg(any(test, feature = "testdb"))]
@@ -99,6 +101,8 @@ pub fn looks_like_database(data: &[u8]) -> bool {
     data.len() >= PAGE_SIZE && data[0] == 1 && data[1] == 15
 }
 
+#[cfg(test)]
+thread_local! {pub(crate) static TABLE_READS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };}
 impl<'a> Database<'a> {
     pub fn parse(data: &'a [u8]) -> Result<Self, Error> {
         if data.len() < PAGE_SIZE {
@@ -131,6 +135,8 @@ impl<'a> Database<'a> {
     }
 
     pub fn table(&self, name: &str) -> Result<Table, Error> {
+        #[cfg(test)]
+        TABLE_READS.with_borrow_mut(|v| v.push(name.into()));
         let (table_name, layout, rowset_id, rcrows, auid, iam_page) =
             self.catalog.table_plan(name)?.into_parts();
         let allocated = iam::allocated_pages(self.data, self.pages, rowset_id, rcrows, iam_page)?;

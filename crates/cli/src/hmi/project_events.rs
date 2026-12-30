@@ -1,5 +1,5 @@
-//! Text and JSON views of key events read from a WinCC flexible `.hmi`
-//! project database.
+//! Text and JSON views of key and button events read from a WinCC flexible
+//! `.hmi` project database.
 
 use sclbench_hmi::wincc::{Database, KeyEvent, ProjectEvents};
 use sclbench_hmi::{Action, KeyEdge};
@@ -80,9 +80,27 @@ pub fn text(out: &mut String, data: &Database) {
     } else {
         "screens"
     };
+    let scripts = &data.events.item_scripts_not_read;
+    let script_part = if !data.events.item_scripts_known {
+        ", button events not read (count unknown)".to_owned()
+    } else if scripts.is_empty() {
+        String::new()
+    } else {
+        let word = if scripts.len() == 1 {
+            "button event"
+        } else {
+            "button events"
+        };
+        format!(", {} {word} not read", scripts.len())
+    };
+    let item_part = if data.events.item_events.is_empty() {
+        String::new()
+    } else {
+        format!(", {} item events", data.events.item_events.len())
+    };
     let _ = writeln!(
         out,
-        "Events (global {global_count}, {screen_count} {screen_word}, {} lifecycle not read):",
+        "Events (global {global_count}, {screen_count} {screen_word}{item_part}, {} lifecycle not read{script_part}):",
         data.events.lifecycle_not_read
     );
     for group in &data.events.global {
@@ -98,6 +116,50 @@ pub fn text(out: &mut String, data: &Database) {
             one_line(&screen.screen_name)
         );
         bindings_text(out, "    ", &screen.bindings, &names);
+    }
+    let mut item_screens: BTreeMap<(i64, i64, String), Vec<&sclbench_hmi::wincc::ItemEvent>> =
+        BTreeMap::new();
+    for event in &data.events.item_events {
+        item_screens
+            .entry((event.device, event.screen_number, event.screen_name.clone()))
+            .or_default()
+            .push(event);
+    }
+    for ((device, number, name), events) in item_screens {
+        let _ = writeln!(
+            out,
+            "  Device {} #{} {} item events:",
+            device,
+            number,
+            one_line(&name)
+        );
+        for event in events {
+            let actions = event
+                .actions
+                .iter()
+                .map(|action| action_text(action, &names))
+                .collect::<Vec<_>>()
+                .join("; ");
+            let _ = writeln!(
+                out,
+                "    {} {}: {}",
+                one_line(&event.item_name),
+                event.event_name,
+                actions
+            );
+        }
+    }
+    for script in scripts {
+        let event = script.event_name.as_deref().unwrap_or("?");
+        let _ = writeln!(
+            out,
+            "  Button event not read: Device {} #{} {} | {} {}",
+            script.device,
+            script.screen_number,
+            one_line(&script.screen_name),
+            one_line(&script.item_name),
+            one_line(event)
+        );
     }
     for (reason, count) in &data.event_issues {
         let _ = writeln!(out, "  Event issue ({count}): {}", one_line(reason));
@@ -149,6 +211,38 @@ pub fn json(events: &ProjectEvents, names: &BTreeMap<u32, String>) -> serde_json
             })
             .collect::<Vec<_>>(),
         "lifecycle_not_read": events.lifecycle_not_read,
+        "item_events": events
+            .item_events
+            .iter()
+            .map(|event| {
+                serde_json::json!({
+                    "device": event.device,
+                    "screen_number": event.screen_number,
+                    "screen_name": event.screen_name,
+                    "item_name": event.item_name,
+                    "event_name": event.event_name,
+                    "actions": event
+                        .actions
+                        .iter()
+                        .map(|action| action_text(action, names))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect::<Vec<_>>(),
+        "item_scripts_known": events.item_scripts_known,
+        "item_scripts_not_read": events
+            .item_scripts_not_read
+            .iter()
+            .map(|script| {
+                serde_json::json!({
+                    "device": script.device,
+                    "screen_number": script.screen_number,
+                    "screen_name": script.screen_name,
+                    "item_name": script.item_name,
+                    "event_name": script.event_name,
+                })
+            })
+            .collect::<Vec<_>>(),
     })
 }
 

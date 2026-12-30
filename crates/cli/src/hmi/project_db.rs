@@ -9,13 +9,12 @@ use sclbench_hmi::wincc::{
 use serde::Serialize;
 
 const NOTE: &str = "screen layout, captions, field tags and constant limits; user administration is never read; Siemens system message texts are counted only";
-const NOT_READ_HEADING: &str = "button on-state captions, button events, screen lifecycle events, widget text lists, other dynamics, intermediate limits and recipes";
 
 #[derive(Serialize)]
 struct JsonFile<'a> {
     format: &'static str,
     read_only: bool,
-    not_read: &'static [&'static str],
+    not_read: Vec<String>,
     limits: Vec<serde_json::Value>,
     limit_issues: &'a std::collections::BTreeMap<String, usize>,
     screens: Vec<serde_json::Value>,
@@ -137,11 +136,30 @@ fn screen_json(s: &sclbench_hmi::wincc::Screen, data: &Database) -> serde_json::
         .iter()
         .map(|w| {
             let tag = w.tag_index.and_then(|i| data.tags.get(i));
+            let animations: Vec<_> = w
+                .animations
+                .iter()
+                .map(|animation| {
+                    let mut value = json!({
+                        "kind": animation.kind_label(),
+                        "tag": animation.tag,
+                        "label": animation.label(),
+                        "known": animation.is_known(),
+                    });
+                    if let Some(detail) = &animation.appearance {
+                        value["appearance"] = super::output::appearance_json(detail);
+                    }
+                    if let Some(detail) = &animation.detail {
+                        value["detail"] = super::output::animation_detail_json(detail);
+                    }
+                    value
+                })
+                .collect();
             json!({
                 "kind":format!("{:?}",w.kind), "name":w.name, "group":w.group, "layer":w.layer,
                 "x":w.x,"y":w.y,"width":w.width,"height":w.height,
                 "captions":json_localized(&w.captions), "tag_index":w.tag_index,
-                "tag":tag.map(|t|&t.name)
+                "tag":tag.map(|t|&t.name), "animations":animations
             })
         })
         .collect();
@@ -196,6 +214,22 @@ fn layout_text(out: &mut String, data: &Database) {
             if let Some(tag) = w.tag_index.and_then(|i| data.tags.get(i)) {
                 let _ = writeln!(out, "      Tag #{} {}", tag.index, one_line(&tag.name));
             }
+            if !w.animations.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "      Animations: {}",
+                    w.animations
+                        .iter()
+                        .map(|animation| animation.label())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                );
+            }
+            for animation in &w.animations {
+                for line in animation.show_lines() {
+                    let _ = writeln!(out, "      {line}");
+                }
+            }
         }
     }
     for (reason, count) in &data.screen_issues {
@@ -203,19 +237,33 @@ fn layout_text(out: &mut String, data: &Database) {
     }
 }
 
+fn not_read_entries(data: &Database) -> Vec<String> {
+    let mut entries = vec!["button on-state captions".to_owned()];
+    if !data.events.item_scripts_known {
+        entries.push("button events".into());
+    } else if !data.events.item_scripts_not_read.is_empty() {
+        entries.push(format!(
+            "button events ({})",
+            data.events.item_scripts_not_read.len()
+        ));
+    }
+    entries.extend(
+        [
+            "screen lifecycle events",
+            "widget text lists",
+            "intermediate limits",
+            "recipes",
+        ]
+        .map(str::to_owned),
+    );
+    entries
+}
+
 fn json_document(data: &Database) -> Result<String, Failure> {
     let file = JsonFile {
         format: "WinCC flexible .hmi project database (HmiEs)",
         read_only: true,
-        not_read: &[
-            "button on-state captions",
-            "button events",
-            "screen lifecycle events",
-            "other dynamics",
-            "widget text lists",
-            "intermediate limits",
-            "recipes",
-        ],
+        not_read: not_read_entries(data),
         limits: data
             .limits
             .iter()
@@ -449,7 +497,8 @@ pub fn text(data: &Database) -> String {
     let mut out = String::new();
     out.push_str("WinCC flexible .hmi project database (read only)\n");
     out.push_str(&format!(
-        "Not read yet: {NOT_READ_HEADING}. User administration is never read. Siemens system message texts are counted only.\n"
+        "Not read yet: {}. User administration is never read. Siemens system message texts are counted only.\n",
+        not_read_entries(data).join(", ")
     ));
     out.push_str(&format!(
         "Siemens system messages: {} (texts not read)\n",
@@ -866,12 +915,27 @@ mod tests {
                 }],
             }],
             lifecycle_not_read: 2,
+            item_events: Vec::new(),
+            item_scripts_not_read: vec![sclbench_hmi::wincc::ItemScriptNotRead {
+                device: 1,
+                screen_number: 1,
+                screen_name: "Main".into(),
+                item_name: "Start_Button".into(),
+                event_name: Some("OnClick".into()),
+            }],
+            item_scripts_known: true,
         };
         data.event_issues
             .insert("softkey Softkey_F1 disagrees with KeyCode".into(), 3);
         let rendered = text(&data);
         assert!(
-            rendered.contains("Events (global 1, 1 screen, 2 lifecycle not read):"),
+            rendered.contains(
+                "Events (global 1, 1 screen, 2 lifecycle not read, 1 button event not read):"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Button event not read: Device 1 #1 Main | Start_Button OnClick"),
             "{rendered}"
         );
         assert!(
@@ -909,6 +973,14 @@ mod tests {
         );
         assert_eq!(value["events"]["lifecycle_not_read"], 2);
         assert_eq!(
+            value["events"]["item_scripts_not_read"][0]["item_name"],
+            "Start_Button"
+        );
+        assert_eq!(
+            value["events"]["item_scripts_not_read"][0]["event_name"],
+            "OnClick"
+        );
+        assert_eq!(
             value["event_issues"]["softkey Softkey_F1 disagrees with KeyCode"],
             3
         );
@@ -917,7 +989,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|v| v == "button events")
+                .any(|v| v == "button events (1)")
         );
         assert!(
             value["not_read"]
@@ -932,6 +1004,94 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|v| v == "events")
+        );
+    }
+
+    #[test]
+    fn text_and_json_show_item_events_by_screen_and_item() {
+        let mut data = sample();
+        data.events.item_scripts_known = true;
+        data.events.item_events = vec![sclbench_hmi::wincc::ItemEvent {
+            device: 1,
+            screen_number: 1,
+            screen_name: "Main".into(),
+            item_name: "Start_Button".into(),
+            event_name: "OnClick".into(),
+            actions: vec![sclbench_hmi::Action::SetLanguage { value: -1 }],
+        }];
+        let rendered = text(&data);
+        assert!(
+            rendered.contains("Events (global 0, 0 screens, 1 item events, 0 lifecycle not read):"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(
+                "Device 1 #1 Main item events:\n    Start_Button OnClick: SetLanguage(-1)"
+            ),
+            "{rendered}"
+        );
+        let Ok(document) = json_document(&data) else {
+            panic!("cannot render JSON");
+        };
+        let value: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert_eq!(
+            value["events"]["item_events"][0]["item_name"],
+            "Start_Button"
+        );
+        assert_eq!(value["events"]["item_events"][0]["event_name"], "OnClick");
+        assert_eq!(
+            value["events"]["item_events"][0]["actions"][0],
+            "SetLanguage(-1)"
+        );
+        assert_eq!(value["events"]["item_scripts_known"], true);
+    }
+
+    #[test]
+    fn button_events_disappear_when_none_are_known_and_stay_when_unknown() {
+        let mut data = sample();
+        data.events.item_scripts_known = true;
+        data.events.item_scripts_not_read.clear();
+        let rendered = text(&data);
+        assert!(!rendered.contains("button events"), "{rendered}");
+        let Ok(document) = json_document(&data) else {
+            panic!("cannot render JSON");
+        };
+        let value: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert!(
+            !value["not_read"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str().unwrap().contains("button events")),
+            "{value}"
+        );
+        assert_eq!(
+            value["events"]["item_scripts_not_read"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+
+        data.events.item_scripts_known = false;
+        let rendered = text(&data);
+        assert!(
+            rendered.contains(
+                "Not read yet: button on-state captions, button events, screen lifecycle events"
+            ),
+            "{rendered}"
+        );
+        let Ok(document) = json_document(&data) else {
+            panic!("cannot render JSON");
+        };
+        let value: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert!(
+            value["not_read"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "button events"),
+            "{value}"
         );
     }
 
@@ -956,6 +1116,212 @@ mod tests {
     }
 
     #[test]
+    fn layout_shows_project_animations_at_the_widget() {
+        use sclbench_hmi::wincc::{Screen, ScreenKind, Size, Widget, WidgetKind};
+        use sclbench_hmi::{WidgetWrap, WidgetWrapKind};
+        let mut data = sample();
+        data.screens.push(Screen {
+            device: 3,
+            device_type: "Panel".into(),
+            number: 7,
+            kind: ScreenKind::Ordinary,
+            name: "Anim".into(),
+            duplicate_number: false,
+            size: Some(Size {
+                width: 320,
+                height: 240,
+            }),
+            widgets: vec![Widget {
+                animations: vec![
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Appearance,
+                        tag: Some("Level_SP".into()),
+                        tag_index: Some(0),
+                        appearance: Some(sclbench_hmi::AppearanceDetail::Known(
+                            sclbench_hmi::Appearance {
+                                kind: sclbench_hmi::AppearanceKind::Integer,
+                                rows: vec![sclbench_hmi::AppearanceRow {
+                                    from: 0,
+                                    to: 10,
+                                    foreground: 0x000000,
+                                    background: 0xcccccc,
+                                    flashing: false,
+                                }],
+                            },
+                        )),
+                        detail: None,
+                    },
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Visibility {
+                            visible: Some(true),
+                        },
+                        tag: Some("Pump_On".into()),
+                        tag_index: Some(1),
+                        appearance: None,
+                        detail: None,
+                    },
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Unknown("Magic".into()),
+                        tag: Some("Pump_On".into()),
+                        tag_index: Some(1),
+                        appearance: None,
+                        detail: None,
+                    },
+                ],
+                group: None,
+                kind: WidgetKind::Button,
+                name: "Key".into(),
+                x: 1,
+                y: 2,
+                width: 20,
+                height: 10,
+                layer: 3,
+                captions: Vec::new(),
+                tag_index: None,
+                tag_known: true,
+            }],
+        });
+        let rendered = text(&data);
+        assert!(
+            rendered.contains(
+                "Animations: appearance by Level_SP; visible by Pump_On; Magic by Pump_On"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("appearance by Level_SP (integer)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("range 0..10: foreground #000000, background #cccccc, flashing no"),
+            "{rendered}"
+        );
+        let Ok(doc) = json_document(&data) else {
+            panic!("JSON serialization failed")
+        };
+        let json: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        let animations = &json["screens"][0]["widgets"][0]["animations"];
+        assert_eq!(animations[0]["label"], "appearance by Level_SP");
+        assert_eq!(animations[0]["tag"], "Level_SP");
+        assert_eq!(animations[0]["known"], true);
+        assert_eq!(animations[0]["appearance"]["type"], "integer");
+        assert_eq!(animations[0]["appearance"]["rows"][0]["range"], "0..10");
+        assert_eq!(
+            animations[0]["appearance"]["rows"][0]["background"],
+            "#cccccc"
+        );
+        assert_eq!(animations[2]["known"], false);
+    }
+
+    #[test]
+    fn layout_shows_project_visibility_enable_and_movement_details() {
+        use sclbench_hmi::wincc::{Screen, ScreenKind, Size, Widget, WidgetKind};
+        use sclbench_hmi::{
+            AnimationDetail, EnableDetail, MovementDetail, Visibility, VisibilityDetail,
+            WidgetWrap, WidgetWrapKind,
+        };
+        let mut data = sample();
+        data.screens.push(Screen {
+            device: 3,
+            device_type: "Panel".into(),
+            number: 8,
+            kind: ScreenKind::Ordinary,
+            name: "Details".into(),
+            duplicate_number: false,
+            size: Some(Size {
+                width: 320,
+                height: 240,
+            }),
+            widgets: vec![Widget {
+                animations: vec![
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Visibility {
+                            visible: Some(true),
+                        },
+                        tag: Some("Pump_On".into()),
+                        tag_index: Some(1),
+                        appearance: None,
+                        detail: Some(AnimationDetail::Visibility(VisibilityDetail::Known(
+                            Visibility {
+                                visible: true,
+                                from: -10,
+                                to: 0,
+                            },
+                        ))),
+                    },
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Enable,
+                        tag: Some("Valve_Open".into()),
+                        tag_index: Some(2),
+                        appearance: None,
+                        detail: Some(AnimationDetail::Enable(EnableDetail::Known {
+                            enabled: true,
+                            from: 1,
+                            to: 1,
+                        })),
+                    },
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Movement,
+                        tag: Some("Level_SP".into()),
+                        tag_index: Some(0),
+                        appearance: None,
+                        detail: Some(AnimationDetail::Movement(MovementDetail::Known {
+                            from: 0,
+                            to: 1,
+                            dx: 0,
+                            dy: 95,
+                        })),
+                    },
+                ],
+                group: None,
+                kind: WidgetKind::Button,
+                name: "Key".into(),
+                x: 1,
+                y: 2,
+                width: 20,
+                height: 10,
+                layer: 3,
+                captions: Vec::new(),
+                tag_index: None,
+                tag_known: true,
+            }],
+        });
+        let rendered = text(&data);
+        assert!(
+            rendered.contains(
+                "Animations: visible by Pump_On; enabled by Valve_Open; moves by Level_SP"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("visible by Pump_On: range -10..0"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("enabled by Valve_Open: range 1..1"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("moves by Level_SP: range 0..1, dx 0, dy 95"),
+            "{rendered}"
+        );
+        let Ok(doc) = json_document(&data) else {
+            panic!("JSON serialization failed")
+        };
+        let json: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        let animations = &json["screens"][0]["widgets"][0]["animations"];
+        assert_eq!(animations[0]["detail"]["kind"], "visibility");
+        assert_eq!(animations[0]["detail"]["state"], "visible");
+        assert_eq!(animations[0]["detail"]["range"], "-10..0");
+        assert_eq!(animations[1]["detail"]["kind"], "enable");
+        assert_eq!(animations[1]["detail"]["state"], "enabled");
+        assert_eq!(animations[2]["detail"]["kind"], "movement");
+        assert_eq!(animations[2]["detail"]["range"], "0..1");
+        assert_eq!(animations[2]["detail"]["dx"], 0);
+        assert_eq!(animations[2]["detail"]["dy"], 95);
+    }
+
+    #[test]
     fn layout_has_device_size_layer_localized_text_and_issue_counts() {
         use sclbench_hmi::wincc::{Screen, ScreenKind, Size, Widget, WidgetKind};
         let mut data = sample();
@@ -971,6 +1337,7 @@ mod tests {
                 height: 80,
             }),
             widgets: vec![Widget {
+                animations: Vec::new(),
                 group: None,
                 kind: WidgetKind::Button,
                 name: "Key".into(),
@@ -981,6 +1348,7 @@ mod tests {
                 layer: 3,
                 captions: vec![localized(1033, "en-US", "Start")],
                 tag_index: None,
+                tag_known: true,
             }],
         });
         data.screen_issues.insert("nested screen item".into(), 2);

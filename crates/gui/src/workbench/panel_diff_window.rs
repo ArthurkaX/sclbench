@@ -4,7 +4,7 @@
 
 use super::panel_diff::{
     ComparisonView, DetailField, PanelDiffState, Pill, Row, SectionId, SectionView, SlotSide,
-    Status, VerdictKind,
+    Status, VerdictKind, shorten_middle,
 };
 use crate::workbench::Workbench;
 use crate::workbench::widgets::progress_bar;
@@ -12,9 +12,10 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::Input,
+    input::{Input, InputEvent, InputState},
     popover::Popover,
     scroll::{Scrollbar, ScrollbarMode},
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -23,6 +24,28 @@ use std::sync::Arc;
 
 const SUBTITLE: &str = "Read-only comparison · nothing is written to the project or to either file · \
      Panel users and passwords are never shown";
+
+/// Maximum characters shown in the middle-shortened folder line of an A/B card.
+const DISK_FOLDER_MAX_CHARS: usize = 46;
+
+/// Emitted when the user closes the panel comparison window (Close or Esc).
+pub(in crate::workbench) struct PanelDiffClosed;
+
+pub(in crate::workbench) struct PanelDiffWindow {
+    state: Arc<PanelDiffState>,
+    scroll: UniformListScrollHandle,
+    rail_scroll: ScrollHandle,
+    detail_scroll: ScrollHandle,
+    verdict_scroll: ScrollHandle,
+    section_note_scroll: ScrollHandle,
+    task: Option<Task<()>>,
+    dialog: Option<Task<()>>,
+    filter: Entity<InputState>,
+    _filter: Subscription,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<PanelDiffClosed> for PanelDiffWindow {}
 
 /// Masks the clipped top part of the first row in the scrolling row list, so a
 /// row that is scrolled out above the viewport does not show as a fragment
@@ -90,19 +113,13 @@ impl Workbench {
                     .map(|panel| panel.kept.name.clone())
                     .collect()
             });
-        self.panel_diff = Some(Arc::new(PanelDiffState::new(
-            self.project.path.clone(),
-            kept,
-        )));
-        self.panel_diff_filter
-            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
-        self.panel_diff_scroll = UniformListScrollHandle::new();
-        self.panel_diff_rail_scroll = ScrollHandle::new();
-        self.panel_diff_detail_scroll = ScrollHandle::new();
-        self.panel_diff_verdict_scroll = ScrollHandle::new();
-        self.panel_diff_section_note_scroll = ScrollHandle::new();
-        self.focus.focus(window, cx);
-        self.start_panel_diff_read(window, cx);
+        let initial = PanelDiffState::new(self.project.path.clone(), kept);
+        let view = cx.new(|cx| PanelDiffWindow::new(initial, window, cx));
+        let sub = cx.subscribe_in(&view, window, |this, _, _: &PanelDiffClosed, window, cx| {
+            this.close_panel_diff(window, cx);
+        });
+        self.panel_diff = Some(view);
+        self._panel_diff_events = Some(sub);
         cx.notify();
     }
 
@@ -112,21 +129,53 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.panel_diff = None;
-        self.panel_diff_task = None;
-        self.panel_diff_dialog = None;
+        self._panel_diff_events = None;
         self.focus.focus(window, cx);
         cx.notify();
     }
+}
 
-    pub(in crate::workbench) fn start_panel_diff_read(
-        &mut self,
+impl PanelDiffWindow {
+    pub(in crate::workbench) fn new(
+        state: PanelDiffState,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let Some(state) = &mut self.panel_diff else {
-            return;
+    ) -> Self {
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows   Ctrl+F"));
+        let filter_events = cx.subscribe_in(&filter, window, |this, _, event, _window, cx| {
+            if let InputEvent::Change = event {
+                let query = this.filter.read(cx).value().to_string();
+                Arc::make_mut(&mut this.state).set_filter(query);
+                cx.notify();
+            }
+        });
+        let focus = cx.focus_handle();
+        let mut this = Self {
+            state: Arc::new(state),
+            scroll: UniformListScrollHandle::new(),
+            rail_scroll: ScrollHandle::new(),
+            detail_scroll: ScrollHandle::new(),
+            verdict_scroll: ScrollHandle::new(),
+            section_note_scroll: ScrollHandle::new(),
+            task: None,
+            dialog: None,
+            filter,
+            _filter: filter_events,
+            focus,
         };
-        let Some((generation, a, b)) = Arc::make_mut(state).begin_read() else {
+        this.focus.focus(window, cx);
+        this.start_read(window, cx);
+        this
+    }
+
+    fn close(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.task = None;
+        self.dialog = None;
+        cx.emit(PanelDiffClosed);
+    }
+
+    fn start_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((generation, a, b)) = Arc::make_mut(&mut self.state).begin_read() else {
             cx.notify();
             return;
         };
@@ -137,33 +186,23 @@ impl Workbench {
                 .spawn(async move { sclbench_cli::hmi::diff::compare_sources(&a, &b) })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                let accepted = this
-                    .panel_diff
-                    .as_mut()
-                    .is_some_and(|state| Arc::make_mut(state).finish_read(generation, result));
+                let accepted = Arc::make_mut(&mut this.state).finish_read(generation, result);
                 if accepted {
-                    this.panel_diff_task = None;
-                    this.panel_diff_scroll = UniformListScrollHandle::new();
-                    this.panel_diff_verdict_scroll = ScrollHandle::new();
-                    this.panel_diff_section_note_scroll = ScrollHandle::new();
+                    this.task = None;
+                    this.scroll = UniformListScrollHandle::new();
+                    this.verdict_scroll = ScrollHandle::new();
+                    this.section_note_scroll = ScrollHandle::new();
                     this.focus.focus(window, cx);
                     cx.notify();
                 }
             })
             .ok();
         });
-        self.panel_diff_task = Some(task);
+        self.task = Some(task);
     }
 
-    fn browse_panel_diff_slot(
-        &mut self,
-        side: SlotSide,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(state) = &mut self.panel_diff {
-            Arc::make_mut(state).clear_browse_error();
-        }
+    fn browse_slot(&mut self, side: SlotSide, window: &mut Window, cx: &mut Context<Self>) {
+        Arc::make_mut(&mut self.state).clear_browse_error();
         cx.notify();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -177,112 +216,77 @@ impl Workbench {
                     return;
                 };
                 this.update_in(cx, |this, window, cx| {
-                    if let Some(state) = &mut this.panel_diff {
-                        Arc::make_mut(state).set_path(side, path);
-                    }
-                    this.start_panel_diff_read(window, cx);
+                    Arc::make_mut(&mut this.state).set_path(side, path);
+                    this.start_read(window, cx);
                 })
                 .ok();
             }
             Ok(Err(error)) => {
                 this.update_in(cx, |this, _window, cx| {
-                    if let Some(state) = &mut this.panel_diff {
-                        Arc::make_mut(state).browse_failed(side, error.to_string());
-                    }
+                    Arc::make_mut(&mut this.state).browse_failed(side, error.to_string());
                     cx.notify();
                 })
                 .ok();
             }
             _ => {}
         });
-        self.panel_diff_dialog = Some(task);
+        self.dialog = Some(task);
     }
 
-    fn choose_panel_diff_kept(
+    fn choose_kept(
         &mut self,
         side: SlotSide,
         name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(state) = &mut self.panel_diff {
-            Arc::make_mut(state).set_kept(side, name);
-        }
-        self.start_panel_diff_read(window, cx);
+        Arc::make_mut(&mut self.state).set_kept(side, name);
+        self.start_read(window, cx);
     }
 
-    fn swap_panel_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.panel_diff {
-            Arc::make_mut(state).swap_slots();
-        }
-        self.start_panel_diff_read(window, cx);
+    fn swap_slots(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Arc::make_mut(&mut self.state).swap_slots();
+        self.start_read(window, cx);
     }
 
-    fn on_panel_diff_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.control && key == "f" {
-            if self.panel_diff.is_some() {
-                self.panel_diff_filter.update(cx, |input, cx| {
-                    input.focus(window, cx);
-                    input.select_all(window, cx);
-                });
-                cx.stop_propagation();
-                cx.notify();
-            }
+            self.filter.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if key == "escape" {
-            let closed_menu = self
-                .panel_diff
-                .as_mut()
-                .is_some_and(|state| Arc::make_mut(state).close_kept_menu());
+            let closed_menu = Arc::make_mut(&mut self.state).close_kept_menu();
             if closed_menu {
                 cx.notify();
                 return;
             }
-            let had_filter = self
-                .panel_diff
-                .as_ref()
-                .is_some_and(|state| !state.filter().is_empty());
-            if had_filter {
-                self.panel_diff_filter
+            if !self.state.filter().is_empty() {
+                self.filter
                     .update(cx, |input, cx| input.set_value(String::new(), window, cx));
-                if let Some(state) = &mut self.panel_diff {
-                    Arc::make_mut(state).clear_filter();
-                }
+                Arc::make_mut(&mut self.state).clear_filter();
                 cx.stop_propagation();
                 cx.notify();
                 return;
             }
-            let closed_details = self
-                .panel_diff
-                .as_mut()
-                .is_some_and(|state| Arc::make_mut(state).close_open_details());
+            let closed_details = Arc::make_mut(&mut self.state).close_open_details();
             if closed_details {
                 cx.stop_propagation();
                 cx.notify();
                 return;
             }
-            self.close_panel_diff(window, cx);
+            self.close(window, cx);
             return;
         }
-        if self
-            .panel_diff_filter
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
-        {
+        if self.filter.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
-        let Some(state) = &mut self.panel_diff else {
-            return;
-        };
-        let state = Arc::make_mut(state);
+        let state = Arc::make_mut(&mut self.state);
         let scroll_to_selected = |state: &PanelDiffState, scroll: &UniformListScrollHandle| {
             if let Some(position) = state.selected_visible_position() {
                 scroll.scroll_to_item(position, ScrollStrategy::Top);
@@ -290,25 +294,25 @@ impl Workbench {
         };
         match key {
             "f5" => {
-                self.start_panel_diff_read(window, cx);
+                self.start_read(window, cx);
                 return;
             }
             "up" => {
                 state.move_row(-1);
-                scroll_to_selected(state, &self.panel_diff_scroll);
+                scroll_to_selected(state, &self.scroll);
             }
             "down" => {
                 state.move_row(1);
-                scroll_to_selected(state, &self.panel_diff_scroll);
+                scroll_to_selected(state, &self.scroll);
             }
             "n" => {
                 if state.next_diff(true) {
-                    scroll_to_selected(state, &self.panel_diff_scroll);
+                    scroll_to_selected(state, &self.scroll);
                 }
             }
             "p" => {
                 if state.next_diff(false) {
-                    scroll_to_selected(state, &self.panel_diff_scroll);
+                    scroll_to_selected(state, &self.scroll);
                 }
             }
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
@@ -319,28 +323,23 @@ impl Workbench {
                     .and_then(|index| SectionId::ALL.get(index))
                 {
                     state.select_section(*id);
-                    self.panel_diff_scroll
-                        .scroll_to_item(0, ScrollStrategy::Top);
+                    self.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 }
             }
             _ => return,
         }
         cx.notify();
     }
+}
 
-    pub(in crate::workbench) fn render_panel_diff(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(state) = self.panel_diff.as_ref().map(Arc::clone) else {
-            return div().into_any_element();
-        };
+impl Render for PanelDiffWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = Arc::clone(&self.state);
         let theme = cx.theme().clone();
-        let workbench = cx.entity();
+        let view_entity = cx.entity();
         let body = match &state.status {
-            Status::Ready(view) => self.render_panel_diff_ready(&state, view, cx),
-            _ => self.render_panel_diff_status(&state, window, cx),
+            Status::Ready(view) => self.render_ready(&state, view, cx),
+            _ => self.render_status(&state, window, cx),
         };
         v_flex()
             .size_full()
@@ -350,7 +349,7 @@ impl Workbench {
             .bg(theme.background)
             .text_color(theme.foreground)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_panel_diff_key))
+            .on_key_down(cx.listener(Self::on_key))
             .child(
                 h_flex()
                     .flex_none()
@@ -363,7 +362,7 @@ impl Workbench {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap_1()
+                            .gap_0p5()
                             .child(div().text_xl().child("Compare panels"))
                             .child(
                                 div()
@@ -376,11 +375,7 @@ impl Workbench {
                         Button::new("panel-diff-close-top")
                             .label("Close")
                             .small()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.close_panel_diff(window, cx)
-                                }),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
             )
             .child(
@@ -392,19 +387,19 @@ impl Workbench {
                     .py_2()
                     .gap_3()
                     .items_center()
-                    .child(self.panel_diff_slot(&state, SlotSide::A, workbench.clone(), cx))
+                    .child(self.render_slot(&state, SlotSide::A, view_entity.clone(), cx))
                     .child(
                         Button::new("panel-diff-swap")
                             .label("⇄ Swap A/B")
                             .small()
                             .disabled(!state.can_read())
                             .on_click(
-                                cx.listener(|this, _, window, cx| this.swap_panel_diff(window, cx)),
+                                cx.listener(|this, _, window, cx| this.swap_slots(window, cx)),
                             ),
                     )
-                    .child(self.panel_diff_slot(&state, SlotSide::B, workbench.clone(), cx)),
+                    .child(self.render_slot(&state, SlotSide::B, view_entity.clone(), cx)),
             )
-            .children(self.render_panel_diff_verdict(&state, cx))
+            .children(self.render_verdict(&state, cx))
             .child(
                 div()
                     .flex_1()
@@ -413,15 +408,16 @@ impl Workbench {
                     .overflow_hidden()
                     .child(body),
             )
-            .child(self.render_panel_diff_footer(&state, cx))
-            .into_any_element()
+            .child(self.render_footer(&state, cx))
     }
+}
 
-    fn panel_diff_slot(
+impl PanelDiffWindow {
+    fn render_slot(
         &self,
         state: &PanelDiffState,
         side: SlotSide,
-        workbench: Entity<Workbench>,
+        owner: Entity<PanelDiffWindow>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme();
@@ -433,18 +429,17 @@ impl Workbench {
             SlotSide::A => &state.a,
             SlotSide::B => &state.b,
         };
-        let swapped = workbench.clone();
+        let swapped = owner.clone();
         let kept = state.kept_panels.clone();
-        let has_kept = !kept.is_empty();
-        let menu_workbench = workbench.clone();
+        let disabled_reason = state.project_picker_tooltip();
+        let has_kept = disabled_reason.is_none();
+        let menu_owner = owner.clone();
         let kept_menu = Popover::new(("panel-diff-kept", side_index))
             .open(state.kept_menu == Some(side))
             .on_open_change(move |open, _window, cx| {
-                let target = menu_workbench.clone();
+                let target = menu_owner.clone();
                 target.update(cx, |this, cx| {
-                    if let Some(state) = &mut this.panel_diff {
-                        Arc::make_mut(state).set_kept_menu(open.then_some(side));
-                    }
+                    Arc::make_mut(&mut this.state).set_kept_menu(open.then_some(side));
                     cx.notify();
                 });
             })
@@ -453,9 +448,7 @@ impl Workbench {
                     .label("From project")
                     .small()
                     .disabled(!has_kept)
-                    .when(!has_kept, |button| {
-                        button.tooltip("No panels or .hmi projects are kept in this project yet.")
-                    }),
+                    .when_some(disabled_reason, |button, reason| button.tooltip(reason)),
             )
             .content(move |_, _, cx| {
                 let names = kept.clone();
@@ -465,7 +458,9 @@ impl Workbench {
                         div()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                            .child("No panels or .hmi projects are kept in this project yet."),
+                            .child(disabled_reason.unwrap_or(
+                                "No panels or .hmi projects are kept in this project yet.",
+                            )),
                     );
                 }
                 for (index, name) in names.into_iter().enumerate() {
@@ -478,18 +473,36 @@ impl Workbench {
                             .ghost()
                             .on_click(move |_, window, cx| {
                                 target.update(cx, |this, cx| {
-                                    this.choose_panel_diff_kept(side, &chosen, window, cx)
+                                    this.choose_kept(side, &chosen, window, cx)
                                 });
                             }),
                     );
                 }
                 body
             });
+        let is_error = matches!(&state.status, Status::Error(error) if error.slot == side);
+        let disk_line = slot.disk_folder().map(|folder| {
+            let full = slot.full_path().unwrap_or_else(|| folder.clone());
+            let short = shorten_middle(&folder, DISK_FOLDER_MAX_CHARS);
+            (short, full)
+        });
+        let meta_text = if is_error {
+            "cannot be read".to_owned()
+        } else if !slot.meta.is_empty() {
+            slot.meta.clone()
+        } else {
+            match &slot.source {
+                Some(PanelSource::Kept { .. }) => "kept in project".to_owned(),
+                Some(PanelSource::Path(_)) => String::new(),
+                None => String::new(),
+            }
+        };
         v_flex()
             .flex_1()
             .min_w_0()
-            .gap_1()
-            .p_3()
+            .gap_0p5()
+            .px_3()
+            .py_2()
             .rounded_md()
             .border_1()
             .border_color(theme.border)
@@ -511,36 +524,36 @@ impl Workbench {
                     )
                     .child(div().flex_1().min_w_0().truncate().child(slot.name())),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .truncate()
-                    .child(
-                        if matches!(&state.status, Status::Error(error) if error.slot == side) {
-                            "cannot be read".to_owned()
-                        } else if !slot.meta.is_empty() {
-                            slot.meta.clone()
-                        } else {
-                            match &slot.source {
-                                Some(PanelSource::Kept { .. }) => "kept in project".to_owned(),
-                                Some(PanelSource::Path(path)) => {
-                                    format!("disk · {}", path.display())
-                                }
-                                None => String::new(),
-                            }
-                        },
-                    ),
-            )
+            .when_some(disk_line, |card, (short, full)| {
+                card.child(
+                    div()
+                        .id(("panel-diff-folder", side_index))
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                        .child(short),
+                )
+            })
+            .when(!meta_text.is_empty(), |card| {
+                card.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(meta_text),
+                )
+            })
             .child(
                 h_flex()
+                    .pt_0p5()
                     .gap_2()
                     .child(
                         Button::new(("panel-diff-browse", side_index))
                             .label("Browse...")
                             .small()
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.browse_panel_diff_slot(side, window, cx)
+                                this.browse_slot(side, window, cx)
                             })),
                     )
                     .child(kept_menu),
@@ -565,7 +578,7 @@ impl Workbench {
             )
     }
 
-    fn render_panel_diff_status(
+    fn render_status(
         &self,
         state: &PanelDiffState,
         _window: &mut Window,
@@ -654,7 +667,7 @@ impl Workbench {
                                 .small()
                                 .disabled(!state.can_read())
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.start_panel_diff_read(window, cx)
+                                    this.start_read(window, cx)
                                 })),
                         ),
                     )
@@ -675,7 +688,7 @@ impl Workbench {
                             .small()
                             .disabled(!state.can_read() || matches!(state.status, Status::Loading))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_panel_diff_read(window, cx)
+                                this.start_read(window, cx)
                             })),
                     ),
                 ),
@@ -683,11 +696,7 @@ impl Workbench {
         .into_any_element()
     }
 
-    fn render_panel_diff_verdict(
-        &self,
-        state: &PanelDiffState,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    fn render_verdict(&self, state: &PanelDiffState, cx: &mut Context<Self>) -> Option<Div> {
         let theme = cx.theme();
         let view = state.view()?;
         let (color, main, sub) = match view.verdict.kind {
@@ -713,8 +722,8 @@ impl Workbench {
                 .mx_4()
                 .mb_1()
                 .px_3()
-                .py_2()
-                .gap_1()
+                .py_1p5()
+                .gap_0p5()
                 .rounded_md()
                 .border_1()
                 .border_color(theme.border)
@@ -747,9 +756,7 @@ impl Workbench {
                                 .small()
                                 .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(state) = &mut this.panel_diff {
-                                        Arc::make_mut(state).toggle_not_compared();
-                                    }
+                                    Arc::make_mut(&mut this.state).toggle_not_compared();
                                     cx.notify();
                                 })),
                         ),
@@ -758,7 +765,7 @@ impl Workbench {
                 .when(
                     state.not_compared_open && !view.verdict.not_compared.is_empty(),
                     |card| {
-                        let scroll = &self.panel_diff_verdict_scroll;
+                        let scroll = &self.verdict_scroll;
                         card.child(
                             div()
                                 .relative()
@@ -786,7 +793,7 @@ impl Workbench {
         )
     }
 
-    fn render_panel_diff_ready(
+    fn render_ready(
         &mut self,
         state: &PanelDiffState,
         view: &ComparisonView,
@@ -795,7 +802,7 @@ impl Workbench {
         let theme = cx.theme();
         let active = state.active;
         let sections = &view.sections;
-        let rail_scroll = &self.panel_diff_rail_scroll;
+        let rail_scroll = &self.rail_scroll;
         let rail = v_flex()
             .w(px(248.))
             .flex_none()
@@ -877,13 +884,10 @@ impl Workbench {
                                     )
                                     .child(badge)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(state) = &mut this.panel_diff {
-                                            Arc::make_mut(state).select_section(id);
-                                        }
-                                        this.panel_diff_scroll
-                                            .scroll_to_item(0, ScrollStrategy::Top);
-                                        this.panel_diff_detail_scroll = ScrollHandle::new();
-                                        this.panel_diff_section_note_scroll = ScrollHandle::new();
+                                        Arc::make_mut(&mut this.state).select_section(id);
+                                        this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                                        this.detail_scroll = ScrollHandle::new();
+                                        this.section_note_scroll = ScrollHandle::new();
                                         cx.notify();
                                     }))
                             })),
@@ -892,8 +896,8 @@ impl Workbench {
             )
             .into_any_element();
         let active_section = sections.iter().find(|s| s.id == active);
-        let middle = self.render_panel_diff_rows(state, active_section, cx);
-        let detail = self.render_panel_diff_detail(state, active_section, cx);
+        let middle = self.render_rows(state, active_section, cx);
+        let detail = self.render_detail(state, active_section, cx);
         h_flex()
             .size_full()
             .min_h_0()
@@ -903,7 +907,7 @@ impl Workbench {
             .into_any_element()
     }
 
-    fn render_panel_diff_rows(
+    fn render_rows(
         &self,
         state: &PanelDiffState,
         section: Option<&SectionView>,
@@ -961,7 +965,7 @@ impl Workbench {
                             cx.notify();
                         }
                     }))
-                    .child(Input::new(&self.panel_diff_filter).small()),
+                    .child(Input::new(&self.filter).small()),
             );
         }
         if section.note_count > 0 {
@@ -998,9 +1002,7 @@ impl Workbench {
                             .small()
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(state) = &mut this.panel_diff {
-                                    Arc::make_mut(state).toggle_section_note();
-                                }
+                                Arc::make_mut(&mut this.state).toggle_section_note();
                                 cx.notify();
                             })),
                     ),
@@ -1009,7 +1011,7 @@ impl Workbench {
         if state.section_note_open
             && let Some(note) = &section.note
         {
-            let note_scroll = &self.panel_diff_section_note_scroll;
+            let note_scroll = &self.section_note_scroll;
             list = list.child(
                 div()
                     .relative()
@@ -1069,7 +1071,7 @@ impl Workbench {
                     }),
             );
         } else {
-            let scroll = &self.panel_diff_scroll;
+            let scroll = &self.scroll;
             list = list.child(
                 div()
                     .relative()
@@ -1080,18 +1082,9 @@ impl Workbench {
                             "panel-diff-row-list",
                             visible_count,
                             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                                let selected =
-                                    this.panel_diff.as_ref().map_or(0, |state| state.selected);
-                                let filtered = this
-                                    .panel_diff
-                                    .as_ref()
-                                    .map(|state| state.filtered_rows().to_vec())
-                                    .unwrap_or_default();
-                                let rows = this
-                                    .panel_diff
-                                    .as_ref()
-                                    .and_then(|state| state.active_section())
-                                    .map(|section| &section.rows);
+                                let selected = this.state.selected;
+                                let filtered = this.state.filtered_rows().to_vec();
+                                let rows = this.state.active_section().map(|section| &section.rows);
                                 let Some(rows) = rows else {
                                     return Vec::new();
                                 };
@@ -1099,7 +1092,7 @@ impl Workbench {
                                     .filter_map(|visible_index| {
                                         let row_index = *filtered.get(visible_index)?;
                                         rows.get(row_index).map(|row| {
-                                            this.panel_diff_row(
+                                            this.render_row(
                                                 row,
                                                 row_index,
                                                 row_index == selected,
@@ -1122,7 +1115,7 @@ impl Workbench {
         list.into_any_element()
     }
 
-    fn panel_diff_row(
+    fn render_row(
         &self,
         row: &Row,
         index: usize,
@@ -1161,9 +1154,7 @@ impl Workbench {
             )
             .child(self.pill(row.pill, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(state) = &mut this.panel_diff {
-                    Arc::make_mut(state).select_row(index);
-                }
+                Arc::make_mut(&mut this.state).select_row(index);
                 cx.notify();
             }))
             .into_any_element()
@@ -1187,7 +1178,7 @@ impl Workbench {
             .child(pill.label())
     }
 
-    fn render_panel_diff_detail(
+    fn render_detail(
         &self,
         state: &PanelDiffState,
         section: Option<&SectionView>,
@@ -1246,7 +1237,7 @@ impl Workbench {
                 .into_any_element();
         };
         let fields = row.fields.clone();
-        let detail_scroll = &self.panel_diff_detail_scroll;
+        let detail_scroll = &self.detail_scroll;
         let detail = div()
             .relative()
             .flex_1()
@@ -1352,9 +1343,10 @@ impl Workbench {
             .child(cell(&field.b))
     }
 
-    fn render_panel_diff_footer(&self, state: &PanelDiffState, cx: &mut Context<Self>) -> Div {
+    fn render_footer(&self, state: &PanelDiffState, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let loading = matches!(state.status, Status::Loading);
+        let is_error = matches!(state.status, Status::Error(_));
         h_flex()
             .flex_none()
             .w_full()
@@ -1375,14 +1367,14 @@ impl Workbench {
             .child("N / P Next / prev diff")
             .child("F5 Compare again")
             .child(div().flex_1())
-            .child(
-                Button::new("panel-diff-footer-compare")
-                    .label("Compare again")
-                    .small()
-                    .disabled(!state.can_read() || loading)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.start_panel_diff_read(window, cx)),
-                    ),
-            )
+            .when(!is_error, |row| {
+                row.child(
+                    Button::new("panel-diff-footer-compare")
+                        .label("Compare again")
+                        .small()
+                        .disabled(!state.can_read() || loading)
+                        .on_click(cx.listener(|this, _, window, cx| this.start_read(window, cx))),
+                )
+            })
     }
 }

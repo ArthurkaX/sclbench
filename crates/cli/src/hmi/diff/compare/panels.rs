@@ -7,8 +7,8 @@ use super::super::model::{
 use super::common::FieldPair;
 use super::matching::{differing_fields, match_items, optional};
 use serde::Serialize;
-use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ScreenRow {
@@ -48,6 +48,9 @@ pub struct ScreenDiff {
     pub pairs: Vec<(usize, usize)>,
     #[serde(skip)]
     pub widgets_paired_in_order: usize,
+    /// Paired widgets as (screen A, widget detail A, screen B, widget detail B).
+    #[serde(skip)]
+    pub widget_pairs: Vec<(usize, usize, usize, usize)>,
 }
 
 fn is_overview_screen(screen: &Screen) -> bool {
@@ -201,8 +204,21 @@ fn widget_summary(widget: &WidgetModel, cross: bool) -> String {
     } else {
         widget_caption_label(widget)
     };
+    let wraps = if widget.wraps.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " | wrapper {}",
+            widget
+                .wraps
+                .iter()
+                .map(|wrap| wrap.label.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    };
     format!(
-        "{} | {} | caption {} | tag {} | text list {}",
+        "{} | {} | caption {} | tag {} | text list {}{wraps}",
         widget_kind_label(widget),
         rect,
         caption,
@@ -211,6 +227,273 @@ fn widget_summary(widget: &WidgetModel, cross: bool) -> String {
     )
 }
 
+fn animation_wrap<'a>(
+    widget: &'a WidgetModel,
+    kind: &str,
+    tag: &str,
+) -> Option<&'a super::super::model::WidgetWrapModel> {
+    widget
+        .wraps
+        .iter()
+        .find(|wrap| wrap.known && wrap.kind == kind && wrap.tag.as_deref() == Some(tag))
+}
+
+fn widget_animation_diffs(a: &WidgetModel, b: &WidgetModel) -> Vec<FieldPair> {
+    let mut unread_a = BTreeSet::new();
+    let mut unread_b = BTreeSet::new();
+    for wrap in &a.wraps {
+        if wrap.known && wrap.tag.is_none() {
+            unread_a.insert(wrap.kind.clone());
+        }
+    }
+    for wrap in &b.wraps {
+        if wrap.known && wrap.tag.is_none() {
+            unread_b.insert(wrap.kind.clone());
+        }
+    }
+    let mut excluded = unread_a;
+    excluded.extend(unread_b);
+    let collect = |widget: &WidgetModel| {
+        let mut set: BTreeMap<(String, String), String> = BTreeMap::new();
+        for wrap in &widget.wraps {
+            if !wrap.known || excluded.contains(&wrap.kind) {
+                continue;
+            }
+            let Some(tag) = &wrap.tag else {
+                continue;
+            };
+            set.entry((wrap.kind.clone(), tag.clone()))
+                .or_insert_with(|| wrap.label.clone());
+        }
+        set
+    };
+    let left = collect(a);
+    let right = collect(b);
+    let mut fields = Vec::new();
+    if !left.keys().eq(right.keys()) {
+        let text = |set: &BTreeMap<(String, String), String>| {
+            if set.is_empty() {
+                "none".to_owned()
+            } else {
+                set.values().cloned().collect::<Vec<_>>().join("; ")
+            }
+        };
+        fields.push(FieldPair {
+            name: format!("widget {} animations", widget_display_label(a, b)),
+            a: text(&left),
+            b: text(&right),
+        });
+    }
+    let widget = widget_display_label(a, b);
+    for (kind, tag) in left.keys() {
+        if !right.contains_key(&(kind.clone(), tag.clone())) {
+            continue;
+        }
+        let (Some(wa), Some(wb)) = (animation_wrap(a, kind, tag), animation_wrap(b, kind, tag))
+        else {
+            continue;
+        };
+        if kind == "appearance" {
+            let (Some(da), Some(db)) = (&wa.appearance, &wb.appearance) else {
+                continue;
+            };
+            let (
+                sclbench_hmi::AppearanceDetail::Known(da),
+                sclbench_hmi::AppearanceDetail::Known(db),
+            ) = (da, db)
+            else {
+                continue;
+            };
+            fields.extend(appearance_detail_diffs(&widget, &wa.label, da, db));
+            continue;
+        }
+        let (Some(da), Some(db)) = (&wa.detail, &wb.detail) else {
+            continue;
+        };
+        match (da, db) {
+            (
+                sclbench_hmi::AnimationDetail::Visibility(sclbench_hmi::VisibilityDetail::Known(
+                    da,
+                )),
+                sclbench_hmi::AnimationDetail::Visibility(sclbench_hmi::VisibilityDetail::Known(
+                    db,
+                )),
+            ) => fields.extend(visibility_detail_diffs(&widget, tag, da, db)),
+            (
+                sclbench_hmi::AnimationDetail::Enable(sclbench_hmi::EnableDetail::Known {
+                    enabled: true,
+                    from: from_a,
+                    to: to_a,
+                }),
+                sclbench_hmi::AnimationDetail::Enable(sclbench_hmi::EnableDetail::Known {
+                    enabled: true,
+                    from: from_b,
+                    to: to_b,
+                }),
+            ) => {
+                if (from_a, to_a) != (from_b, to_b) {
+                    fields.push(FieldPair {
+                        name: format!("widget {widget} enable by {tag} range"),
+                        a: format!("{from_a}..{to_a}"),
+                        b: format!("{from_b}..{to_b}"),
+                    });
+                }
+            }
+            (
+                sclbench_hmi::AnimationDetail::Movement(sclbench_hmi::MovementDetail::Known {
+                    from: from_a,
+                    to: to_a,
+                    dx: dx_a,
+                    dy: dy_a,
+                }),
+                sclbench_hmi::AnimationDetail::Movement(sclbench_hmi::MovementDetail::Known {
+                    from: from_b,
+                    to: to_b,
+                    dx: dx_b,
+                    dy: dy_b,
+                }),
+            ) => {
+                if (from_a, to_a) != (from_b, to_b) {
+                    fields.push(FieldPair {
+                        name: format!("widget {widget} movement by {tag} range"),
+                        a: format!("{from_a}..{to_a}"),
+                        b: format!("{from_b}..{to_b}"),
+                    });
+                }
+                if (dx_a, dy_a) != (dx_b, dy_b) {
+                    fields.push(FieldPair {
+                        name: format!("widget {widget} movement by {tag} shift"),
+                        a: format!("dx {dx_a}, dy {dy_a}"),
+                        b: format!("dx {dx_b}, dy {dy_b}"),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    fields
+}
+
+fn visibility_state_label(visible: bool) -> &'static str {
+    if visible { "visible" } else { "hidden" }
+}
+
+fn visibility_detail_diffs(
+    widget: &str,
+    tag: &str,
+    a: &sclbench_hmi::Visibility,
+    b: &sclbench_hmi::Visibility,
+) -> Vec<FieldPair> {
+    let base = format!("widget {widget} visibility by {tag}");
+    let mut fields = Vec::new();
+    if a.visible != b.visible {
+        fields.push(FieldPair {
+            name: format!("{base} state"),
+            a: visibility_state_label(a.visible).to_owned(),
+            b: visibility_state_label(b.visible).to_owned(),
+        });
+    }
+    if (a.from, a.to) != (b.from, b.to) {
+        fields.push(FieldPair {
+            name: format!("{base} range"),
+            a: format!("{}..{}", a.from, a.to),
+            b: format!("{}..{}", b.from, b.to),
+        });
+    }
+    fields
+}
+
+fn row_attributes(row: &sclbench_hmi::AppearanceRow) -> String {
+    format!(
+        "foreground {}, background {}, flashing {}",
+        row.foreground_label(),
+        row.background_label(),
+        row.flashing_label()
+    )
+}
+
+fn appearance_detail_diffs(
+    widget: &str,
+    label: &str,
+    a: &sclbench_hmi::Appearance,
+    b: &sclbench_hmi::Appearance,
+) -> Vec<FieldPair> {
+    let mut fields = Vec::new();
+    let base = format!("widget {widget} {label}");
+    if a.kind != b.kind {
+        fields.push(FieldPair {
+            name: format!("{base} type"),
+            a: a.kind.label().to_owned(),
+            b: b.kind.label().to_owned(),
+        });
+        return fields;
+    }
+    let mut used_b = vec![false; b.rows.len()];
+    let mut unmatched_a = Vec::new();
+    for row_a in &a.rows {
+        let matched = b.rows.iter().enumerate().find(|(index, row_b)| {
+            !used_b[*index] && row_b.from == row_a.from && row_b.to == row_a.to
+        });
+        let Some((index, row_b)) = matched else {
+            unmatched_a.push(row_a);
+            continue;
+        };
+        used_b[index] = true;
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        if row_a.foreground != row_b.foreground {
+            left.push(format!("foreground {}", row_a.foreground_label()));
+            right.push(format!("foreground {}", row_b.foreground_label()));
+        }
+        if row_a.background != row_b.background {
+            left.push(format!("background {}", row_a.background_label()));
+            right.push(format!("background {}", row_b.background_label()));
+        }
+        if row_a.flashing != row_b.flashing {
+            left.push(format!("flashing {}", row_a.flashing_label()));
+            right.push(format!("flashing {}", row_b.flashing_label()));
+        }
+        if !left.is_empty() {
+            fields.push(FieldPair {
+                name: format!("{base}, range {}", row_a.range_label()),
+                a: left.join(", "),
+                b: right.join(", "),
+            });
+        }
+    }
+    let unmatched_b: Vec<_> = b
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !used_b[*index])
+        .map(|(_, row)| row)
+        .collect();
+    let paired = unmatched_a.len().min(unmatched_b.len());
+    for index in 0..paired {
+        let row_a = unmatched_a[index];
+        let row_b = unmatched_b[index];
+        fields.push(FieldPair {
+            name: base.clone(),
+            a: format!("range {}: {}", row_a.range_label(), row_attributes(row_a)),
+            b: format!("range {}: {}", row_b.range_label(), row_attributes(row_b)),
+        });
+    }
+    for row in &unmatched_a[paired..] {
+        fields.push(FieldPair {
+            name: format!("{base}, range {}", row.range_label()),
+            a: row_attributes(row),
+            b: "none".to_owned(),
+        });
+    }
+    for row in &unmatched_b[paired..] {
+        fields.push(FieldPair {
+            name: format!("{base}, range {}", row.range_label()),
+            a: "none".to_owned(),
+            b: row_attributes(row),
+        });
+    }
+    fields
+}
 fn widget_kinds_compatible(a_kind: &str, b_kind: &str, a_project: bool, cross: bool) -> bool {
     if !cross || a_kind == b_kind {
         return a_kind == b_kind;
@@ -244,11 +527,15 @@ fn widget_content_equal(
     cross: bool,
 ) -> bool {
     let captions_equal = widget_captions_equal(a, b, cross);
-    let tags_equal = match (&a.tag, &b.tag) {
-        (None, None) => true,
-        (Some(ta), Some(tb)) if cross => widget_tags_equal_cross(ta, tb),
-        (Some(ta), Some(tb)) => ta == tb,
-        _ => false,
+    let tags_equal = if !a.tag_known || !b.tag_known {
+        true
+    } else {
+        match (&a.tag, &b.tag) {
+            (None, None) => true,
+            (Some(ta), Some(tb)) if cross => widget_tags_equal_cross(ta, tb),
+            (Some(ta), Some(tb)) => ta == tb,
+            _ => false,
+        }
     };
     let lists_equal = a.text_list == b.text_list
         || (cross && a_project && a.text_list.is_none())
@@ -262,9 +549,18 @@ fn widget_content_equal(
 
 const WIDGET_PAIR_BUDGET: usize = 100_000;
 
-fn widget_content_bucket(widget: &WidgetModel, cross: bool) -> String {
+fn widget_content_bucket(widget: &WidgetModel, cross: bool, ignore_tags: bool) -> String {
     let captions = widget_caption_parts(widget, cross);
-    if cross {
+    if ignore_tags {
+        if cross {
+            format!("cross|captions={captions:?}")
+        } else {
+            format!(
+                "same|kind={}|captions={captions:?}|layer={:?}|list={:?}",
+                widget.kind, widget.layer, widget.text_list
+            )
+        }
+    } else if cross {
         let tag = widget
             .tag
             .as_ref()
@@ -284,10 +580,11 @@ fn compare_widgets(
     a_project: bool,
     b_project: bool,
     cross: bool,
-) -> (Vec<FieldPair>, usize) {
+) -> (Vec<FieldPair>, usize, Vec<(usize, usize)>) {
     let mut used_a = vec![false; a_widgets.len()];
     let mut used_b = vec![false; b_widgets.len()];
     let mut fields = Vec::new();
+    let mut pairs = Vec::new();
     // 1. Identical content at the same position: nothing to report.
     for (ai, wa) in a_widgets.iter().enumerate() {
         if let Some((bi, _)) = b_widgets.iter().enumerate().find(|(bi, wb)| {
@@ -297,17 +594,22 @@ fn compare_widgets(
         }) {
             used_a[ai] = true;
             used_b[bi] = true;
+            pairs.push((ai, bi));
         }
     }
     // 2. Same content elsewhere: pair by nearest position (not order) so
     // two identical widgets shifted by a pixel are not reported as swapped.
     // Content groups keep candidate storage bounded; an oversized group is
     // paired in order instead and the incomplete nearest pairing is reported.
+    let ignore_tags = a_widgets
+        .iter()
+        .chain(b_widgets.iter())
+        .any(|widget| !widget.tag_known);
     let mut buckets: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
     for (ai, wa) in a_widgets.iter().enumerate() {
         if !used_a[ai] {
             buckets
-                .entry(widget_content_bucket(wa, cross))
+                .entry(widget_content_bucket(wa, cross, ignore_tags))
                 .or_default()
                 .0
                 .push(ai);
@@ -316,7 +618,7 @@ fn compare_widgets(
     for (bi, wb) in b_widgets.iter().enumerate() {
         if !used_b[bi] {
             buckets
-                .entry(widget_content_bucket(wb, cross))
+                .entry(widget_content_bucket(wb, cross, ignore_tags))
                 .or_default()
                 .1
                 .push(bi);
@@ -349,6 +651,7 @@ fn compare_widgets(
                 let bi = b_indices[next_b + offset];
                 used_a[ai] = true;
                 used_b[bi] = true;
+                pairs.push((ai, bi));
                 paired_in_order += 1;
                 let wb = b_widgets[bi];
                 let left = wa
@@ -398,6 +701,7 @@ fn compare_widgets(
         }
         used_a[ai] = true;
         used_b[bi] = true;
+        pairs.push((ai, bi));
         let wa = a_widgets[ai];
         let wb = b_widgets[bi];
         let left = wa
@@ -426,6 +730,7 @@ fn compare_widgets(
         }) {
             used_a[ai] = true;
             used_b[bi] = true;
+            pairs.push((ai, bi));
             let label = widget_display_label(wa, wb);
             let caption_a = if cross {
                 widget_caption_label_cross(wa)
@@ -453,23 +758,25 @@ fn compare_widgets(
                     b: layer_b.to_string(),
                 });
             }
-            let tag_a = widget_tag_label(wa);
-            let tag_b = widget_tag_label(wb);
-            let tags_equal = if cross {
-                match (&wa.tag, &wb.tag) {
-                    (None, None) => true,
-                    (Some(ta), Some(tb)) => widget_tags_equal_cross(ta, tb),
-                    _ => false,
+            if wa.tag_known && wb.tag_known {
+                let tag_a = widget_tag_label(wa);
+                let tag_b = widget_tag_label(wb);
+                let tags_equal = if cross {
+                    match (&wa.tag, &wb.tag) {
+                        (None, None) => true,
+                        (Some(ta), Some(tb)) => widget_tags_equal_cross(ta, tb),
+                        _ => false,
+                    }
+                } else {
+                    tag_a == tag_b
+                };
+                if !tags_equal {
+                    fields.push(FieldPair {
+                        name: format!("widget {label} tag"),
+                        a: tag_a,
+                        b: tag_b,
+                    });
                 }
-            } else {
-                tag_a == tag_b
-            };
-            if !tags_equal {
-                fields.push(FieldPair {
-                    name: format!("widget {label} tag"),
-                    a: tag_a,
-                    b: tag_b,
-                });
             }
             let text_list_known = !(cross
                 && ((a_project && wa.text_list.is_none())
@@ -484,6 +791,10 @@ fn compare_widgets(
                 });
             }
         }
+    }
+    // Animations are compared only for the widget pairs already made.
+    for &(ai, bi) in &pairs {
+        fields.extend(widget_animation_diffs(a_widgets[ai], b_widgets[bi]));
     }
     // 4. Leftovers: widgets present on one side only.
     for (ai, wa) in a_widgets.iter().enumerate() {
@@ -504,7 +815,7 @@ fn compare_widgets(
             });
         }
     }
-    (fields, paired_in_order)
+    (fields, paired_in_order, pairs)
 }
 
 fn comparable_widgets(screen: &Screen, is_panel: bool, cross: bool) -> Vec<&WidgetModel> {
@@ -514,6 +825,18 @@ fn comparable_widgets(screen: &Screen, is_panel: bool, cross: bool) -> Vec<&Widg
         .filter(|widget| {
             !(cross && is_panel && !PROJECT_PANEL_WIDGET_KINDS.contains(&widget.kind.as_str()))
         })
+        .collect()
+}
+
+fn comparable_indices(screen: &Screen, is_panel: bool, cross: bool) -> Vec<usize> {
+    screen
+        .widget_details
+        .iter()
+        .enumerate()
+        .filter(|(_, widget)| {
+            !(cross && is_panel && !PROJECT_PANEL_WIDGET_KINDS.contains(&widget.kind.as_str()))
+        })
+        .map(|(index, _)| index)
         .collect()
 }
 
@@ -577,14 +900,19 @@ pub(super) fn compare_screens(a: &Model, b: &Model) -> ScreenDiff {
     let a_project = !a_panel;
     let b_project = !b_panel;
     let widgets_paired_in_order = Cell::new(0);
+    let widget_pairs = RefCell::new(Vec::new());
     let matched = match_items(
         &a.screens,
         &b.screens,
         screen_keys,
         screen_keys,
         |sa, sb| {
-            let a_widgets = comparable_widgets(sa, a_panel, cross);
-            let b_widgets = comparable_widgets(sb, b_panel, cross);
+            let a_indices = comparable_indices(sa, a_panel, cross);
+            let b_indices = comparable_indices(sb, b_panel, cross);
+            let a_widgets: Vec<&WidgetModel> =
+                a_indices.iter().map(|&i| &sa.widget_details[i]).collect();
+            let b_widgets: Vec<&WidgetModel> =
+                b_indices.iter().map(|&i| &sb.widget_details[i]).collect();
             let number = |number: Option<u32>| {
                 number.map_or_else(|| "none".to_owned(), |number| number.to_string())
             };
@@ -609,27 +937,37 @@ pub(super) fn compare_screens(a: &Model, b: &Model) -> ScreenDiff {
             } else {
                 sb.name.clone()
             };
-            let (size_a, size_b) = if overview_cross && sa.width == sb.width {
-                (format!("{}x*", sa.width), format!("{}x*", sb.width))
-            } else {
-                (
-                    format!("{}x{}", sa.width, sa.height),
-                    format!("{}x{}", sb.width, sb.height),
-                )
-            };
-            let mut fields = differing_fields([
-                ("number", num_a, num_b),
-                ("name", name_a, name_b),
-                ("size", size_a, size_b),
-                (
-                    "widgets",
-                    if cross { a_widgets.len() } else { sa.widgets }.to_string(),
-                    if cross { b_widgets.len() } else { sb.widgets }.to_string(),
-                ),
-            ]);
-            let (widget_fields, in_order) =
+            let mut pairs = vec![("number", num_a, num_b), ("name", name_a, name_b)];
+            if sa.size_known && sb.size_known {
+                let (size_a, size_b) = if overview_cross && sa.width == sb.width {
+                    (format!("{}x*", sa.width), format!("{}x*", sb.width))
+                } else {
+                    (
+                        format!("{}x{}", sa.width, sa.height),
+                        format!("{}x{}", sb.width, sb.height),
+                    )
+                };
+                pairs.push(("size", size_a, size_b));
+            }
+            pairs.push((
+                "widgets",
+                if cross { a_widgets.len() } else { sa.widgets }.to_string(),
+                if cross { b_widgets.len() } else { sb.widgets }.to_string(),
+            ));
+            let mut fields = differing_fields(pairs);
+            let (widget_fields, in_order, local_pairs) =
                 compare_widgets(&a_widgets, &b_widgets, a_project, b_project, cross);
             widgets_paired_in_order.set(widgets_paired_in_order.get() + in_order);
+            if !local_pairs.is_empty() {
+                let ai = a.screens.iter().position(|s| std::ptr::eq(s, sa));
+                let bi = b.screens.iter().position(|s| std::ptr::eq(s, sb));
+                if let (Some(ai), Some(bi)) = (ai, bi) {
+                    let mut all = widget_pairs.borrow_mut();
+                    for (wa, wb) in local_pairs {
+                        all.push((ai, a_indices[wa], bi, b_indices[wb]));
+                    }
+                }
+            }
             fields.extend(widget_fields);
             (!fields.is_empty()).then(|| ScreenFieldDiff {
                 number: sa.number.or(sb.number),
@@ -650,6 +988,7 @@ pub(super) fn compare_screens(a: &Model, b: &Model) -> ScreenDiff {
         differ_rows: matched.differs,
         pairs: matched.pairs,
         widgets_paired_in_order: widgets_paired_in_order.get(),
+        widget_pairs: widget_pairs.into_inner(),
     }
 }
 

@@ -980,7 +980,7 @@ impl<'a> Collector<'a> {
                 let nearby = sclbench_hmi::nearby_label(&screen.widgets, widget)
                     .map(|label| label.trim().to_owned())
                     .filter(|label| !label.is_empty());
-                let detail = if widget.caption.trim().is_empty() {
+                let mut detail = if widget.caption.trim().is_empty() {
                     format!("bound tag \"{}\"", bound.name)
                 } else {
                     format!(
@@ -989,6 +989,15 @@ impl<'a> Collector<'a> {
                         widget.caption.replace('\n', "\\n")
                     )
                 };
+                if !widget.wraps.is_empty() {
+                    let wraps = widget
+                        .wraps
+                        .iter()
+                        .map(|wrap| wrap.label())
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    detail.push_str(&format!("; {wraps}"));
+                }
                 let guess = nearby.map(|label| format!("nearby label \"{label}\" (guess)"));
                 let place = format!(
                     "screen \"{}\" widget record {} ({kind}, {})",
@@ -1010,6 +1019,54 @@ impl<'a> Collector<'a> {
                         alarm_text: None,
                     },
                 );
+            }
+            for widget in &screen.widgets {
+                for wrap in &widget.wraps {
+                    let Some(tag) = wrap.tag_index.and_then(|index| self.data.tags.get(index))
+                    else {
+                        continue;
+                    };
+                    let Some(address) = tag_plc_address(tag) else {
+                        continue;
+                    };
+                    let label = wrap.label();
+                    let detail = if widget.caption.trim().is_empty() {
+                        label
+                    } else {
+                        format!(
+                            "{} caption \"{}\"",
+                            label,
+                            widget.caption.replace('\n', "\\n")
+                        )
+                    };
+                    let place = format!(
+                        "screen \"{}\" widget record {} (wrapper {}, {})",
+                        screen.name,
+                        widget.record_index,
+                        wrap.kind_label(),
+                        widget.kind
+                    );
+                    let nearby = sclbench_hmi::nearby_label(&screen.widgets, widget)
+                        .map(|label| label.trim().to_owned())
+                        .filter(|label| !label.is_empty());
+                    let guess = nearby.map(|label| format!("nearby label \"{label}\" (guess)"));
+                    self.push(
+                        address,
+                        connection_by_tag(tag, self.data),
+                        Pushed {
+                            source: SourceKind::Widget,
+                            place,
+                            detail,
+                            guess,
+                            screen: Some(screen.name.clone()),
+                            record_index: Some(widget.record_index),
+                            sort_value: None,
+                            tag_name: None,
+                            type_text: None,
+                            alarm_text: None,
+                        },
+                    );
+                }
             }
         }
     }

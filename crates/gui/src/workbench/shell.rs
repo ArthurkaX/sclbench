@@ -3,6 +3,8 @@
 //! here, without a restart.
 
 use super::job::Job;
+use super::panel_diff::PanelDiffState;
+use super::panel_diff_window::{PanelDiffClosed, PanelDiffWindow};
 use super::widgets::{busy, field_text, muted, set};
 use super::{BlockKey, Workbench};
 use crate::guide::JobKind;
@@ -34,6 +36,8 @@ struct Asking {
 
 pub struct Shell {
     workbench: Option<Entity<Workbench>>,
+    panel_diff: Option<Entity<PanelDiffWindow>>,
+    _panel_diff_events: Option<Subscription>,
     path: Entity<InputState>,
     asking: Option<Asking>,
     /// The project file being created, and where it goes.
@@ -69,6 +73,8 @@ impl Shell {
         window.set_window_title("sclbench");
         Shell {
             workbench: None,
+            panel_diff: None,
+            _panel_diff_events: None,
             path,
             asking: None,
             import: None,
@@ -240,6 +246,22 @@ impl Shell {
         }
         self.pending_block = block;
         self.go(path, window, cx);
+    }
+
+    fn open_panel_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| PanelDiffWindow::new(PanelDiffState::without_project(), window, cx));
+        let sub = cx.subscribe_in(
+            &view,
+            window,
+            |this, _, _: &PanelDiffClosed, _window, cx| {
+                this.panel_diff = None;
+                this._panel_diff_events = None;
+                cx.notify();
+            },
+        );
+        self.panel_diff = Some(view);
+        self._panel_diff_events = Some(sub);
+        cx.notify();
     }
 
     fn open_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -471,6 +493,12 @@ impl Render for Shell {
                 .child(workbench.clone())
                 .into_any_element();
         }
+        if let Some(panel_diff) = &self.panel_diff {
+            return div()
+                .size_full()
+                .child(panel_diff.clone())
+                .into_any_element();
+        }
         let theme = cx.theme();
         div()
             .id("welcome")
@@ -508,6 +536,15 @@ impl Shell {
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.browse(false, window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("open-compare-panels")
+                            .label("Compare panels…")
+                            .ghost()
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_panel_diff(window, cx)),
                             ),
                     ),
             )

@@ -447,3 +447,68 @@ fn events_limits_recipes_and_tag_details_join() {
         "{md}"
     );
 }
+
+#[test]
+fn wrapper_tag_is_evidence_for_the_wrapped_widget() {
+    use sclbench_hmi::{
+        DataType, Screen, TagAddress, TagType, Widget, WidgetKind, WidgetWrap, WidgetWrapKind,
+    };
+    let mut data = empty_pdata();
+    let plc = address(Area::DataBlock(1), 0, 0, 16);
+    data.tags.push(Tag {
+        index: 0,
+        name: "Pump_On".into(),
+        address: TagAddress::Plc(plc.clone()),
+        data_type: TagType::Plc(DataType::Int),
+        scaling: None,
+        cycle_ms: 500,
+        connection: None,
+        datalink: None,
+        area_pointers: Vec::new(),
+        auth_level: None,
+    });
+    data.screens.push(Screen {
+        index: 2,
+        name: "Anim".into(),
+        width: 320,
+        height: 240,
+        widgets: vec![Widget {
+            record_index: 4,
+            kind: WidgetKind::ViewButtons,
+            rect: None,
+            caption: "A04".into(),
+            captions: Vec::new(),
+            tag: None,
+            events: Vec::new(),
+            events_not_read: Vec::new(),
+            wraps: vec![WidgetWrap {
+                kind: WidgetWrapKind::Visibility {
+                    visible: Some(true),
+                },
+                tag: Some("Pump_On".into()),
+                tag_index: Some(0),
+                appearance: None,
+                detail: None,
+            }],
+        }],
+    });
+    let joined = join_panel("panel", &data, &FakeProgram);
+    let group = joined
+        .groups
+        .iter()
+        .find(|group| group.address == "DB1.DBW0")
+        .expect("wrapper tag address group");
+    let item = group
+        .items
+        .iter()
+        .find(|item| item.source == SourceKind::Widget)
+        .expect("wrapper widget evidence");
+    assert!(
+        item.detail.contains("visible by Pump_On"),
+        "{}",
+        item.detail
+    );
+    assert!(item.detail.contains("caption \"A04\""), "{}", item.detail);
+    assert!(item.place.contains("wrapper visibility"), "{}", item.place);
+    assert!(item.place.contains("VIEW_BUTTONS"), "{}", item.place);
+}

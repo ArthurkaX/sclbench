@@ -1129,3 +1129,236 @@ fn led_is_found_by_var_section_name_not_section_one() {
     );
     assert_eq!(data.area_pointers[1].tag, None);
 }
+
+#[test]
+fn button_action_function_references_are_read_from_named_and_unnamed_widgets() {
+    const VIEW_BUTTONS_ID: u16 = 15;
+    let file = Builder::new()
+        .section(
+            "STRINGSTORE",
+            STRINGSTORE_ID,
+            vec![string_store(&[0x0409], &[vec!["Start"]])],
+        )
+        .section("FUNC_SETSYSVAR", 0x67, vec![vec![0u8; 4]])
+        .section(
+            "VIEW_BUTTONS",
+            VIEW_BUTTONS_ID,
+            vec![
+                widget_with_event_refs(
+                    Some(1),
+                    &[(0x67, 4, 0x8000_0000)],
+                    Some((10, 10, 50, 30)),
+                    true,
+                    0,
+                ),
+                widget_with_event_refs(
+                    Some(1),
+                    &[(0x67, 5, 0x8000_0000)],
+                    Some((60, 10, 100, 30)),
+                    false,
+                    0,
+                ),
+                vec![1, 0, 0, 0, 2, 0, 0, 0],
+            ],
+        )
+        .section(
+            "SCREEN",
+            SCREEN_ID,
+            vec![screen(
+                "Main",
+                320,
+                240,
+                &[
+                    (0, VIEW_BUTTONS_ID),
+                    (1, VIEW_BUTTONS_ID),
+                    (2, VIEW_BUTTONS_ID),
+                ],
+                true,
+            )],
+        )
+        .build();
+    let data = Pdata::parse(&file).unwrap();
+    let screen = &data.screens[0];
+    assert_eq!(screen.widgets.len(), 2, "{:?}", data.skipped);
+    let named = screen
+        .widgets
+        .iter()
+        .find(|widget| widget.record_index == 0)
+        .unwrap();
+    let unnamed = screen
+        .widgets
+        .iter()
+        .find(|widget| widget.record_index == 1)
+        .unwrap();
+    for widget in [named, unnamed] {
+        assert_eq!(widget.events.len(), 1);
+        assert_eq!(widget.events[0].event, "OnClick");
+        assert!(matches!(
+            widget.events[0].actions.as_slice(),
+            [crate::Action::Other { section, .. }] if section == "FUNC_SETSYSVAR"
+        ));
+    }
+    assert!(
+        data.skipped.iter().any(|row| {
+            row.section == "VIEW_BUTTONS"
+                && row.index == 2
+                && row.reason.contains("reference table")
+        }),
+        "{:?}",
+        data.skipped
+    );
+}
+
+#[test]
+fn panel_widget_events_decode_codes_adaptmultiple_order_and_unread_sections() {
+    const VIEW_BUTTONS_ID: u16 = 15;
+    const VIEW_IN_ID: u16 = 0x16;
+    const VIEW_STATEBUTTO_ID: u16 = 0x17;
+    let rec = |refs: &[(u16, u16)], body: &[u8]| {
+        let mut out = Vec::new();
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(refs.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        for &(section, index) in refs {
+            out.extend_from_slice(&section.to_le_bytes());
+            out.extend_from_slice(&index.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        out.extend_from_slice(body);
+        out
+    };
+    let widget = |code: u32| {
+        widget_with_event_refs(Some(1), &[(0x39, 0, code)], Some((10, 10, 50, 30)), true, 0)
+    };
+    let file = Builder::new()
+        .section(
+            "STRINGSTORE",
+            STRINGSTORE_ID,
+            vec![string_store(&[0x0409], &[vec!["Go"]])],
+        )
+        .section("FUNC_QUITMSG", 0x70, vec![rec(&[], &[])])
+        .section("FUNC_CLEARMSG", 0x71, vec![rec(&[], &[])])
+        .section(
+            "ADAPTDEMULTIPLE",
+            0x39,
+            vec![rec(&[(0x70, 0), (0x71, 0)], &1u32.to_le_bytes())],
+        )
+        .section(
+            "VIEW_BUTTONS",
+            VIEW_BUTTONS_ID,
+            vec![
+                widget(0x8000_0000),
+                widget(0x8019_0000),
+                widget(0x801a_0000),
+                widget(0x8039_0000),
+                widget(0x801b_0000),
+                widget(0x8141_0000),
+                widget_with_event_refs(
+                    Some(1),
+                    &[(0x2d, 0, 0x8000_0000), (0x70, 0, 0x8000_0000)],
+                    Some((60, 10, 100, 30)),
+                    false,
+                    0,
+                ),
+            ],
+        )
+        .section(
+            "SECURITY_MONITO",
+            0x2d,
+            vec![rec(&[(0x70, 0)], &1u32.to_le_bytes())],
+        )
+        .section(
+            "VIEW_IN",
+            VIEW_IN_ID,
+            vec![widget_with_event_refs(
+                Some(1),
+                &[(0x70, 0, 0x8141_0000), (0x2d, 0, 0x8019_0000)],
+                Some((10, 80, 100, 100)),
+                true,
+                0,
+            )],
+        )
+        .section(
+            "VIEW_STATEBUTTO",
+            VIEW_STATEBUTTO_ID,
+            vec![widget_with_event_refs(
+                Some(1),
+                &[(0x70, 0, 0x8000_0000)],
+                Some((10, 110, 50, 130)),
+                true,
+                0,
+            )],
+        )
+        .section(
+            "SCREEN",
+            SCREEN_ID,
+            vec![screen(
+                "Main",
+                320,
+                240,
+                &[
+                    (0, VIEW_BUTTONS_ID),
+                    (1, VIEW_BUTTONS_ID),
+                    (2, VIEW_BUTTONS_ID),
+                    (3, VIEW_BUTTONS_ID),
+                    (4, VIEW_BUTTONS_ID),
+                    (5, VIEW_BUTTONS_ID),
+                    (6, VIEW_BUTTONS_ID),
+                    (0, VIEW_IN_ID),
+                    (0, VIEW_STATEBUTTO_ID),
+                ],
+                true,
+            )],
+        )
+        .build();
+    let data = Pdata::parse(&file).unwrap();
+    let widgets = &data.screens[0].widgets;
+    let buttons: Vec<_> = widgets
+        .iter()
+        .filter(|widget| widget.kind == WidgetKind::ViewButtons)
+        .collect();
+    assert_eq!(buttons.len(), 7, "{:?}", data.skipped);
+    assert_eq!(
+        buttons[0].events[0].actions,
+        vec![crate::Action::QuitMessage, crate::Action::ClearMessages]
+    );
+    for (button, expected) in buttons[..6].iter().zip([
+        "OnClick",
+        "OnButtonDown",
+        "OnButtonUp",
+        "SelectField",
+        "Changed",
+        "OnFinishInput",
+    ]) {
+        assert_eq!(button.events.len(), 1);
+        assert_eq!(button.events[0].event, expected);
+        assert_eq!(
+            button.events[0].actions,
+            vec![crate::Action::QuitMessage, crate::Action::ClearMessages]
+        );
+        assert!(button.events_not_read.is_empty());
+    }
+    let last = buttons[6];
+    assert_eq!(last.events.len(), 1);
+    assert_eq!(last.events[0].event, "OnClick");
+    assert_eq!(last.events[0].actions, vec![crate::Action::QuitMessage]);
+    assert!(last.events_not_read.is_empty());
+
+    let view_in = widgets
+        .iter()
+        .find(|widget| widget.kind == WidgetKind::ViewIn)
+        .unwrap();
+    assert_eq!(view_in.events.len(), 1);
+    assert_eq!(view_in.events[0].event, "OnFinishInput");
+    assert!(view_in.events_not_read.is_empty());
+
+    let state = widgets
+        .iter()
+        .find(|widget| widget.kind == WidgetKind::ViewStateButton)
+        .unwrap();
+    assert!(state.events.is_empty());
+    assert_eq!(state.events_not_read.len(), 1);
+    assert_eq!(state.events_not_read[0].section, "FUNC_QUITMSG");
+    assert_eq!(state.events_not_read[0].widget_section, "VIEW_STATEBUTTO");
+}

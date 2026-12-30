@@ -38,11 +38,38 @@ impl Slot {
             Some(PanelSource::Kept { name, .. }) => name.clone(),
         }
     }
+
+    /// The full path of a file chosen from disk, if any.
+    pub fn full_path(&self) -> Option<String> {
+        match &self.source {
+            Some(PanelSource::Path(path)) => Some(path.display().to_string()),
+            _ => None,
+        }
+    }
+
+    /// The containing folder of a file chosen from disk, handling both POSIX
+    /// `/` and Windows `\` separators regardless of host OS.
+    pub fn disk_folder(&self) -> Option<String> {
+        let Some(PanelSource::Path(path)) = &self.source else {
+            return None;
+        };
+        let text = path.to_string_lossy();
+        let idx = text.rfind(['/', '\\'])?;
+        if idx == 0 {
+            return Some(text[..1].to_owned());
+        }
+        let folder = &text[..idx];
+        if folder.len() == 2 && folder.as_bytes()[1] == b':' {
+            Some(text[..=idx].to_owned())
+        } else {
+            Some(folder.to_owned())
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct PanelDiffState {
-    pub store: PathBuf,
+    pub store: Option<PathBuf>,
     pub kept_panels: Vec<String>,
     pub a: Slot,
     pub b: Slot,
@@ -63,6 +90,15 @@ pub struct PanelDiffState {
 
 impl PanelDiffState {
     pub fn new(store: PathBuf, kept_panels: Vec<String>) -> Self {
+        Self::with_store(Some(store), kept_panels)
+    }
+
+    /// Opens the panel comparison without a project (from the welcome screen).
+    pub fn without_project() -> Self {
+        Self::with_store(None, Vec::new())
+    }
+
+    fn with_store(store: Option<PathBuf>, kept_panels: Vec<String>) -> Self {
         let mut state = Self {
             store,
             kept_panels,
@@ -90,13 +126,31 @@ impl PanelDiffState {
         state
     }
 
+    pub fn has_project(&self) -> bool {
+        self.store.is_some()
+    }
+
+    /// Why `From project` is disabled, or `None` when it can be used.
+    pub fn project_picker_tooltip(&self) -> Option<&'static str> {
+        if !self.has_project() {
+            Some("Open a project to compare panels kept in it.")
+        } else if self.kept_panels.is_empty() {
+            Some("No panels or .hmi projects are kept in this project yet.")
+        } else {
+            None
+        }
+    }
+
     fn pick_default_slots(&mut self) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
         let mut kept = self.kept_panels.iter();
         if let Some(name) = kept.next() {
-            self.a.source = Some(PanelSource::kept(self.store.clone(), name.clone()));
+            self.a.source = Some(PanelSource::kept(store.clone(), name.clone()));
         }
         if let Some(name) = kept.next() {
-            self.b.source = Some(PanelSource::kept(self.store.clone(), name.clone()));
+            self.b.source = Some(PanelSource::kept(store, name.clone()));
         }
     }
 
@@ -122,11 +176,11 @@ impl PanelDiffState {
     }
 
     pub fn set_kept(&mut self, side: SlotSide, name: &str) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
         self.kept_menu = None;
-        self.set_source(
-            side,
-            Some(PanelSource::kept(self.store.clone(), name.to_owned())),
-        );
+        self.set_source(side, Some(PanelSource::kept(store, name.to_owned())));
     }
 
     pub fn set_kept_menu(&mut self, side: Option<SlotSide>) {
@@ -361,9 +415,73 @@ impl PanelDiffState {
         self.selected = self.filtered[next];
     }
 
-    /// Moves to the next row that counts as a difference among the filtered
-    /// rows, wrapping around; true when one was found.
+    /// Moves to the next or previous row that counts as a difference.
+    ///
+    /// When the filter has text, navigation stays inside the active section
+    /// (wrapping among matching rows). Without a filter, it continues across
+    /// sections in order, skipping empty and `not_read` sections, and stays
+    /// put at the very start or very end.
     pub fn next_diff(&mut self, forward: bool) -> bool {
+        if !self.filter.trim().is_empty() {
+            return self.next_diff_in_active_filtered(forward);
+        }
+        let target = {
+            let Status::Ready(view) = &self.status else {
+                return false;
+            };
+            let sections = &view.sections;
+            let Some(cur_idx) = sections.iter().position(|s| s.id == self.active) else {
+                return false;
+            };
+            let cur_section = &sections[cur_idx];
+            let in_current = if !cur_section.not_read {
+                if forward {
+                    cur_section
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .find(|(i, row)| *i > self.selected && row.counts)
+                        .map(|(i, _)| (cur_section.id, i))
+                } else {
+                    cur_section
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(i, row)| *i < self.selected && row.counts)
+                        .map(|(i, _)| (cur_section.id, i))
+                }
+            } else {
+                None
+            };
+            in_current.or_else(|| {
+                if forward {
+                    sections[cur_idx + 1..]
+                        .iter()
+                        .filter(|s| !s.not_read)
+                        .find_map(|s| s.rows.iter().position(|row| row.counts).map(|i| (s.id, i)))
+                } else {
+                    sections[..cur_idx]
+                        .iter()
+                        .rev()
+                        .filter(|s| !s.not_read)
+                        .find_map(|s| s.rows.iter().rposition(|row| row.counts).map(|i| (s.id, i)))
+                }
+            })
+        };
+        match target {
+            Some((section_id, row_index)) => {
+                if section_id != self.active {
+                    self.select_section(section_id);
+                }
+                self.selected = row_index;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn next_diff_in_active_filtered(&mut self, forward: bool) -> bool {
         let found = {
             let Some(section) = self.active_section() else {
                 return false;
@@ -396,6 +514,26 @@ impl PanelDiffState {
             None => false,
         }
     }
+}
+
+/// Shortens `text` in the middle to at most `max_chars` Unicode characters
+/// using `…` (`U+2026`), preserving the beginning and end of paths.
+pub fn shorten_middle(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return text.to_owned();
+    }
+    if max_chars <= 1 {
+        return "…".to_owned();
+    }
+    let keep = max_chars - 1;
+    let head = keep / 2;
+    let tail = keep - head;
+    let mut out = String::with_capacity(text.len());
+    out.extend(&chars[..head]);
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
 }
 
 fn matches_query(text: &str, query: &str) -> bool {

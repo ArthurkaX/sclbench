@@ -1,5 +1,6 @@
 //! Panel key events and action chains from `SOFTKEY`, `ADAPTDEMULTIPLE`,
-//! `ADAPTLOOPBREAKE`, `FUNC_SETSYSVAR`, `FUNC_BITWORD`, `FUNC_ASSIGN`,
+//! `ADAPTLOOPBREAKE`, `FUNC_SETSYSVAR`, `FUNC_BIT`, `FUNC_BITWORD`,
+//! `FUNC_INCDECVAR`, `FUNC_ASSIGN`,
 //! `FUNC_LIST`, `FUNC_MSGWIN`, `FUNC_CLEARMSG`, `FUNC_QUITMSG`,
 //! `FUNC_UPDATEAREA`, `FUNC_RECIPE_TO_`, `FUNC_RECIPE_FRO`, and `FUNC_OFFLINE`.
 //!
@@ -14,10 +15,18 @@
 //!   mark Shift/Ctrl/Alt.
 //! - Each `ADAPTDEMULTIPLE` referenced by `SOFTKEY` holds a 1-based entry
 //!   index (`u32`) in its body and references one or more `FUNC_*` records.
-//! - `FUNC_BITWORD`: `op=1` sets the bit on press, `op=0` resets on release;
-//!   `ADAPTLOOPBREAKE` links to `VAR`.
-//! - `FUNC_ASSIGN`: IEEE-754 `f64` value at body offset 16; `ADAPTLOOPBREAKE`
-//!   links to `VAR`.
+//! - `FUNC_BIT`: 8-byte body with `0x40000000` at offset 4; `op` 0/1/2 is
+//!   ResetBit/SetBit/InvertBit. `ADAPTLOOPBREAKE` links to `VAR`.
+//! - `FUNC_BITWORD`: 24-byte body with `0x60000000` at offset 4; offset 8 is
+//!   the value type: 3 is an `i32` at offset 16 and 5 is an `f64` there (an
+//!   exact non-negative whole number is the bit). `op` 0/1/2 is
+//!   ResetBitInTag/SetBitInTag/InvertBitInTag; a Bool target with bit 0 stays
+//!   ResetBit/SetBit/InvertBit as it was before.
+//! - `FUNC_INCDECVAR`: 24-byte body; offset 8 is the value type (3 is an
+//!   `i32` at offset 16, 5 is an `f64` there; an exact `i32` is the step);
+//!   `op` 0/1 is IncreaseValue/DecreaseValue.
+//! - `FUNC_ASSIGN`: offset 8 is the value type: 3 is an `i32` at offset 16,
+//!   5 is an IEEE-754 `f64` there; `ADAPTLOOPBREAKE` links to `VAR`.
 //! - `FUNC_SETSYSVAR`: `op=2`, `sysvar=19` activates the screen number at
 //!   body offset 16 (`u32`); `op=1`, selector `3` (24-byte body, fixed words
 //!   at offsets 4, 12, 20) sets the language (`i32` at offset 16, `-1` = next
@@ -26,7 +35,7 @@
 //! - `FUNC_OFFLINE`: `op=0` (24-byte body, fixed words at offsets 4, 8, 12,
 //!   20) sets the device mode (`u32` at offset 16).
 
-use crate::address::TagAddress;
+use crate::address::{DataType, TagAddress, TagType};
 use crate::container::Container;
 use crate::record::SkippedRecord;
 use crate::tags::Tag;
@@ -77,6 +86,41 @@ pub enum Action {
         tag: Option<usize>,
         tag_name: Option<String>,
         address: Option<TagAddress>,
+    },
+    InvertBit {
+        tag: Option<usize>,
+        tag_name: Option<String>,
+        address: Option<TagAddress>,
+    },
+    SetBitInTag {
+        tag: Option<usize>,
+        tag_name: Option<String>,
+        address: Option<TagAddress>,
+        bit: u32,
+    },
+    ResetBitInTag {
+        tag: Option<usize>,
+        tag_name: Option<String>,
+        address: Option<TagAddress>,
+        bit: u32,
+    },
+    InvertBitInTag {
+        tag: Option<usize>,
+        tag_name: Option<String>,
+        address: Option<TagAddress>,
+        bit: u32,
+    },
+    IncreaseValue {
+        tag: Option<usize>,
+        tag_name: Option<String>,
+        address: Option<TagAddress>,
+        step: i32,
+    },
+    DecreaseValue {
+        tag: Option<usize>,
+        tag_name: Option<String>,
+        address: Option<TagAddress>,
+        step: i32,
     },
     SetTagValue {
         tag: Option<usize>,
@@ -135,6 +179,12 @@ impl Action {
         match self {
             Self::SetBit { tag: Some(i), .. }
             | Self::ResetBit { tag: Some(i), .. }
+            | Self::InvertBit { tag: Some(i), .. }
+            | Self::SetBitInTag { tag: Some(i), .. }
+            | Self::ResetBitInTag { tag: Some(i), .. }
+            | Self::InvertBitInTag { tag: Some(i), .. }
+            | Self::IncreaseValue { tag: Some(i), .. }
+            | Self::DecreaseValue { tag: Some(i), .. }
             | Self::SetTagValue { tag: Some(i), .. } => out.push(*i),
             Self::List(items) => {
                 for item in items {
@@ -168,6 +218,59 @@ impl Action {
                     fmt_target(tag_name.as_deref(), address.as_ref())
                 )
             }
+            Self::InvertBit {
+                tag_name, address, ..
+            } => {
+                format!(
+                    "InvertBit({})",
+                    fmt_target(tag_name.as_deref(), address.as_ref())
+                )
+            }
+            Self::SetBitInTag {
+                tag_name,
+                address,
+                bit,
+                ..
+            } => format!(
+                "SetBitInTag({}, {bit})",
+                fmt_target(tag_name.as_deref(), address.as_ref())
+            ),
+            Self::ResetBitInTag {
+                tag_name,
+                address,
+                bit,
+                ..
+            } => format!(
+                "ResetBitInTag({}, {bit})",
+                fmt_target(tag_name.as_deref(), address.as_ref())
+            ),
+            Self::InvertBitInTag {
+                tag_name,
+                address,
+                bit,
+                ..
+            } => format!(
+                "InvertBitInTag({}, {bit})",
+                fmt_target(tag_name.as_deref(), address.as_ref())
+            ),
+            Self::IncreaseValue {
+                tag_name,
+                address,
+                step,
+                ..
+            } => format!(
+                "IncreaseValue({}, {step})",
+                fmt_target(tag_name.as_deref(), address.as_ref())
+            ),
+            Self::DecreaseValue {
+                tag_name,
+                address,
+                step,
+                ..
+            } => format!(
+                "DecreaseValue({}, {step})",
+                fmt_target(tag_name.as_deref(), address.as_ref())
+            ),
             Self::SetTagValue {
                 tag_name,
                 address,
@@ -387,6 +490,49 @@ fn resolve_loopbreaker_tag(
     (None, None, None)
 }
 
+fn typed_i32(body: &[u8]) -> Option<i32> {
+    match read_u32(body, 8)? {
+        3 => read_i32(body, 16),
+        5 => {
+            let value = read_f64(body, 16)?;
+            if value.is_finite()
+                && value.fract() == 0.0
+                && value >= f64::from(i32::MIN)
+                && value <= f64::from(i32::MAX)
+            {
+                Some(value as i32)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn typed_bit(body: &[u8]) -> Option<u32> {
+    match read_u32(body, 8)? {
+        3 => u32::try_from(read_i32(body, 16)?).ok(),
+        5 => {
+            let value = read_f64(body, 16)?;
+            if value.is_finite()
+                && value.fract() == 0.0
+                && value >= 0.0
+                && value <= f64::from(u32::MAX)
+            {
+                Some(value as u32)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn tag_is_bool(tags: &[Tag], tag: Option<usize>) -> bool {
+    tag.and_then(|index| tags.get(index))
+        .is_some_and(|tag| tag.data_type == TagType::Plc(DataType::Bool))
+}
+
 fn resolve_func(
     container: &Container<'_>,
     sec_name: &str,
@@ -475,16 +621,22 @@ fn resolve_func(
                 index,
             }
         }
-        "FUNC_BITWORD" => {
+        "FUNC_BIT" => {
+            let shape = parsed.body.len() == 8 && read_u32(parsed.body, 4) == Some(0x4000_0000);
             let (tag, tag_name, address) =
                 resolve_loopbreaker_tag(container, &parsed.refs, tags, by_var);
-            match read_u32(parsed.body, 0) {
-                Some(1) => Action::SetBit {
+            match (shape, read_u32(parsed.body, 0)) {
+                (true, Some(0)) => Action::ResetBit {
                     tag,
                     tag_name,
                     address,
                 },
-                Some(0) => Action::ResetBit {
+                (true, Some(1)) => Action::SetBit {
+                    tag,
+                    tag_name,
+                    address,
+                },
+                (true, Some(2)) => Action::InvertBit {
                     tag,
                     tag_name,
                     address,
@@ -495,10 +647,109 @@ fn resolve_func(
                 },
             }
         }
+        "FUNC_BITWORD" => {
+            // Offset 8 is the value type: 3 means i32 at offset 16, 5 means
+            // f64 there. The bit number is kept only when that value is an
+            // exact non-negative whole number.
+            let shape = parsed.body.len() == 24
+                && read_u32(parsed.body, 4) == Some(0x6000_0000)
+                && read_u32(parsed.body, 12) == Some(0)
+                && (read_u32(parsed.body, 8) == Some(5) || read_u32(parsed.body, 20) == Some(0));
+            let (tag, tag_name, address) =
+                resolve_loopbreaker_tag(container, &parsed.refs, tags, by_var);
+            let op = read_u32(parsed.body, 0);
+            let bit = typed_bit(parsed.body);
+            if !shape || op.is_none() || bit.is_none() {
+                return Action::Other {
+                    section: sec_name.to_owned(),
+                    index,
+                };
+            }
+            let op = op.unwrap_or_default();
+            let bit = bit.unwrap_or_default();
+            if bit == 0 && tag_is_bool(tags, tag) {
+                return match op {
+                    0 => Action::ResetBit {
+                        tag,
+                        tag_name,
+                        address,
+                    },
+                    1 => Action::SetBit {
+                        tag,
+                        tag_name,
+                        address,
+                    },
+                    2 => Action::InvertBit {
+                        tag,
+                        tag_name,
+                        address,
+                    },
+                    _ => Action::Other {
+                        section: sec_name.to_owned(),
+                        index,
+                    },
+                };
+            }
+            match op {
+                0 => Action::ResetBitInTag {
+                    tag,
+                    tag_name,
+                    address,
+                    bit,
+                },
+                1 => Action::SetBitInTag {
+                    tag,
+                    tag_name,
+                    address,
+                    bit,
+                },
+                2 => Action::InvertBitInTag {
+                    tag,
+                    tag_name,
+                    address,
+                    bit,
+                },
+                _ => Action::Other {
+                    section: sec_name.to_owned(),
+                    index,
+                },
+            }
+        }
+        "FUNC_INCDECVAR" => {
+            let shape = parsed.body.len() == 24
+                && read_u32(parsed.body, 4) == Some(0x6000_0000)
+                && read_u32(parsed.body, 12) == Some(0)
+                && (read_u32(parsed.body, 8) == Some(5) || read_u32(parsed.body, 20) == Some(0));
+            let (tag, tag_name, address) =
+                resolve_loopbreaker_tag(container, &parsed.refs, tags, by_var);
+            match (shape, read_u32(parsed.body, 0), typed_i32(parsed.body)) {
+                (true, Some(0), Some(step)) => Action::IncreaseValue {
+                    tag,
+                    tag_name,
+                    address,
+                    step,
+                },
+                (true, Some(1), Some(step)) => Action::DecreaseValue {
+                    tag,
+                    tag_name,
+                    address,
+                    step,
+                },
+                _ => Action::Other {
+                    section: sec_name.to_owned(),
+                    index,
+                },
+            }
+        }
         "FUNC_ASSIGN" => {
             let (tag, tag_name, address) =
                 resolve_loopbreaker_tag(container, &parsed.refs, tags, by_var);
-            if let Some(value) = read_f64(parsed.body, 16) {
+            let value = match read_u32(parsed.body, 8) {
+                Some(3) => read_i32(parsed.body, 16).map(f64::from),
+                Some(5) => read_f64(parsed.body, 16),
+                _ => None,
+            };
+            if let Some(value) = value {
                 Action::SetTagValue {
                     tag,
                     tag_name,
@@ -610,6 +861,68 @@ fn resolve_func(
             index,
         },
     }
+}
+
+/// Map a widget reference's third field to the same event name the project
+/// uses for its item scripts. Unknown values stay unread.
+pub(crate) fn widget_event_name(field3: u32) -> Option<&'static str> {
+    match field3 {
+        0x8000_0000 => Some("OnClick"),
+        0x8019_0000 => Some("OnButtonDown"),
+        0x801a_0000 => Some("OnButtonUp"),
+        0x8039_0000 => Some("SelectField"),
+        0x801b_0000 => Some("Changed"),
+        0x8141_0000 => Some("OnFinishInput"),
+        _ => None,
+    }
+}
+
+/// Resolve one widget event's function reference through the same action
+/// resolver as keys, expanding a direct ADAPTDEMULTIPLE reference.
+pub(crate) fn resolve_widget_event(
+    container: &Container<'_>,
+    sec_id: u16,
+    index: u16,
+    tags: &[Tag],
+    by_var: &[Option<usize>],
+) -> Vec<Action> {
+    let name = container
+        .name_of(sec_id)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("0x{sec_id:02x}"));
+    if name == "ADAPTDEMULTIPLE" {
+        let Some(adapt_rec) = container.record("ADAPTDEMULTIPLE", usize::from(index)) else {
+            return vec![Action::Other {
+                section: "ADAPTDEMULTIPLE".into(),
+                index: usize::from(index),
+            }];
+        };
+        let Some(adapt) = parse_generic(adapt_rec, false) else {
+            return vec![Action::Other {
+                section: "ADAPTDEMULTIPLE".into(),
+                index: usize::from(index),
+            }];
+        };
+        return adapt
+            .refs
+            .iter()
+            .map(|&(sid, idx)| {
+                let child = container
+                    .name_of(sid)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("0x{sid:02x}"));
+                resolve_func(container, &child, usize::from(idx), tags, by_var, 1)
+            })
+            .collect();
+    }
+    vec![resolve_func(
+        container,
+        &name,
+        usize::from(index),
+        tags,
+        by_var,
+        0,
+    )]
 }
 
 fn parse_softkey(
@@ -753,6 +1066,23 @@ mod tests {
     use crate::address::{Address, Area, DataType, TagAddress, TagType};
     use crate::testfile::Builder;
 
+    #[test]
+    fn widget_event_codes_name_their_project_events() {
+        for (code, name) in [
+            (0x8000_0000, "OnClick"),
+            (0x8019_0000, "OnButtonDown"),
+            (0x801a_0000, "OnButtonUp"),
+            (0x8039_0000, "SelectField"),
+            (0x801b_0000, "Changed"),
+            (0x8141_0000, "OnFinishInput"),
+        ] {
+            assert_eq!(widget_event_name(code), Some(name));
+        }
+        for code in [0, 0x8000_0001, 0x8038_0000, 0x8141_0001] {
+            assert_eq!(widget_event_name(code), None);
+        }
+    }
+
     fn rec_with_refs(refs: &[(u16, u16)], body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&1u16.to_le_bytes());
@@ -803,8 +1133,12 @@ mod tests {
         // FUNC_BITWORD: op=1 (SetBit), op=0 (ResetBit)
         let mut bw_set = vec![0u8; 24];
         bw_set[0..4].copy_from_slice(&1u32.to_le_bytes());
+        bw_set[4..8].copy_from_slice(&0x6000_0000u32.to_le_bytes());
+        bw_set[8..12].copy_from_slice(&3u32.to_le_bytes());
         let mut bw_rst = vec![0u8; 24];
         bw_rst[0..4].copy_from_slice(&0u32.to_le_bytes());
+        bw_rst[4..8].copy_from_slice(&0x6000_0000u32.to_le_bytes());
+        bw_rst[8..12].copy_from_slice(&3u32.to_le_bytes());
         // FUNC_SETSYSVAR: ActivateScreen(21)
         let mut sv = vec![0u8; 32];
         sv[0..4].copy_from_slice(&2u32.to_le_bytes());
@@ -812,6 +1146,8 @@ mod tests {
         sv[16..20].copy_from_slice(&21u32.to_le_bytes());
         // FUNC_ASSIGN: SetValue(5.0)
         let mut fa = vec![0u8; 24];
+        fa[4..8].copy_from_slice(&0x6000_0000u32.to_le_bytes());
+        fa[8..12].copy_from_slice(&5u32.to_le_bytes());
         fa[16..24].copy_from_slice(&5.0f64.to_le_bytes());
         let sk_body = |entries: &[(u16, u16, u8, u8)]| {
             let mut body = (entries.len() as u32).to_le_bytes().to_vec();
@@ -1033,6 +1369,286 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn decodes_bit_bitword_and_counter_actions_with_their_numbers() {
+        let tag = |name: &str, data_type: DataType, bit: u16, width: u16| Tag {
+            index: 0,
+            name: name.into(),
+            address: TagAddress::Plc(Address {
+                area: Area::DataBlock(1),
+                byte: 0,
+                bit,
+                width_bits: width,
+                elements: 1,
+                sub_type: 0,
+            }),
+            data_type: TagType::Plc(data_type),
+            scaling: None,
+            cycle_ms: 500,
+            connection: Some(0),
+            datalink: None,
+            area_pointers: vec![],
+            auth_level: None,
+        };
+        let tags = vec![
+            tag("Start", DataType::Bool, 0, 1),
+            tag("Mode", DataType::Word, 0, 16),
+        ];
+        let by_var = vec![Some(0), Some(1)];
+        let bit_body = |op: u32| {
+            let mut body = vec![0u8; 8];
+            body[0..4].copy_from_slice(&op.to_le_bytes());
+            body[4..8].copy_from_slice(&0x4000_0000u32.to_le_bytes());
+            body
+        };
+        let bitword_body = |op: u32, bit: u32, type_tag: u32| {
+            let mut body = vec![0u8; 24];
+            body[0..4].copy_from_slice(&op.to_le_bytes());
+            body[4..8].copy_from_slice(&0x6000_0000u32.to_le_bytes());
+            body[8..12].copy_from_slice(&type_tag.to_le_bytes());
+            match type_tag {
+                3 => body[16..20].copy_from_slice(&bit.to_le_bytes()),
+                5 => body[16..24].copy_from_slice(&f64::from(bit).to_le_bytes()),
+                _ => body[16..20].copy_from_slice(&bit.to_le_bytes()),
+            }
+            body
+        };
+        let incdec_body = |op: u32, step: i32| {
+            let mut body = vec![0u8; 24];
+            body[0..4].copy_from_slice(&op.to_le_bytes());
+            body[4..8].copy_from_slice(&0x6000_0000u32.to_le_bytes());
+            body[8..12].copy_from_slice(&3u32.to_le_bytes());
+            body[16..20].copy_from_slice(&step.to_le_bytes());
+            body
+        };
+        let typed_incdec_body = |op: u32, step: i32, type_tag: u32| {
+            let mut body = incdec_body(op, step);
+            body[8..12].copy_from_slice(&type_tag.to_le_bytes());
+            if type_tag == 5 {
+                body[16..24].copy_from_slice(&f64::from(step).to_le_bytes());
+            }
+            body
+        };
+        let mut bad_bw_f64_integer = bitword_body(1, 3, 5);
+        bad_bw_f64_integer[16..24].copy_from_slice(&[3, 0, 0, 0, 0, 0, 0, 0]);
+        let mut bad_inc_f64_integer = typed_incdec_body(0, 2, 5);
+        bad_inc_f64_integer[16..24].copy_from_slice(&[2, 0, 0, 0, 0, 0, 0, 0]);
+        let mut bad_bit = bit_body(1);
+        bad_bit[4..8].copy_from_slice(&0x3000_0000u32.to_le_bytes());
+        let mut bad_bit_len = bit_body(1);
+        bad_bit_len.push(0);
+        let mut bad_bw_type = bitword_body(1, 3, 3);
+        bad_bw_type[8..12].copy_from_slice(&9u32.to_le_bytes());
+        let mut bad_bw_field = bitword_body(1, 3, 3);
+        bad_bw_field[20..24].copy_from_slice(&1u32.to_le_bytes());
+        let mut bad_bw_len = bitword_body(1, 3, 3);
+        bad_bw_len.push(0);
+        let mut bad_inc_type = incdec_body(0, 2);
+        bad_inc_type[8..12].copy_from_slice(&9u32.to_le_bytes());
+        let mut bad_inc_len = incdec_body(0, 2);
+        bad_inc_len.push(0);
+        let mut bad_inc_field = incdec_body(0, 2);
+        bad_inc_field[20..24].copy_from_slice(&1u32.to_le_bytes());
+        let data = Builder::new()
+            .device("OP277")
+            .section("VAR", 0x01, vec![vec![]])
+            .section(
+                "ADAPTLOOPBREAKE",
+                0x27,
+                vec![
+                    rec_with_refs(&[(0x01, 0)], &[]),
+                    rec_with_refs(&[(0x01, 1)], &[]),
+                ],
+            )
+            .section(
+                "FUNC_BIT",
+                0x69,
+                vec![
+                    rec_with_refs(&[(0x27, 0)], &bit_body(0)),
+                    rec_with_refs(&[(0x27, 0)], &bit_body(1)),
+                    rec_with_refs(&[(0x27, 0)], &bit_body(2)),
+                    rec_with_refs(&[(0x27, 0)], &bit_body(3)),
+                    rec_with_refs(&[(0x27, 0)], &bad_bit),
+                    rec_with_refs(&[(0x27, 0)], &bad_bit_len),
+                ],
+            )
+            .section(
+                "FUNC_BITWORD",
+                0x6a,
+                vec![
+                    rec_with_refs(&[(0x27, 1)], &bitword_body(0, 5, 3)),
+                    rec_with_refs(&[(0x27, 1)], &bitword_body(1, 3, 3)),
+                    rec_with_refs(&[(0x27, 1)], &bitword_body(2, 3, 5)),
+                    rec_with_refs(&[(0x27, 0)], &bitword_body(1, 0, 3)),
+                    rec_with_refs(&[(0x27, 0)], &bitword_body(0, 0, 5)),
+                    rec_with_refs(&[(0x27, 0)], &bitword_body(2, 0, 3)),
+                    rec_with_refs(&[(0x27, 1)], &bitword_body(1, 0, 3)),
+                    rec_with_refs(&[(0x27, 1)], &bitword_body(3, 3, 3)),
+                    rec_with_refs(&[(0x27, 1)], &bad_bw_type),
+                    rec_with_refs(&[(0x27, 1)], &bad_bw_field),
+                    rec_with_refs(&[(0x27, 1)], &bad_bw_len),
+                    rec_with_refs(&[(0x27, 1)], &bitword_body(1, 3, 5)),
+                    rec_with_refs(&[(0x27, 1)], &bad_bw_f64_integer),
+                ],
+            )
+            .section(
+                "FUNC_INCDECVAR",
+                0x6c,
+                vec![
+                    rec_with_refs(&[(0x27, 1)], &incdec_body(0, 2)),
+                    rec_with_refs(&[(0x27, 1)], &incdec_body(1, 3)),
+                    rec_with_refs(&[(0x27, 1)], &incdec_body(2, 2)),
+                    rec_with_refs(&[(0x27, 1)], &incdec_body(0, -1)),
+                    rec_with_refs(&[(0x27, 1)], &bad_inc_type),
+                    rec_with_refs(&[(0x27, 1)], &bad_inc_len),
+                    rec_with_refs(&[(0x27, 1)], &bad_inc_field),
+                    rec_with_refs(&[(0x27, 1)], &typed_incdec_body(0, 2, 5)),
+                    rec_with_refs(&[(0x27, 1)], &bad_inc_f64_integer),
+                ],
+            )
+            .build();
+        let container = Container::parse(&data).unwrap();
+        let resolve =
+            |name: &str, index: usize| resolve_func(&container, name, index, &tags, &by_var, 0);
+        assert_eq!(
+            resolve("FUNC_BIT", 0).summary(),
+            format!("ResetBit(Start ({}))", tags[0].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BIT", 1).summary(),
+            format!("SetBit(Start ({}))", tags[0].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BIT", 2).summary(),
+            format!("InvertBit(Start ({}))", tags[0].address)
+        );
+        for index in 3..=5 {
+            assert_eq!(
+                resolve("FUNC_BIT", index),
+                Action::Other {
+                    section: "FUNC_BIT".into(),
+                    index,
+                }
+            );
+        }
+        assert_eq!(
+            resolve("FUNC_BITWORD", 0).summary(),
+            format!("ResetBitInTag(Mode ({}), 5)", tags[1].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BITWORD", 1).summary(),
+            format!("SetBitInTag(Mode ({}), 3)", tags[1].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BITWORD", 2).summary(),
+            format!("InvertBitInTag(Mode ({}), 3)", tags[1].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BITWORD", 3).summary(),
+            format!("SetBit(Start ({}))", tags[0].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BITWORD", 4).summary(),
+            format!("ResetBit(Start ({}))", tags[0].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BITWORD", 5).summary(),
+            format!("InvertBit(Start ({}))", tags[0].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BITWORD", 6).summary(),
+            format!("SetBitInTag(Mode ({}), 0)", tags[1].address)
+        );
+        assert_eq!(
+            resolve("FUNC_BITWORD", 11).summary(),
+            format!("SetBitInTag(Mode ({}), 3)", tags[1].address)
+        );
+        for index in (7..=10).chain(12..=12) {
+            assert_eq!(
+                resolve("FUNC_BITWORD", index),
+                Action::Other {
+                    section: "FUNC_BITWORD".into(),
+                    index,
+                }
+            );
+        }
+        assert_eq!(
+            resolve("FUNC_INCDECVAR", 0).summary(),
+            format!("IncreaseValue(Mode ({}), 2)", tags[1].address)
+        );
+        assert_eq!(
+            resolve("FUNC_INCDECVAR", 1).summary(),
+            format!("DecreaseValue(Mode ({}), 3)", tags[1].address)
+        );
+        assert_eq!(
+            resolve("FUNC_INCDECVAR", 2),
+            Action::Other {
+                section: "FUNC_INCDECVAR".into(),
+                index: 2,
+            }
+        );
+        assert_eq!(
+            resolve("FUNC_INCDECVAR", 3).summary(),
+            format!("IncreaseValue(Mode ({}), -1)", tags[1].address)
+        );
+        assert_eq!(
+            resolve("FUNC_INCDECVAR", 7).summary(),
+            format!("IncreaseValue(Mode ({}), 2)", tags[1].address)
+        );
+        for index in [4, 5, 6, 8] {
+            assert_eq!(
+                resolve("FUNC_INCDECVAR", index),
+                Action::Other {
+                    section: "FUNC_INCDECVAR".into(),
+                    index,
+                }
+            );
+        }
+        let mut assign = vec![0u8; 24];
+        assign[4..8].copy_from_slice(&0x6000_0000u32.to_le_bytes());
+        assign[8..12].copy_from_slice(&3u32.to_le_bytes());
+        assign[16..20].copy_from_slice(&(-7i32).to_le_bytes());
+        let mut assign_f64 = assign.clone();
+        assign_f64[8..12].copy_from_slice(&5u32.to_le_bytes());
+        assign_f64[16..24].copy_from_slice(&2.5f64.to_le_bytes());
+        let mut assign_bad = assign.clone();
+        assign_bad[8..12].copy_from_slice(&9u32.to_le_bytes());
+        let assign_data = Builder::new()
+            .device("OP277")
+            .section("VAR", 0x01, vec![vec![]])
+            .section(
+                "ADAPTLOOPBREAKE",
+                0x27,
+                vec![rec_with_refs(&[(0x01, 1)], &[])],
+            )
+            .section(
+                "FUNC_ASSIGN",
+                0x0e,
+                vec![
+                    rec_with_refs(&[(0x27, 0)], &assign),
+                    rec_with_refs(&[(0x27, 0)], &assign_f64),
+                    rec_with_refs(&[(0x27, 0)], &assign_bad),
+                ],
+            )
+            .build();
+        let assign_container = Container::parse(&assign_data).unwrap();
+        assert_eq!(
+            resolve_func(&assign_container, "FUNC_ASSIGN", 0, &tags, &by_var, 0).summary(),
+            format!("SetValue(Mode ({}), -7)", tags[1].address)
+        );
+        match resolve_func(&assign_container, "FUNC_ASSIGN", 1, &tags, &by_var, 0) {
+            Action::SetTagValue { value, .. } => assert_eq!(value, 2.5),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(
+            resolve_func(&assign_container, "FUNC_ASSIGN", 2, &tags, &by_var, 0),
+            Action::Other {
+                section: "FUNC_ASSIGN".into(),
+                index: 2,
+            }
+        );
     }
 
     #[test]

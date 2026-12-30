@@ -154,7 +154,8 @@ no step for this.
     rectangles and layers. Text fields and idle buttons show localized captions, numeric and
     symbolic fields show tag bindings. Check `limits` for constant low and high bounds by tag.
     Review `screen_issues`, `limit_issues` and individual bound reasons before relying on
-    missing values. Button events, screen lifecycle events and recipes remain unread. Siemens
+    missing values. Events of buttons and fields and animations stand at their widget; screen
+    lifecycle events and recipes remain unread. Siemens
     system message texts and analog/controller alarms are counted or named as not read, and
     user administration is never read. `hmi show` prints a kept panel or project database (a
     `.sclb` with `--panel NAME`, showing a kept `.hmi` exactly as the file itself), a `.fwx`
@@ -184,6 +185,9 @@ no step for this.
     - Events pair global and per-screen key/widget bindings by key and trigger in order, naming
       screens and tags (no internal indexes); decoded actions include `SetLanguage`,
       `ActivatePreviousScreen` and `SetDeviceMode`. Recipes are compared between two panels.
+    - Animations of paired widgets compare by kind and tag, then by their details: colours,
+      ranges and flashing, visibility and enable state, vertical movement. Details that cannot
+      be read exactly are counted under `not compared` with their reason.
     - Everything left out is listed under `not compared` / `not compared yet` (unread widget
       kinds appear once when equal on two `.hmi` projects, or labelled `in A`/`in B` when
       different); JSON carries stable `sections` keys. Counts come first, rows cut to 20 unless

@@ -494,6 +494,12 @@ pub fn write_dump(pdata: &Pdata, source: &Path, out_dir: &Path) -> Result<(), Fa
                 .unwrap_or_else(|| "-".into());
             let cap = w.caption.replace('\n', " ");
             let extras = other_captions(w);
+            let wrappers = wrapper_text(w);
+            let wrapper_note = if wrappers.is_empty() {
+                String::new()
+            } else {
+                format!("wrapper={wrappers:?}")
+            };
             match &w.tag {
                 Some(t) => {
                     let lbl = nearby_label(&s.widgets, w).unwrap_or_default();
@@ -505,7 +511,7 @@ pub fn write_dump(pdata: &Pdata, source: &Path, out_dir: &Path) -> Result<(), Fa
                     let images = widget_image_list(pdata, t)
                         .map(|list| format!("images={}", image_list_text(pdata, list)))
                         .unwrap_or_default();
-                    let note = [label, extras, images]
+                    let note = [label, extras, images, wrapper_note]
                         .into_iter()
                         .filter(|part| !part.is_empty())
                         .collect::<Vec<_>>()
@@ -516,8 +522,17 @@ pub fn write_dump(pdata: &Pdata, source: &Path, out_dir: &Path) -> Result<(), Fa
                         w.kind, t.name, t.address, t.data_type,
                     );
                 }
-                None if !cap.is_empty() => {
-                    let _ = writeln!(scr_md, "- `{}` {rect} {cap:?}{extras}", w.kind);
+                None if !cap.is_empty() || !wrappers.is_empty() => {
+                    let extra = if wrapper_note.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {wrapper_note}")
+                    };
+                    if cap.is_empty() {
+                        let _ = writeln!(scr_md, "- `{}` {rect}{extra}", w.kind);
+                    } else {
+                        let _ = writeln!(scr_md, "- `{}` {rect} {cap:?}{extras}{extra}", w.kind);
+                    }
                 }
                 None => {}
             }
@@ -889,6 +904,15 @@ fn write_bindings(
     }
 }
 
+fn wrapper_text(widget: &sclbench_hmi::Widget) -> String {
+    widget
+        .wraps
+        .iter()
+        .map(|wrap| wrap.label())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 fn render_screen_svg(screen: &Screen) -> String {
     let sw = u32::from(screen.width.max(320));
     let sh = u32::from(screen.height.max(240));
@@ -914,14 +938,24 @@ fn render_screen_svg(screen: &Screen) -> String {
             String::new()
         };
         for (vi, w) in group.iter().enumerate() {
+            let wraps = wrapper_text(w);
+            let wrap_suffix = if wraps.is_empty() {
+                String::new()
+            } else {
+                format!(" [{wraps}]")
+            };
             let desc = match &w.tag {
-                Some(t) => format!("{} [{}] ({})", t.name, t.address, t.data_type),
+                Some(t) => format!("{} [{}] ({}){wrap_suffix}", t.name, t.address, t.data_type),
                 None => {
                     let cap = w.caption.replace('\n', " ");
-                    if cap.is_empty() {
+                    if cap.is_empty() && wraps.is_empty() {
                         continue;
                     }
-                    format!("\"{cap}\"")
+                    if cap.is_empty() {
+                        wraps.to_string()
+                    } else {
+                        format!("\"{cap}\"{wrap_suffix}")
+                    }
                 }
             };
             let prefix = if group.len() > 1 {
@@ -971,11 +1005,19 @@ fn render_screen_svg(screen: &Screen) -> String {
         let stroke = if has_tag { "black" } else { "#888" };
         let title = group
             .iter()
-            .filter_map(|w| match &w.tag {
-                Some(t) => Some(format!("{} [{}]", t.name, t.address)),
-                None => {
-                    let c = w.caption.replace('\n', " ");
-                    (!c.is_empty()).then_some(c)
+            .filter_map(|w| {
+                let wraps = wrapper_text(w);
+                let wrap_suffix = if wraps.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{wraps}]")
+                };
+                match &w.tag {
+                    Some(t) => Some(format!("{} [{}]{wrap_suffix}", t.name, t.address)),
+                    None => {
+                        let c = w.caption.replace('\n', " ");
+                        (!c.is_empty() || !wraps.is_empty()).then_some(format!("{c}{wrap_suffix}"))
+                    }
                 }
             })
             .collect::<Vec<_>>()
@@ -1281,6 +1323,9 @@ mod tests {
                     via: BindingVia::Symbol,
                     symb_index: Some(7),
                 }),
+                events: Vec::new(),
+                events_not_read: Vec::new(),
+                wraps: Vec::new(),
             }],
         });
         data.dynamic_links.push(DynamicLink {
@@ -1313,5 +1358,48 @@ mod tests {
         );
         assert!(xref.contains("dynamic link 2"), "{xref}");
         assert!(xref.contains("params [1, 2, 3]"), "{xref}");
+    }
+
+    #[test]
+    fn dump_names_the_wrapper_on_a_widget_with_no_tag_or_caption() {
+        let mut data = empty_pdata();
+        data.screens.push(sclbench_hmi::Screen {
+            index: 0,
+            name: "Anim".into(),
+            width: 320,
+            height: 240,
+            widgets: vec![sclbench_hmi::Widget {
+                record_index: 4,
+                kind: sclbench_hmi::WidgetKind::ViewButtons,
+                rect: Some(sclbench_hmi::Rect {
+                    x1: 10,
+                    y1: 10,
+                    x2: 90,
+                    y2: 30,
+                }),
+                caption: String::new(),
+                captions: Vec::new(),
+                tag: None,
+                events: Vec::new(),
+                events_not_read: Vec::new(),
+                wraps: vec![sclbench_hmi::WidgetWrap {
+                    kind: sclbench_hmi::WidgetWrapKind::Movement,
+                    tag: Some("Level_SP".into()),
+                    tag_index: None,
+                    appearance: None,
+                    detail: None,
+                }],
+            }],
+        });
+        let dir =
+            std::env::temp_dir().join(format!("sclbench-hmi-dump-wrappers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(write_dump(&data, Path::new("panel.fwx"), &dir).is_ok());
+        let screens = fs::read_to_string(dir.join("screens.md")).unwrap();
+        let svg =
+            fs::read_to_string(dir.join("screens_svg").join("scr_00_Anim.svg")).unwrap_or_default();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(screens.contains("moves by Level_SP"), "{screens}");
+        assert!(svg.contains("moves by Level_SP"), "{svg}");
     }
 }

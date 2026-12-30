@@ -926,7 +926,9 @@ pub use limits::Limits;
 mod events;
 mod properties;
 mod screens;
-pub use events::{GlobalKeyEvents, KeyEvent, ProjectEvents, ScreenKeyEvents};
+pub use events::{
+    GlobalKeyEvents, ItemEvent, ItemScriptNotRead, KeyEvent, ProjectEvents, ScreenKeyEvents,
+};
 pub use properties::Size;
 pub use screens::{Screen, ScreenKind, Widget, WidgetKind};
 

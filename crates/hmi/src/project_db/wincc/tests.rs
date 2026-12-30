@@ -1123,6 +1123,61 @@ fn bindings_ignore_non_field_items_but_flag_duplicate_process_value() {
 }
 
 #[test]
+fn field_tag_is_unknown_when_the_binding_table_or_the_binding_is_unread() {
+    use crate::mdf::testdb::{Col, TestVal::*};
+    let dynamic = || {
+        UserTable::new(
+            "HmiDynamicTable",
+            962,
+            5062,
+            862,
+            vec![
+                Col::fixed("Id", 36, 16, 4, 1),
+                Col::fixed("DynamicType", 56, 4, 20, 2),
+                Col {
+                    xtype: 165,
+                    ..Col::var("ByteBlob", 1, 3)
+                },
+            ],
+        )
+    };
+    let data = parse(&build(&layout_tables(), 782)).unwrap();
+    let fields = &data.screens[4].widgets;
+    assert_eq!(fields.len(), 2);
+    assert!(fields.iter().all(|w| !w.tag_known && w.tag_index.is_none()));
+    assert_eq!(
+        data.screen_issues["field without a resolved ProcessValue tag"],
+        2
+    );
+
+    let mut tables = layout_tables();
+    tables.push(dynamic().with_rows(Vec::new()));
+    let data = parse(&build(&tables, 782)).unwrap();
+    let fields = &data.screens[4].widgets;
+    assert!(fields.iter().all(|w| w.tag_known && w.tag_index.is_none()));
+    assert_eq!(
+        data.screen_issues["field without a resolved ProcessValue tag"],
+        2
+    );
+
+    let mut tables = layout_tables();
+    tables[2].rows.push(vec![
+        Guid(id(65)),
+        Text("BadBinding".into()),
+        Bool(false),
+        Bool(false),
+        Bool(false),
+        Guid(id(40)),
+        Int(2),
+    ]);
+    tables.push(dynamic().with_rows(vec![vec![Guid(id(65)), Int(4), Bytes(vec![0xff])]]));
+    let data = parse(&build(&tables, 782)).unwrap();
+    let fields = &data.screens[4].widgets;
+    assert!(!fields[0].tag_known && fields[0].tag_index.is_none());
+    assert!(fields[1].tag_known && fields[1].tag_index.is_none());
+}
+
+#[test]
 fn full_text_resolution_requires_matching_culture_and_reports_cut_text() {
     use crate::mdf::testdb::{Col, TestVal::*};
     fn encode_varint(mut n: usize, out: &mut Vec<u8>) {

@@ -1,6 +1,10 @@
 //! Project layout uses device-local screen numbers. Ownership is by GUID,
 //! including when two objects have identical names or rectangles.
 use super::*;
+use crate::{
+    AnimationDetail, Appearance, AppearanceDetail, AppearanceKind, AppearanceRow, EnableDetail,
+    MovementDetail, Visibility, VisibilityDetail, WidgetWrap, WidgetWrapKind,
+};
 use std::collections::{BTreeMap, HashSet};
 
 type Id = [u8; 16];
@@ -37,7 +41,9 @@ pub enum WidgetKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Widget {
     pub captions: Vec<LocalizedText>,
+    pub animations: Vec<crate::WidgetWrap>,
     pub tag_index: Option<usize>,
+    pub tag_known: bool,
     pub group: Option<String>,
     pub kind: WidgetKind,
     pub name: String,
@@ -151,7 +157,9 @@ fn widget(table: &Table, row: &Row, basic: &BasicRow) -> Result<Widget, String> 
     }
     Ok(Widget {
         captions: Vec::new(),
+        animations: Vec::new(),
         tag_index: None,
+        tag_known: true,
         group: None,
         kind,
         name: basic.name.clone(),
@@ -192,6 +200,14 @@ fn objects<'a>(
     rows
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FieldBinding {
+    Known(Option<usize>),
+    Unknown,
+}
+
+const DYNAMIC: &str = "HmiDynamicTable";
+
 fn bindings(
     db: &mdf::Database<'_>,
     basics: &Basics,
@@ -199,16 +215,15 @@ fn bindings(
     field_ids: &HashSet<Id>,
     warnings: &mut Vec<Warning>,
     issues: &mut Issues,
-) -> HashMap<Id, Option<usize>> {
-    const DYNAMIC: &str = "HmiDynamicTable";
+) -> (HashMap<Id, FieldBinding>, bool) {
     let mut result = HashMap::new();
     let Some(t) = load(db, DYNAMIC, warnings, issues) else {
-        return result;
+        return (result, false);
     };
     if !columns(&t, &["Id", "DynamicType", "ByteBlob"], issues) {
-        return result;
+        return (result, false);
     }
-    let blobs = properties::Blobs::new(db, DYNAMIC);
+    let blobs = properties::Blobs::new(db, DYNAMIC_ANIMATION_TABLE);
     for (_, r, basic) in objects(&t, basics, issues) {
         if value(&t, r, "DynamicType").and_then(Value::as_i64) != Some(4) {
             continue;
@@ -225,21 +240,25 @@ fn bindings(
                 if !p.is_process_value() {
                     continue;
                 }
-                p.process_tag()
-                    .and_then(|id| tags.get(&id))
-                    .map(|t| t.index)
+                match p.process_tag() {
+                    Some(id) => match tags.get(&id) {
+                        Some(tag) => FieldBinding::Known(Some(tag.index)),
+                        None => FieldBinding::Unknown,
+                    },
+                    None => FieldBinding::Known(None),
+                }
             }
             Err(e) => {
                 issue(issues, format!("tag binding: {e}"));
-                None
+                FieldBinding::Unknown
             }
         };
         if result.insert(parent, tag).is_some() {
-            result.insert(parent, None);
+            result.insert(parent, FieldBinding::Unknown);
             issue(issues, "multiple tag bindings on one item");
         }
     }
-    result
+    (result, true)
 }
 
 fn caption(
@@ -390,7 +409,8 @@ pub(super) fn read(
             .map(|(id, _, _)| *id)
             .collect();
         let blobs = properties::Blobs::new(db, ITEMS);
-        let bindings = bindings(db, basics, tags, &field_ids, warnings, issues);
+        let (bindings, bindings_known) = bindings(db, basics, tags, &field_ids, warnings, issues);
+        let mut animations = read_animations(db, basics, tags, warnings, issues);
         for (id, row, basic) in rows {
             if group_owners.contains_key(&id) {
                 continue;
@@ -418,6 +438,7 @@ pub(super) fn read(
             match widget(&items, row, basic) {
                 Ok(mut w) => {
                     w.group = group_name;
+                    w.animations = animations.remove(&id).unwrap_or_default();
                     match w.kind {
                         WidgetKind::TextField | WidgetKind::Button => caption(
                             &mut w,
@@ -427,7 +448,15 @@ pub(super) fn read(
                             issues,
                         ),
                         WidgetKind::IOField | WidgetKind::SymbolicIOField => {
-                            w.tag_index = bindings.get(&id).copied().flatten();
+                            let binding = bindings
+                                .get(&id)
+                                .copied()
+                                .unwrap_or(FieldBinding::Known(None));
+                            w.tag_index = match binding {
+                                FieldBinding::Known(index) => index,
+                                FieldBinding::Unknown => None,
+                            };
+                            w.tag_known = bindings_known && binding != FieldBinding::Unknown;
                             if w.tag_index.is_none() {
                                 issue(issues, "field without a resolved ProcessValue tag")
                             }
@@ -441,4 +470,236 @@ pub(super) fn read(
     }
     result.sort_by_key(|s| (s.device, s.number));
     result
+}
+
+// Project animations (`HmiDynamicTable.DynamicType = 1`): their kind, tag,
+// enabled state, and the type and rows of appearance animations.
+const DYNAMIC_ANIMATION_TABLE: &str = "HmiDynamicTable";
+
+fn read_animations(
+    db: &mdf::Database<'_>,
+    basics: &Basics,
+    tags: &HashMap<Id, TagLink>,
+    warnings: &mut Vec<Warning>,
+    issues: &mut Issues,
+) -> HashMap<Id, Vec<WidgetWrap>> {
+    let mut result: HashMap<Id, Vec<WidgetWrap>> = HashMap::new();
+    let Some(table) = load(db, DYNAMIC_ANIMATION_TABLE, warnings, issues) else {
+        return result;
+    };
+    if !columns(&table, &["Id", "DynamicType", "ByteBlob"], issues) {
+        return result;
+    }
+    let blobs = properties::Blobs::new(db, DYNAMIC_ANIMATION_TABLE);
+    for (_, row, basic) in objects(&table, basics, issues) {
+        if value(&table, row, "DynamicType").and_then(Value::as_i64) != Some(1) {
+            continue;
+        }
+        let Some(parent) = basic.parent else {
+            issue(issues, "missing animation parent");
+            continue;
+        };
+        let props = match blobs.read(value(&table, row, "ByteBlob")) {
+            Ok(props) => props,
+            Err(reason) => {
+                issue(issues, format!("animation: {reason}"));
+                continue;
+            }
+        };
+        if !props.enabled() {
+            // A switched-off animation is not there on the panel either.
+            continue;
+        }
+        let full = props.subtype.as_deref().unwrap_or("");
+        let name = full.rsplit('.').next().unwrap_or(full);
+        let (tag, tag_index) = match props.trigger {
+            Some(id) => match tags.get(&id) {
+                Some(link) => (Some(link.name.clone()), Some(link.index)),
+                None => (None, None),
+            },
+            None => (None, None),
+        };
+        let (kind, detail) = match name {
+            "Appearance" => (WidgetWrapKind::Appearance, None),
+            "Visibility" => {
+                let detail = project_visibility(&props);
+                let visible = match &detail {
+                    VisibilityDetail::Known(visibility) => Some(visibility.visible),
+                    _ => match &props.visibility_state {
+                        Some(Ok(0)) => Some(false),
+                        Some(Ok(1)) => Some(true),
+                        _ => None,
+                    },
+                };
+                (
+                    WidgetWrapKind::Visibility { visible },
+                    Some(AnimationDetail::Visibility(detail)),
+                )
+            }
+            "ControlEnable" => (
+                WidgetWrapKind::Enable,
+                Some(AnimationDetail::Enable(project_enable(&props))),
+            ),
+            "MovementVertical" | "MovementHorizontal" | "MovementDiagonal" | "DirectMovementX"
+            | "DirectMovementY" => {
+                let detail = project_movement(&props, name);
+                (
+                    WidgetWrapKind::Movement,
+                    Some(AnimationDetail::Movement(detail)),
+                )
+            }
+            other => (
+                WidgetWrapKind::Unknown(if other.is_empty() {
+                    "?".into()
+                } else {
+                    other.to_owned()
+                }),
+                None,
+            ),
+        };
+        let appearance = if matches!(kind, WidgetWrapKind::Appearance) {
+            Some(project_appearance(&props))
+        } else {
+            None
+        };
+        result.entry(parent).or_default().push(WidgetWrap {
+            kind,
+            tag,
+            tag_index,
+            appearance,
+            detail,
+        });
+    }
+    result
+}
+
+fn project_appearance(props: &properties::Properties) -> AppearanceDetail {
+    let kind = match props.appearance_type.as_deref() {
+        Some("Integer") => AppearanceKind::Integer,
+        Some("Bit") => AppearanceKind::Bit,
+        Some("Binary") => AppearanceKind::Binary,
+        Some(other) => return AppearanceDetail::Unread(format!("appearance type {other}")),
+        None => return AppearanceDetail::Unread("appearance type missing".into()),
+    };
+    if kind == AppearanceKind::Bit && props.appearance_bit_position != Some(0) {
+        let reason = match props.appearance_bit_position {
+            Some(position) => format!("bit position {position}"),
+            None => "bit position missing".into(),
+        };
+        return AppearanceDetail::Unread(reason);
+    }
+    let descriptions = match &props.appearance_descriptions {
+        Some(Ok(rows)) => rows,
+        Some(Err(reason)) => {
+            return AppearanceDetail::Unread(format!("appearance description: {reason}"));
+        }
+        None => return AppearanceDetail::Unread("appearance rows missing".into()),
+    };
+    let mut rows = Vec::with_capacity(descriptions.len());
+    for description in descriptions {
+        let flashing = match description.flashing {
+            0 => false,
+            2 => true,
+            other => return AppearanceDetail::Unread(format!("appearance flashing {other}")),
+        };
+        rows.push(AppearanceRow {
+            from: i64::from(description.range_from),
+            to: i64::from(description.range_to),
+            foreground: description.foreground,
+            background: description.background,
+            flashing,
+        });
+    }
+    AppearanceDetail::Known(Appearance { kind, rows })
+}
+
+fn project_value(
+    value: &Option<std::result::Result<i64, String>>,
+    what: &str,
+) -> Result<i64, String> {
+    match value {
+        Some(Ok(value)) => Ok(*value),
+        Some(Err(reason)) => Err(format!("{what}: {reason}")),
+        None => Err(format!("{what} missing")),
+    }
+}
+
+fn project_range(
+    props: &properties::Properties,
+    what: &str,
+    require_integer_type: bool,
+) -> Result<(i64, i64), String> {
+    if require_integer_type {
+        match props.detail_data_type.as_deref() {
+            Some("Integer") => {}
+            Some(other) => return Err(format!("{what} data type {other}")),
+            None => return Err(format!("{what} data type missing")),
+        }
+    }
+    let from = project_value(&props.start_value, &format!("{what} start"))?;
+    let to = project_value(&props.end_value, &format!("{what} end"))?;
+    Ok((from, to))
+}
+
+fn project_visibility(props: &properties::Properties) -> VisibilityDetail {
+    let visible = match &props.visibility_state {
+        Some(Ok(0)) => false,
+        Some(Ok(1)) => true,
+        Some(Ok(other)) => return VisibilityDetail::Unread(format!("visibility state {other}")),
+        Some(Err(reason)) => {
+            return VisibilityDetail::Unread(format!("visibility state: {reason}"));
+        }
+        None => return VisibilityDetail::Unread("visibility state missing".into()),
+    };
+    let (from, to) = match project_range(props, "visibility", true) {
+        Ok(range) => range,
+        Err(reason) => return VisibilityDetail::Unread(reason),
+    };
+    VisibilityDetail::Known(Visibility { visible, from, to })
+}
+
+fn project_enable(props: &properties::Properties) -> EnableDetail {
+    let enabled = match &props.control_enable_state {
+        Some(Ok(0)) => false,
+        Some(Ok(1)) => true,
+        Some(Ok(other)) => return EnableDetail::Unread(format!("enable state {other}")),
+        Some(Err(reason)) => {
+            return EnableDetail::Unread(format!("enable state: {reason}"));
+        }
+        None => return EnableDetail::Unread("enable state missing".into()),
+    };
+    let (from, to) = match project_range(props, "enable", true) {
+        Ok(range) => range,
+        Err(reason) => return EnableDetail::Unread(reason),
+    };
+    EnableDetail::Known { enabled, from, to }
+}
+
+fn project_movement(props: &properties::Properties, name: &str) -> MovementDetail {
+    if name != "MovementVertical" {
+        return MovementDetail::Unproven(format!("movement kind {name} not proven"));
+    }
+    match &props.movement_type {
+        Some(Ok(2)) => {}
+        Some(Ok(other)) => {
+            return MovementDetail::Unproven(format!("movement kind {other} not proven"));
+        }
+        Some(Err(reason)) => {
+            return MovementDetail::Unread(format!("movement type: {reason}"));
+        }
+        None => return MovementDetail::Unread("movement type missing".into()),
+    }
+    let (from, to) = match project_range(props, "movement", false) {
+        Ok(range) => range,
+        Err(reason) => return MovementDetail::Unread(reason),
+    };
+    let dx = match project_value(&props.x_position_difference, "movement dx") {
+        Ok(value) => value,
+        Err(reason) => return MovementDetail::Unread(reason),
+    };
+    let dy = match project_value(&props.y_position_difference, "movement dy") {
+        Ok(value) => value,
+        Err(reason) => return MovementDetail::Unread(reason),
+    };
+    MovementDetail::Known { from, to, dx, dy }
 }

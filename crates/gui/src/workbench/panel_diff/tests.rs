@@ -120,6 +120,7 @@ fn base_report() -> Report {
             differ_rows: Vec::new(),
             pairs: Vec::new(),
             widgets_paired_in_order: 0,
+            widget_pairs: Vec::new(),
         }),
         events: Some(EventDiff {
             in_both: 0,
@@ -316,6 +317,33 @@ fn verdict_never_says_equal_while_something_was_not_compared() {
 
     let equal = checked_view(&base_report());
     assert_eq!(equal.verdict.kind, VerdictKind::Equal);
+}
+
+#[test]
+fn no_button_events_is_not_shown_in_the_window() {
+    let mut report = project_panel_report();
+    let row = &mut report.not_compared[0];
+    row.what = row.what.replace(", button events", "");
+    row.sections.retain(|key| *key != "button_events");
+    let view = checked_view(&report);
+    let events = section(&view, SectionId::Events);
+    assert!(
+        !events
+            .note
+            .as_deref()
+            .unwrap_or("")
+            .contains("button events"),
+        "{:?}",
+        events.note
+    );
+    assert!(
+        view.verdict
+            .not_compared
+            .iter()
+            .all(|line| !line.contains("button events")),
+        "{:?}",
+        view.verdict.not_compared
+    );
 }
 
 #[test]
@@ -623,6 +651,7 @@ fn screens_limits_and_recipes_come_from_structured_report_rows() {
         }],
         pairs: Vec::new(),
         widgets_paired_in_order: 0,
+        widget_pairs: Vec::new(),
     });
     report.limits = Some(LimitDiff {
         in_both: 0,
@@ -763,14 +792,17 @@ fn errors_name_the_slot_and_rows_navigate_by_diff() {
     state.select_section(SectionId::Tags);
     assert!(state.next_diff(true));
     let first = state.selected;
-    assert!(state.next_diff(true));
-    assert_ne!(first, state.selected);
-    assert!(
+    assert_eq!(
         state
             .active_section()
-            .and_then(|section| section.rows.get(state.selected))
-            .is_some()
+            .and_then(|section| section.rows.get(first))
+            .map(|row| row.title.as_str()),
+        Some("Start")
     );
+    assert!(!state.next_diff(true));
+    assert_eq!(first, state.selected);
+    assert!(state.next_diff(false));
+    assert_eq!(state.selected, 0);
     state.move_row(-10);
     assert_eq!(state.selected, 0);
 }
@@ -1401,6 +1433,7 @@ fn one_row_and_missing_list_fields_are_not_plural_or_highlighted() {
         differ_rows: Vec::new(),
         pairs: Vec::new(),
         widgets_paired_in_order: 0,
+        widget_pairs: Vec::new(),
     });
     report.differs = true;
     let view = checked_view(&report);
@@ -1605,4 +1638,229 @@ fn filter_matches_umlauts_and_cyrillic_in_any_case() {
 
     state.set_filter("\u{043f}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}");
     assert_eq!(state.visible_row_count(), 1);
+}
+
+#[test]
+fn window_shows_wrapper_label_and_wrapper_not_compared_note() {
+    let mut report = base_report();
+    report.screens = Some(ScreenDiff {
+        in_both: 1,
+        only_a: 0,
+        only_b: 0,
+        differs: 1,
+        only_a_rows: Vec::new(),
+        only_b_rows: Vec::new(),
+        differ_rows: vec![ScreenFieldDiff {
+            number: Some(1),
+            name: "Anim".into(),
+            fields: vec![FieldPair {
+                name: "widget VIEW_BUTTONS".into(),
+                a: "VIEW_BUTTONS A04".into(),
+                b: "VIEW_BUTTONS A04 | wrapper visible by Pump_On".into(),
+            }],
+        }],
+        pairs: Vec::new(),
+        widgets_paired_in_order: 0,
+        widget_pairs: Vec::new(),
+    });
+    report.not_compared.push(NotCompared {
+        what: "widget wrappers not compared (2 in B): movement 1, visibility 1".into(),
+        only_in: Some("B"),
+        sections: vec!["screens"],
+    });
+    report.differs = true;
+    let view = checked_view(&report);
+    let screens = view
+        .sections
+        .iter()
+        .find(|section| section.id == SectionId::Screens)
+        .expect("screens section");
+    assert!(
+        screens
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("widget wrappers not compared (2 in B)")),
+        "{:?}",
+        screens.note
+    );
+    let row = screens
+        .rows
+        .iter()
+        .find(|row| row.title.contains("Anim"))
+        .expect("screen difference row");
+    assert!(
+        row.fields.iter().any(|field| field
+            .b
+            .as_deref()
+            .is_some_and(|b| b.contains("visible by Pump_On"))),
+        "{:?}",
+        row.fields
+    );
+}
+
+#[test]
+fn without_project_disables_kept_panels_with_reason() {
+    let mut state = PanelDiffState::without_project();
+    assert!(!state.has_project());
+    assert!(state.a.source.is_none());
+    assert!(state.b.source.is_none());
+    assert!(state.kept_panels.is_empty());
+    assert_eq!(
+        state.project_picker_tooltip(),
+        Some("Open a project to compare panels kept in it.")
+    );
+    // set_kept is a no-op without a project
+    state.set_kept(SlotSide::A, "Panel1");
+    assert!(state.a.source.is_none());
+    // disk paths still work normally
+    state.set_path(SlotSide::A, PathBuf::from("/tmp/a.hmi"));
+    state.set_path(SlotSide::B, PathBuf::from("/tmp/b.fwx"));
+    assert!(state.can_read());
+
+    let with_empty_project = PanelDiffState::new(PathBuf::from("/tmp/p.sclb"), Vec::new());
+    assert!(with_empty_project.has_project());
+    assert_eq!(
+        with_empty_project.project_picker_tooltip(),
+        Some("No panels or .hmi projects are kept in this project yet.")
+    );
+
+    let with_kept = PanelDiffState::new(PathBuf::from("/tmp/p.sclb"), vec!["Panel1".into()]);
+    assert!(with_kept.project_picker_tooltip().is_none());
+}
+
+#[test]
+fn disk_folder_and_middle_shortening_handle_windows_and_cyrillic() {
+    use sclbench_cli::hmi::diff::PanelSource;
+    let mut slot = Slot {
+        source: Some(PanelSource::path(PathBuf::from(
+            "C:\\S7Proj\\sclb\\walk4\\\u{41f}\u{430}\u{43f}\u{43a}\u{430} \u{441} \u{43f}\u{440}\u{43e}\u{431}\u{435}\u{43b}\u{43e}\u{43c}\\\u{41f}\u{430}\u{43d}\u{435}\u{43b}\u{44c} \u{442}\u{435}\u{441}\u{442}.hmi",
+        ))),
+        meta: String::new(),
+    };
+    assert_eq!(
+        slot.disk_folder().as_deref(),
+        Some(
+            "C:\\S7Proj\\sclb\\walk4\\\u{41f}\u{430}\u{43f}\u{43a}\u{430} \u{441} \u{43f}\u{440}\u{43e}\u{431}\u{435}\u{43b}\u{43e}\u{43c}"
+        )
+    );
+    let short = shorten_middle(slot.disk_folder().as_deref().unwrap(), 24);
+    assert!(short.chars().count() <= 24, "{short}");
+    assert!(short.contains('…'), "{short}");
+    assert!(short.starts_with(r"C:\S7Proj"), "{short}");
+    assert!(
+        short.ends_with("\u{43f}\u{440}\u{43e}\u{431}\u{435}\u{43b}\u{43e}\u{43c}"),
+        "{short}"
+    );
+
+    // Drive root keeps trailing backslash
+    slot.source = Some(PanelSource::path(PathBuf::from(r"C:\panel.fwx")));
+    assert_eq!(slot.disk_folder().as_deref(), Some(r"C:\"));
+
+    // POSIX root keeps leading slash
+    slot.source = Some(PanelSource::path(PathBuf::from("/panel.fwx")));
+    assert_eq!(slot.disk_folder().as_deref(), Some("/"));
+
+    // Unchanged when already short
+    assert_eq!(
+        shorten_middle(
+            "\u{41f}\u{430}\u{43f}\u{43a}\u{430} \u{442}\u{435}\u{441}\u{442}",
+            20
+        ),
+        "\u{41f}\u{430}\u{43f}\u{43a}\u{430} \u{442}\u{435}\u{441}\u{442}"
+    );
+
+    // Kept panel has no disk folder
+    slot.source = Some(PanelSource::kept(PathBuf::from("/tmp/p.sclb"), "P1"));
+    assert_eq!(slot.disk_folder(), None);
+}
+
+#[test]
+fn next_diff_crosses_sections_skips_empty_stops_at_ends_and_respects_filter() {
+    let mut report = base_report();
+    report.screens = Some(ScreenDiff {
+        in_both: 0,
+        only_a: 0,
+        only_b: 1,
+        differs: 0,
+        only_a_rows: Vec::new(),
+        only_b_rows: vec![sclbench_cli::hmi::diff::ScreenRow {
+            number: Some(2),
+            name: "Events2".into(),
+            width: 320,
+            height: 240,
+            widgets: 12,
+        }],
+        differ_rows: Vec::new(),
+        pairs: Vec::new(),
+        widgets_paired_in_order: 0,
+        widget_pairs: Vec::new(),
+    });
+    // Events section is empty between Screens and Tags
+    report.tags.only_b = 2;
+    report.tags.only_b_rows = vec![
+        TagRow {
+            name: "Alpha".into(),
+            address: "DB1.DBW0".into(),
+            type_text: "Word".into(),
+            connection: None,
+            internal: false,
+        },
+        TagRow {
+            name: "Beta".into(),
+            address: "DB1.DBW2".into(),
+            type_text: "Word".into(),
+            connection: None,
+            internal: false,
+        },
+    ];
+    report.differs = true;
+
+    let mut state = PanelDiffState::without_project();
+    state.set_path(SlotSide::A, PathBuf::from("/tmp/a.hmi"));
+    state.set_path(SlotSide::B, PathBuf::from("/tmp/b.fwx"));
+    let (generation, _, _) = state.begin_read().unwrap();
+    assert!(state.finish_read(generation, Ok(report)));
+
+    // Starts on Screens[0]
+    assert_eq!(state.active, SectionId::Screens);
+    assert_eq!(state.selected, 0);
+
+    // P at the very start stays put
+    assert!(!state.next_diff(false));
+    assert_eq!(state.active, SectionId::Screens);
+    assert_eq!(state.selected, 0);
+
+    // N skips empty Events section and lands on Tags[0] ("Alpha")
+    assert!(state.next_diff(true));
+    assert_eq!(state.active, SectionId::Tags);
+    assert_eq!(state.selected_row().unwrap().title, "Alpha");
+
+    // N moves within Tags to Tags[1] ("Beta")
+    assert!(state.next_diff(true));
+    assert_eq!(state.active, SectionId::Tags);
+    assert_eq!(state.selected_row().unwrap().title, "Beta");
+
+    // N at the very end stays put
+    assert!(!state.next_diff(true));
+    assert_eq!(state.active, SectionId::Tags);
+    assert_eq!(state.selected_row().unwrap().title, "Beta");
+
+    // P goes back to Alpha, then skips empty Events back to Screens
+    assert!(state.next_diff(false));
+    assert_eq!(state.active, SectionId::Tags);
+    assert_eq!(state.selected_row().unwrap().title, "Alpha");
+    assert!(state.next_diff(false));
+    assert_eq!(state.active, SectionId::Screens);
+    assert_eq!(state.selected, 0);
+
+    // With a filter active, N/P stays inside the active section
+    state.select_section(SectionId::Tags);
+    state.set_filter("Beta");
+    assert_eq!(state.selected_row().unwrap().title, "Beta");
+    assert!(state.next_diff(true));
+    assert_eq!(state.active, SectionId::Tags);
+    assert_eq!(state.selected_row().unwrap().title, "Beta");
+    assert!(state.next_diff(false));
+    assert_eq!(state.active, SectionId::Tags);
+    assert_eq!(state.selected_row().unwrap().title, "Beta");
 }

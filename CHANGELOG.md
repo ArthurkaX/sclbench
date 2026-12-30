@@ -1,5 +1,38 @@
 # Changes
 
+## 0.4.2 (2026-12-30)
+
+New:
+
+- The comparison of a WinCC flexible panel with its `.hmi` project covers what screen buttons and
+  fields do: click, press, release, select, change and finish input, with their functions, tags
+  and bits, in order. `sclbench hmi show` lists them per screen. Before, buttons of `.hmi`
+  projects were only named as not compared.
+- Animations are read and compared at each paired widget: which tag drives it, colours, ranges
+  and flashing of the appearance, the visibility and enable state with its range, and the range
+  and distance of a vertical movement. `sclbench hmi show` names them (`appearance by TAG`,
+  `visible by TAG`, `hidden by TAG`, `enabled by TAG`, `moves by TAG`) in text and JSON.
+- `Compare panels…` opens from the welcome screen too, without a `.sclb` project. The folder of a
+  file from disk stays visible after comparing (whole path in the tooltip), and `N`/`P` go on
+  through the sections while no filter is set.
+
+Fixed:
+
+- `hmi diff` in 0.4.1 dropped the bit number of a panel's `SetBitInTag`/`ResetBitInTag`/
+  `InvertBitInTag` action, so setting bit 3 and setting bit 5 compared equal. Compare such a pair
+  again. The step of `IncreaseValue`/`DecreaseValue` is read as well.
+- Panel widgets with a visibility, enable or movement animation were missing from `hmi show` and
+  the comparison; they stand in their place now.
+- A freshly saved `.hmi` project gives its screen sizes and field tags; before, they could be
+  unread and shown as a difference (`0x0`, `none`).
+- The condition of a visibility animation is no longer listed as a limit of its tag.
+- What the compiler gives the `ACK` key and the alarm window key by default is explained as a
+  compiler addition, not reported as a difference.
+
+Not compared yet, and named with a count in each result: visibility by a single bit of a word,
+animations that disable a widget, movements other than vertical, a few appearance details,
+recipes of `.hmi` projects and pictures.
+
 ## 0.4.1 (2026-12-30)
 
 New:

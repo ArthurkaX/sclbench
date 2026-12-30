@@ -261,7 +261,7 @@ fn resolve_full_text(
                     .as_ref()
                     .map_err(ToString::to_string)
                     .and_then(|l| l.read(ptr).map_err(|e| e.to_string()))
-                    .and_then(|b| decode_text_hashtable(b).map_err(String::from)),
+                    .and_then(|b| decode_text_hashtable(&b).map_err(String::from)),
                 _ => Err("missing TextHashtable".to_owned()),
             };
             let result = match resolved {

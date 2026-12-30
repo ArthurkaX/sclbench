@@ -424,26 +424,58 @@ pub fn widget_with_flags(
     with_name_prefix: bool,
     ref_flags: u16,
 ) -> Vec<u8> {
+    widget_with_refs(
+        caption_id,
+        &bound.into_iter().collect::<Vec<_>>(),
+        rect,
+        with_name_prefix,
+        ref_flags,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn widget_with_refs(
+    caption_id: Option<u32>,
+    refs: &[(u16, u16)],
+    rect: Option<(u16, u16, u16, u16)>,
+    with_name_prefix: bool,
+    ref_flags: u16,
+) -> Vec<u8> {
+    let refs: Vec<_> = refs
+        .iter()
+        .map(|&(section, index)| (section, index, 0))
+        .collect();
+    widget_with_event_refs(caption_id, &refs, rect, with_name_prefix, ref_flags)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn widget_with_event_refs(
+    caption_id: Option<u32>,
+    refs: &[(u16, u16, u32)],
+    rect: Option<(u16, u16, u16, u16)>,
+    with_name_prefix: bool,
+    ref_flags: u16,
+) -> Vec<u8> {
     let mut out = Vec::new();
     if with_name_prefix {
         out.extend_from_slice(&3u16.to_le_bytes());
         out.extend_from_slice(&1u16.to_le_bytes());
         out.extend_from_slice(&utf16("W"));
         out.resize(align4(out.len()), 0);
-        out.extend_from_slice(&u16::from(bound.is_some()).to_le_bytes());
+        out.extend_from_slice(&(refs.len() as u16).to_le_bytes());
         out.extend_from_slice(&ref_flags.to_le_bytes());
     } else {
         out.extend_from_slice(&1u32.to_le_bytes());
-        out.extend_from_slice(&u16::from(bound.is_some()).to_le_bytes());
+        out.extend_from_slice(&(refs.len() as u16).to_le_bytes());
         out.extend_from_slice(&ref_flags.to_le_bytes());
     }
-    if let Some((section, index)) = bound {
+    for &(section, index, field3) in refs {
         out.extend_from_slice(&section.to_le_bytes());
         out.extend_from_slice(&index.to_le_bytes());
+        out.extend_from_slice(&field3.to_le_bytes());
+    }
+    if ref_flags & 4 != 0 && !refs.is_empty() {
         out.extend_from_slice(&0u32.to_le_bytes());
-        if ref_flags & 4 != 0 {
-            out.extend_from_slice(&0u32.to_le_bytes());
-        }
     }
     if let Some((x1, y1, x2, y2)) = rect {
         out.extend_from_slice(&[0x00, 0x00, 0x00, 0x50]);

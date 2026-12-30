@@ -5655,7 +5655,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s7com"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -5664,7 +5664,7 @@ dependencies = [
 
 [[package]]
 name = "s7daemon"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "chrono",
  "s7com",
@@ -5681,7 +5681,7 @@ dependencies = [
 
 [[package]]
 name = "s7daemon-app"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-channel",
  "chrono",
@@ -5739,7 +5739,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-awl"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "encoding_rs",
  "sclbench-decl",
@@ -5749,7 +5749,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-cli"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "chrono",
  "clap",
@@ -5777,7 +5777,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-db"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "rusqlite",
  "sha2 0.10.9",
@@ -5785,11 +5785,11 @@ dependencies = [
 
 [[package]]
 name = "sclbench-decl"
-version = "0.4.1"
+version = "0.4.2"
 
 [[package]]
 name = "sclbench-gui"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-channel",
  "chrono",
@@ -5804,18 +5804,18 @@ dependencies = [
 
 [[package]]
 name = "sclbench-hmi"
-version = "0.4.1"
+version = "0.4.2"
 
 [[package]]
 name = "sclbench-lift"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "sclbench-mc7",
 ]
 
 [[package]]
 name = "sclbench-link"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -5824,7 +5824,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-mc7"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "encoding_rs",
  "sclbench-awl",
@@ -5833,7 +5833,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-s7p"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -5841,7 +5841,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-stamps"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "encoding_rs",
  "sclbench-mc7",

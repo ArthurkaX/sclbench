@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+#[path = "../../../../hmi/src/tests/testfile.rs"]
+mod panel_testfile;
 use super::compare::compare;
 use super::model::{
     Alarm, AlarmBitAddress, Connection, ConnectionDetails, EventBinding, FormatKind, Limit,
@@ -21,6 +24,9 @@ fn model(format: FormatKind) -> Model {
         screen_issues: std::collections::BTreeMap::new(),
         event_issues: std::collections::BTreeMap::new(),
         limit_issues: std::collections::BTreeMap::new(),
+        item_scripts_not_read: 0,
+        item_scripts_known: true,
+        unread_item_event_keys: std::collections::BTreeSet::new(),
         warnings: Vec::new(),
         global_events: Vec::new(),
         limits: Vec::new(),
@@ -432,6 +438,7 @@ fn languages_connections_and_two_panels_screens_limits_recipes() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 2,
         widget_details: Vec::new(),
         events: Vec::new(),
@@ -441,6 +448,7 @@ fn languages_connections_and_two_panels_screens_limits_recipes() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 3,
         widget_details: Vec::new(),
         events: Vec::new(),
@@ -871,6 +879,7 @@ fn events_compare_global_and_per_screen_bindings_and_ignore_indexes() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![
@@ -883,6 +892,7 @@ fn events_compare_global_and_per_screen_bindings_and_ignore_indexes() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![
@@ -918,6 +928,7 @@ fn events_compare_global_and_per_screen_bindings_and_ignore_indexes() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![
@@ -1000,18 +1011,23 @@ fn screens_compare_widget_caption_tag_text_list_and_position() {
                 via: "direct".into(),
             }),
             layer: None,
+            tag_known: true,
             text_list: list.map(|text| {
                 vec![ListEntry {
                     value: ListValue::Range { min: 0, max: 0 },
                     texts: vec![caption(text)],
                 }]
             }),
+            events: Vec::new(),
+            unread_events: Vec::new(),
+            wraps: Vec::new(),
         };
     let screen = |widgets: Vec<WidgetModel>| Screen {
         number: Some(1),
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: widgets.len(),
         widget_details: widgets,
         events: Vec::new(),
@@ -1169,6 +1185,7 @@ fn an_equal_text_ends_with_what_was_not_compared_yet() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: Vec::new(),
@@ -1342,6 +1359,85 @@ fn changed_device_mode_is_an_event_difference_and_not_unread() {
             .iter()
             .all(|row| !row.what.starts_with("parameters not compared in"))
     );
+}
+
+#[test]
+fn button_events_are_not_compared_only_with_a_count_or_unknown() {
+    let mut panel = model(FormatKind::Fwx);
+    panel.screens.push(Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        size_known: true,
+        widgets: 0,
+        widget_details: Vec::new(),
+        events: Vec::new(),
+    });
+
+    let mut project = model(FormatKind::Project);
+    project.item_scripts_known = true;
+    project.item_scripts_not_read = 0;
+    let report = compare(&project, &panel);
+    assert!(
+        report
+            .not_compared
+            .iter()
+            .all(|row| !row.sections.contains(&"button_events")),
+        "{:?}",
+        report.not_compared
+    );
+    assert!(
+        report
+            .not_compared
+            .iter()
+            .all(|row| !row.what.contains("button events")),
+        "{:?}",
+        report.not_compared
+    );
+
+    project.item_scripts_not_read = 2;
+    let report = compare(&panel, &project);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.sections.contains(&"button_events"))
+        .expect("button events row with a count");
+    assert!(row.what.contains("button events (2)"), "{row:?}");
+    assert_eq!(row.only_in, Some("B"));
+
+    let mut other = model(FormatKind::Project);
+    other.item_scripts_not_read = 2;
+    let report = compare(&project, &other);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.sections.contains(&"button_events"))
+        .expect("button events row in both");
+    assert!(row.what.contains("button events (2 in both)"), "{row:?}");
+    assert_eq!(row.only_in, None);
+
+    other.item_scripts_not_read = 3;
+    let report = compare(&project, &other);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.sections.contains(&"button_events"))
+        .expect("button events row per side");
+    assert!(
+        row.what.contains("button events (2 in A, 3 in B)"),
+        "{row:?}"
+    );
+
+    project.item_scripts_known = false;
+    project.item_scripts_not_read = 0;
+    let report = compare(&project, &panel);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.sections.contains(&"button_events"))
+        .expect("unknown button events keep the general line");
+    assert!(row.what.contains("button events,"), "{row:?}");
 }
 
 #[test]
@@ -1531,5 +1627,158 @@ fn kept_panels_and_compare_sources_leave_an_older_store_untouched() {
     std::fs::remove_file(&path).unwrap();
 }
 
+#[path = "anim_tests.rs"]
+mod anim_tests;
 #[path = "cross_tests.rs"]
 mod cross_tests;
+
+#[test]
+fn compiled_panel_mutations_for_bit_tag_and_event_are_each_reported() {
+    use panel_testfile::{Builder, datalink, screen, string_store, var, widget_with_event_refs};
+    let rec = |refs: &[(u16, u16)], body: &[u8]| {
+        let mut out = Vec::new();
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(refs.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        for &(section, index) in refs {
+            out.extend_from_slice(&section.to_le_bytes());
+            out.extend_from_slice(&index.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        out.extend_from_slice(body);
+        out
+    };
+    let mut bitword = [0u8; 24];
+    bitword[0..4].copy_from_slice(&1u32.to_le_bytes());
+    bitword[4..8].copy_from_slice(&0x6000_0000u32.to_le_bytes());
+    bitword[8..12].copy_from_slice(&3u32.to_le_bytes());
+    bitword[16..20].copy_from_slice(&3i32.to_le_bytes());
+    let base = Builder::new()
+        .section(
+            "STRINGSTORE",
+            4,
+            vec![string_store(&[0x0409], &[vec!["Start"]])],
+        )
+        .section(
+            "DATALINK_READWR",
+            2,
+            vec![
+                datalink(0, 2, 10, 0, 0, 2, 16, 1, 1000, 0),
+                datalink(0, 2, 11, 0, 0, 2, 16, 1, 1000, 0),
+            ],
+        )
+        .section(
+            "VAR",
+            1,
+            vec![var("Tag_A", &[(0x35, 0)], 0), var("Tag_B", &[(0x35, 1)], 0)],
+        )
+        .section(
+            "ADAPTLOOPBREAKE",
+            0x27,
+            vec![rec(&[(1, 0)], b"LOOP_TAG_A"), rec(&[(1, 1)], b"LOOP_TAG_B")],
+        )
+        .section("FUNC_BITWORD", 0x6a, vec![rec(&[(0x27, 0)], &bitword)])
+        .section(
+            "ADAPTDEMULTIPLE",
+            0x39,
+            vec![rec(&[(0x6a, 0)], &1u32.to_le_bytes())],
+        )
+        .section(
+            "VIEW_BUTTONS",
+            15,
+            vec![widget_with_event_refs(
+                Some(1),
+                &[(0x39, 0, 0x8000_0000)],
+                Some((10, 10, 50, 30)),
+                true,
+                0,
+            )],
+        )
+        .section(
+            "SCREEN",
+            8,
+            vec![screen("Main", 320, 240, &[(0, 15)], true)],
+        )
+        .build();
+    let root = std::env::temp_dir().join(format!("sclbench-act2-panel-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let compare_bytes = |a: &[u8], b: &[u8]| {
+        let pa = root.join("a.fwx");
+        let pb = root.join("b.fwx");
+        std::fs::write(&pa, a).unwrap();
+        std::fs::write(&pb, b).unwrap();
+        super::compare_sources(
+            &super::PanelSource::path(&pa),
+            &super::PanelSource::path(&pb),
+        )
+        .unwrap()
+    };
+    let same = compare_bytes(&base, &base);
+    assert!(!same.differs, "{same:?}");
+    let events = same.events.as_ref().unwrap();
+    assert_eq!(
+        (events.in_both, events.only_a, events.only_b, events.differs),
+        (1, 0, 0, 0)
+    );
+
+    // Bit number 3 -> 5 in the compiled action record.
+    let pattern = &bitword[..24];
+    let positions: Vec<_> = base
+        .windows(pattern.len())
+        .enumerate()
+        .filter(|(_, window)| *window == pattern)
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(positions.len(), 1);
+    let mut bit = base.clone();
+    bit[positions[0] + 16..positions[0] + 20].copy_from_slice(&5i32.to_le_bytes());
+    let report = compare_bytes(&base, &bit);
+    assert!(report.differs);
+    let rows = &report.events.as_ref().unwrap().rows;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].a.as_ref().unwrap().contains("Tag_A"));
+    assert!(rows[0].a.as_ref().unwrap().contains(", 3)"), "{rows:?}");
+    assert!(rows[0].b.as_ref().unwrap().contains(", 5)"), "{rows:?}");
+
+    // Tag reference Tag_A -> Tag_B in the loop breaker record.
+    let marker = b"LOOP_TAG_A";
+    let marker_at = base
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap();
+    let mut tag = base.clone();
+    tag[marker_at - 6..marker_at - 4].copy_from_slice(&1u16.to_le_bytes());
+    let report = compare_bytes(&base, &tag);
+    assert!(report.differs);
+    let rows = &report.events.as_ref().unwrap().rows;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].a.as_ref().unwrap().contains("Tag_A"), "{rows:?}");
+    assert!(rows[0].b.as_ref().unwrap().contains("Tag_B"), "{rows:?}");
+
+    // Event code OnClick -> OnButtonDown in the widget reference.
+    let event_ref = [0x39u8, 0, 0, 0, 0, 0, 0, 0x80];
+    let event_at = base
+        .windows(event_ref.len())
+        .position(|window| window == event_ref)
+        .unwrap();
+    let mut event = base.clone();
+    event[event_at + 4..event_at + 8].copy_from_slice(&0x8019_0000u32.to_le_bytes());
+    let report = compare_bytes(&base, &event);
+    assert!(report.differs);
+    let events = report.events.as_ref().unwrap();
+    assert_eq!((events.only_a, events.only_b, events.differs), (1, 1, 0));
+    assert!(
+        events
+            .rows
+            .iter()
+            .any(|row| row.trigger == "OnClick" && row.a.is_some() && row.b.is_none())
+    );
+    assert!(
+        events
+            .rows
+            .iter()
+            .any(|row| row.trigger == "OnButtonDown" && row.a.is_none() && row.b.is_some())
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

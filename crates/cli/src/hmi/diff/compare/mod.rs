@@ -21,6 +21,7 @@ pub use text_lists::*;
 
 use super::model::Model;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FileSummary {
@@ -104,22 +105,11 @@ const PANEL_ONLY_KEYS: &[&str] = &[
     "tag_access_levels",
 ];
 
-const PROJECT_ONLY: &[&str] = &[
-    "comments",
-    "alarm classes",
-    "text list types and ranges",
-    "widget text-list links",
-    "button events",
-    "screen lifecycle events",
-];
-
-const PROJECT_ONLY_KEYS: &[&str] = &[
-    "comments",
-    "alarm_classes",
-    "text_list_types_and_ranges",
-    "widget_text_list_links",
-    "button_events",
-    "screen_lifecycle_events",
+const PROJECT_ONLY_BEFORE: &[(&str, &str)] = &[
+    ("comments", "comments"),
+    ("alarm classes", "alarm_classes"),
+    ("text list types and ranges", "text_list_types_and_ranges"),
+    ("widget text-list links", "widget_text_list_links"),
 ];
 
 const PANELS_NOT_COMPARED: &str = "pictures, dynamic links, area pointers, system areas, LED assignments, tag cycle times and scaling, tag access levels";
@@ -154,7 +144,7 @@ pub fn compare(a: &Model, b: &Model) -> Report {
     let languages = misc::compare_languages(a, b);
     let connections = misc::compare_connections(a, b);
     let screens = panels::compare_screens(a, b);
-    let event_comparison = events::compare_events(a, b, &screens.pairs);
+    let event_comparison = events::compare_events(a, b, &screens.pairs, &screens.widget_pairs);
     let events = Some(event_comparison.diff);
     let limits = Some(panels::compare_limits(a, b));
     let recipes =
@@ -221,6 +211,7 @@ pub fn compare(a: &Model, b: &Model) -> Report {
             sections: vec!["screens"],
         });
     }
+    not_compared.extend(animation_not_compared_rows(a, b));
     let unread_layers = panels::unread_layer_widgets(a, b, &screens.pairs);
     if unread_layers > 0 {
         let side = if a.format.is_panel() { "B" } else { "A" };
@@ -558,49 +549,251 @@ fn not_compared_reader_issues(a: &Model, b: &Model) -> Vec<NotCompared> {
     rows
 }
 
+fn button_events_one(model: &Model) -> Option<String> {
+    if !model.item_scripts_known {
+        Some("button events".into())
+    } else if model.item_scripts_not_read == 0 {
+        None
+    } else {
+        Some(format!("button events ({})", model.item_scripts_not_read))
+    }
+}
+
+fn button_events_both(a: &Model, b: &Model) -> Option<String> {
+    match (a.item_scripts_known, b.item_scripts_known) {
+        (true, true) => {
+            let (count_a, count_b) = (a.item_scripts_not_read, b.item_scripts_not_read);
+            if count_a == 0 && count_b == 0 {
+                None
+            } else if count_a == count_b {
+                Some(format!("button events ({count_a} in both)"))
+            } else {
+                Some(format!("button events ({count_a} in A, {count_b} in B)"))
+            }
+        }
+        (false, false) => Some("button events".into()),
+        (true, false) => Some(format!(
+            "button events ({} in A, unknown in B)",
+            a.item_scripts_not_read
+        )),
+        (false, true) => Some(format!(
+            "button events (unknown in A, {} in B)",
+            b.item_scripts_not_read
+        )),
+    }
+}
+
+fn project_only_row(button: Option<String>) -> (String, Vec<&'static str>) {
+    let mut labels: Vec<&str> = Vec::new();
+    let mut keys: Vec<&'static str> = Vec::new();
+    for &(label, key) in PROJECT_ONLY_BEFORE {
+        labels.push(label);
+        keys.push(key);
+    }
+    if let Some(button) = button.as_deref() {
+        labels.push(button);
+        keys.push("button_events");
+    }
+    labels.push("screen lifecycle events");
+    keys.push("screen_lifecycle_events");
+    (labels.join(", "), keys)
+}
+
+fn panel_unread_event_details(model: &Model) -> Vec<(String, usize)> {
+    if !model.format.is_panel() {
+        return Vec::new();
+    }
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for screen in &model.screens {
+        for widget in &screen.widget_details {
+            for reason in &widget.unread_events {
+                *counts.entry(reason.clone()).or_default() += 1;
+            }
+        }
+    }
+    counts.into_iter().collect()
+}
+
+fn panel_unread_event_rows(a: &Model, b: &Model) -> Vec<NotCompared> {
+    let mut rows = Vec::new();
+    for (model, side) in [(a, "A"), (b, "B")] {
+        let details = panel_unread_event_details(model);
+        if details.is_empty() {
+            continue;
+        }
+        let total: usize = details.iter().map(|(_, count)| *count).sum();
+        let text = details
+            .iter()
+            .map(|(reason, count)| format!("{reason} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        rows.push(NotCompared {
+            what: format!("button events not read ({total}): {text}"),
+            only_in: Some(side),
+            sections: vec!["button_events"],
+        });
+    }
+    rows
+}
+
+fn animation_not_compared_rows(a: &Model, b: &Model) -> Vec<NotCompared> {
+    let mut rows = Vec::new();
+    for (model, side) in [(a, "A"), (b, "B")] {
+        let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unread_tags: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unread_appearance: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unread_visibility: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unread_enable: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unread_movement: BTreeMap<String, usize> = BTreeMap::new();
+        for screen in &model.screens {
+            for widget in &screen.widget_details {
+                for wrap in &widget.wraps {
+                    if !wrap.known {
+                        *unknown.entry(wrap.kind.clone()).or_default() += 1;
+                    } else if wrap.tag.is_none() {
+                        *unread_tags.entry(wrap.kind.clone()).or_default() += 1;
+                    }
+                    if wrap.kind == "appearance"
+                        && let Some(sclbench_hmi::AppearanceDetail::Unread(reason)) =
+                            &wrap.appearance
+                    {
+                        *unread_appearance.entry(reason.clone()).or_default() += 1;
+                    }
+                    if let Some(detail) = &wrap.detail {
+                        let reason = match detail {
+                            sclbench_hmi::AnimationDetail::Visibility(detail) => {
+                                detail.not_compared_reason()
+                            }
+                            _ => None,
+                        };
+                        if let Some(reason) = reason {
+                            *unread_visibility.entry(reason).or_default() += 1;
+                        }
+                        let reason = match detail {
+                            sclbench_hmi::AnimationDetail::Enable(detail) => {
+                                detail.not_compared_reason()
+                            }
+                            _ => None,
+                        };
+                        if let Some(reason) = reason {
+                            *unread_enable.entry(reason).or_default() += 1;
+                        }
+                        let reason = match detail {
+                            sclbench_hmi::AnimationDetail::Movement(detail) => {
+                                detail.not_compared_reason()
+                            }
+                            _ => None,
+                        };
+                        if let Some(reason) = reason {
+                            *unread_movement.entry(reason).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let counts = |map: &BTreeMap<String, usize>| -> (usize, String) {
+            let total: usize = map.values().sum();
+            let details = map
+                .iter()
+                .map(|(name, count)| format!("{name} {count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (total, details)
+        };
+        if !unknown.is_empty() {
+            let (total, details) = counts(&unknown);
+            rows.push(NotCompared {
+                what: format!("animations not read ({total}): {details}"),
+                only_in: Some(side),
+                sections: vec!["screens"],
+            });
+        }
+        if !unread_tags.is_empty() {
+            let (total, details) = counts(&unread_tags);
+            rows.push(NotCompared {
+                what: format!("animation tags not read ({total}): {details}"),
+                only_in: Some(side),
+                sections: vec!["screens"],
+            });
+        }
+        if !unread_appearance.is_empty() {
+            let (total, details) = counts(&unread_appearance);
+            rows.push(NotCompared {
+                what: format!("appearance details not read ({total}): {details}"),
+                only_in: Some(side),
+                sections: vec!["screens"],
+            });
+        }
+        for (name, map) in [
+            ("visibility", &unread_visibility),
+            ("enable", &unread_enable),
+            ("movement", &unread_movement),
+        ] {
+            if !map.is_empty() {
+                let (total, details) = counts(map);
+                rows.push(NotCompared {
+                    what: format!("{name} details not compared ({total}): {details}"),
+                    only_in: Some(side),
+                    sections: vec!["screens"],
+                });
+            }
+        }
+    }
+    rows
+}
 fn not_compared(a: &Model, b: &Model) -> Vec<NotCompared> {
-    let joined = |items: &[&str]| items.join(", ");
-    match (a.format.is_panel(), b.format.is_panel()) {
-        (false, true) => vec![
-            NotCompared {
-                what: joined(PROJECT_ONLY),
-                only_in: Some("A"),
-                sections: PROJECT_ONLY_KEYS.to_vec(),
-            },
-            NotCompared {
-                what: joined(PANEL_ONLY),
-                only_in: Some("B"),
-                sections: PANEL_ONLY_KEYS.to_vec(),
-            },
-        ],
-        (true, false) => vec![
-            NotCompared {
-                what: joined(PANEL_ONLY),
-                only_in: Some("A"),
-                sections: PANEL_ONLY_KEYS.to_vec(),
-            },
-            NotCompared {
-                what: joined(PROJECT_ONLY),
-                only_in: Some("B"),
-                sections: PROJECT_ONLY_KEYS.to_vec(),
-            },
-        ],
+    let mut rows = match (a.format.is_panel(), b.format.is_panel()) {
+        (false, true) => {
+            let (what, sections) = project_only_row(button_events_one(a));
+            vec![
+                NotCompared {
+                    what,
+                    only_in: Some("A"),
+                    sections,
+                },
+                NotCompared {
+                    what: PANEL_ONLY.join(", "),
+                    only_in: Some("B"),
+                    sections: PANEL_ONLY_KEYS.to_vec(),
+                },
+            ]
+        }
+        (true, false) => {
+            let (what, sections) = project_only_row(button_events_one(b));
+            vec![
+                NotCompared {
+                    what: PANEL_ONLY.join(", "),
+                    only_in: Some("A"),
+                    sections: PANEL_ONLY_KEYS.to_vec(),
+                },
+                NotCompared {
+                    what,
+                    only_in: Some("B"),
+                    sections,
+                },
+            ]
+        }
         (true, true) => vec![NotCompared {
             what: PANELS_NOT_COMPARED.to_owned(),
             only_in: None,
             sections: PANELS_NOT_COMPARED_KEYS.to_vec(),
         }],
-        (false, false) => vec![
-            NotCompared {
-                what: joined(PROJECT_ONLY),
-                only_in: None,
-                sections: PROJECT_ONLY_KEYS.to_vec(),
-            },
-            NotCompared {
-                what: BOTH_PROJECTS_NOT_COMPARED.to_owned(),
-                only_in: None,
-                sections: BOTH_PROJECTS_KEYS.to_vec(),
-            },
-        ],
-    }
+        (false, false) => {
+            let (what, sections) = project_only_row(button_events_both(a, b));
+            vec![
+                NotCompared {
+                    what,
+                    only_in: None,
+                    sections,
+                },
+                NotCompared {
+                    what: BOTH_PROJECTS_NOT_COMPARED.to_owned(),
+                    only_in: None,
+                    sections: BOTH_PROJECTS_KEYS.to_vec(),
+                },
+            ]
+        }
+    };
+    rows.extend(panel_unread_event_rows(a, b));
+    rows
 }

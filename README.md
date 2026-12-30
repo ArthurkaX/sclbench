@@ -62,8 +62,8 @@ into STEP 7, and keep the history.
   still missing.
 - **Is the panel project the one the panel runs?** `Compare panels…` puts a WinCC flexible
   `.hmi` project and a panel backup, or any two of them, side by side: screens, keys and
-  buttons, tags, alarms, text lists, limits and connections. It only reads, and says what it
-  could not compare. `sclbench hmi diff A B` does the same on the command line.
+  buttons, animations, tags, alarms, text lists, limits and connections. It only reads, and says
+  what it could not compare. `sclbench hmi diff A B` does the same on the command line.
 
   <img src="img/compare-panels.gif" alt="Compare panels on a made-up bottling line: the .hmi project against the panel backup; F3 on screen Filler sets another bit, the limit of Filler.Level_SP is 95 instead of 80, screen Conveyor has another caption and one more field, two tags have other addresses and one is new; the rows are filtered, and what was not compared is listed" width="100%">
 

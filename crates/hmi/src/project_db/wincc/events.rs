@@ -40,6 +40,25 @@ pub struct GlobalKeyEvents {
     pub bindings: Vec<KeyEvent>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemScriptNotRead {
+    pub device: i64,
+    pub screen_number: i64,
+    pub screen_name: String,
+    pub item_name: String,
+    pub event_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemEvent {
+    pub device: i64,
+    pub screen_number: i64,
+    pub screen_name: String,
+    pub item_name: String,
+    pub event_name: String,
+    pub actions: Vec<Action>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectEvents {
     pub global: Vec<GlobalKeyEvents>,
@@ -47,6 +66,14 @@ pub struct ProjectEvents {
     /// Event scripts on screens that are lifecycle events (GenerateScreen,
     /// ClearScreen) rather than key events.
     pub lifecycle_not_read: usize,
+    /// Read event scripts on screen items (buttons and fields), one binding
+    /// each; a SetBitWhileKeyPressed press adds its release binding too.
+    pub item_events: Vec<ItemEvent>,
+    /// Event scripts on screen items that were not read, one row each.
+    pub item_scripts_not_read: Vec<ItemScriptNotRead>,
+    /// Whether the event tables were readable enough to know the item script
+    /// count; false means the count is unknown.
+    pub item_scripts_known: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -260,32 +287,46 @@ fn key_name(code: i32) -> Option<String> {
     Some(name.into())
 }
 
-fn active_rows<'a>(
+fn active_rows_checked<'a>(
     table: &'a Table,
     basics: &'a HashMap<Id, BasicRow>,
     issues: &mut Issues,
-) -> Vec<(Id, &'a Row, &'a BasicRow)> {
+) -> (Vec<(Id, &'a Row, &'a BasicRow)>, bool) {
     let mut seen = HashSet::new();
     let mut repeated = HashSet::new();
     let mut rows = Vec::new();
+    let mut refused = false;
     for row in table.rows() {
         let Some(id) = value(table, row, "Id").and_then(Value::as_guid) else {
+            refused = true;
             issue(issues, format!("invalid {}.Id", table.name()));
             continue;
         };
         if !seen.insert(id) {
+            refused = true;
             repeated.insert(id);
             issue(issues, format!("duplicate {}.Id", table.name()));
             continue;
         }
         match basics.get(&id) {
             Some(basic) if basic.active() => rows.push((id, row, basic)),
-            None => issue(issues, format!("missing basic object for {}", table.name())),
+            None => {
+                refused = true;
+                issue(issues, format!("missing basic object for {}", table.name()));
+            }
             _ => {}
         }
     }
     rows.retain(|row| !repeated.contains(&row.0));
-    rows
+    (rows, refused)
+}
+
+fn active_rows<'a>(
+    table: &'a Table,
+    basics: &'a HashMap<Id, BasicRow>,
+    issues: &mut Issues,
+) -> Vec<(Id, &'a Row, &'a BasicRow)> {
+    active_rows_checked(table, basics, issues).0
 }
 
 fn event_table(db: &mdf::Database<'_>, name: &'static str, issues: &mut Issues) -> Option<Table> {
@@ -318,16 +359,17 @@ fn screen_map(
     db: &mdf::Database<'_>,
     basics: &HashMap<Id, BasicRow>,
     issues: &mut Issues,
-) -> (HashMap<Id, ScreenRef>, HashSet<Id>) {
+) -> (HashMap<Id, ScreenRef>, HashSet<Id>, bool) {
     let mut refs = HashMap::new();
     let mut all = HashSet::new();
     let Some(table) = event_table(db, SCREEN, issues) else {
-        return (refs, all);
+        return (refs, all, false);
     };
     if !columns(&table, &["Id", "Number", "ScreenDeviceType"], issues) {
-        return (refs, all);
+        return (refs, all, false);
     }
-    for (id, row, basic) in active_rows(&table, basics, issues) {
+    let (rows, refused) = active_rows_checked(&table, basics, issues);
+    for (id, row, basic) in rows {
         all.insert(id);
         let device_type = match value(&table, row, "ScreenDeviceType") {
             Some(Value::Text(text)) if !text.is_empty() => text,
@@ -356,7 +398,7 @@ fn screen_map(
             },
         );
     }
-    (refs, all)
+    (refs, all, !refused)
 }
 
 fn item_map(
@@ -364,17 +406,19 @@ fn item_map(
     basics: &HashMap<Id, BasicRow>,
     screens: &HashMap<Id, ScreenRef>,
     issues: &mut Issues,
-) -> (HashMap<Id, Softkey>, HashSet<Id>) {
+) -> (HashMap<Id, Softkey>, HashSet<Id>, HashSet<Id>, bool) {
     let mut softkeys = HashMap::new();
     let mut all = HashSet::new();
+    let mut softkey_items = HashSet::new();
     let Some(table) = event_table(db, ITEM, issues) else {
-        return (softkeys, all);
+        return (softkeys, all, softkey_items, false);
     };
     if !columns(&table, &["Id", "HmiSubType", "ByteBlob"], issues) {
-        return (softkeys, all);
+        return (softkeys, all, softkey_items, false);
     }
     let blobs = Blobs::new(db, ITEM);
-    for (id, row, basic) in active_rows(&table, basics, issues) {
+    let (rows, refused) = active_rows_checked(&table, basics, issues);
+    for (id, row, basic) in rows {
         all.insert(id);
         if !matches!(
             value(&table, row, "HmiSubType"),
@@ -382,6 +426,7 @@ fn item_map(
         ) {
             continue;
         }
+        softkey_items.insert(id);
         let Some(parent) = basic.parent else {
             issue(
                 issues,
@@ -436,7 +481,7 @@ fn item_map(
             },
         );
     }
-    (softkeys, all)
+    (softkeys, all, softkey_items, !refused)
 }
 
 struct Entry {
@@ -641,6 +686,41 @@ fn resolve_tag(
     }
 }
 
+fn tag_parameter(values: &[ParamValue]) -> Result<Id, String> {
+    match values {
+        [ParamValue::Object(tag)] => Ok(*tag),
+        [] => Err("missing tag parameter".into()),
+        [_] => Err("tag parameter is not a tag object".into()),
+        _ => Err("expected one tag parameter".into()),
+    }
+}
+
+fn tag_and_native(values: &[ParamValue], what: &str) -> Result<(Id, NativeValue), String> {
+    match values {
+        [ParamValue::Object(tag), ParamValue::Native(value)] => Ok((*tag, *value)),
+        [ParamValue::Object(_)] => Err(format!("missing {what}")),
+        [ParamValue::Object(_), ParamValue::Object(_)] => Err(format!("{what} is not a constant")),
+        [ParamValue::Native(_), ..] => Err("tag parameter is not a tag object".into()),
+        _ => Err(format!("expected a tag object and a constant {what}")),
+    }
+}
+
+fn tag_and_bit(values: &[ParamValue]) -> Result<(Id, u32), String> {
+    let (tag, value) = tag_and_native(values, "bit number")?;
+    value
+        .as_u32()
+        .map(|bit| (tag, bit))
+        .ok_or_else(|| "bit number is not a non-negative integer constant".into())
+}
+
+fn tag_and_step(values: &[ParamValue]) -> Result<(Id, i32), String> {
+    let (tag, value) = tag_and_native(values, "step")?;
+    value
+        .as_i32()
+        .map(|step| (tag, step))
+        .ok_or_else(|| "step is not an integer constant".into())
+}
+
 fn action_for(
     name: &str,
     position: i64,
@@ -700,6 +780,83 @@ fn action_for(
             }
             _ => Err("expected a tag object and a numeric value".into()),
         },
+        "SetBit" => {
+            let tag_id = tag_parameter(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::SetBit {
+                tag,
+                tag_name,
+                address,
+            })
+        }
+        "ResetBit" => {
+            let tag_id = tag_parameter(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::ResetBit {
+                tag,
+                tag_name,
+                address,
+            })
+        }
+        "InvertBit" => {
+            let tag_id = tag_parameter(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::InvertBit {
+                tag,
+                tag_name,
+                address,
+            })
+        }
+        "SetBitInTag" => {
+            let (tag_id, bit) = tag_and_bit(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::SetBitInTag {
+                tag,
+                tag_name,
+                address,
+                bit,
+            })
+        }
+        "ResetBitInTag" => {
+            let (tag_id, bit) = tag_and_bit(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::ResetBitInTag {
+                tag,
+                tag_name,
+                address,
+                bit,
+            })
+        }
+        "InvertBitInTag" => {
+            let (tag_id, bit) = tag_and_bit(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::InvertBitInTag {
+                tag,
+                tag_name,
+                address,
+                bit,
+            })
+        }
+        "IncreaseValue" => {
+            let (tag_id, step) = tag_and_step(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::IncreaseValue {
+                tag,
+                tag_name,
+                address,
+                step,
+            })
+        }
+        "DecreaseValue" => {
+            let (tag_id, step) = tag_and_step(&values)?;
+            let (tag, tag_name, address) = resolve_tag(tag_id, tags, issues);
+            Ok(Action::DecreaseValue {
+                tag,
+                tag_name,
+                address,
+                step,
+            })
+        }
         _ => Ok(other()),
     }
 }
@@ -790,41 +947,14 @@ impl ActionBudget {
     }
 }
 
-fn process_event(
+fn script_actions(
     table: &Table,
     row: &Row,
-    softkey: &Softkey,
+    edge: KeyEdge,
     context: &EventContext<'_>,
     issues: &mut Issues,
-    blobs: &Blobs<'_>,
     budget: &mut ActionBudget,
-) -> Option<(String, KeyEdge, Vec<Action>, Vec<Action>)> {
-    let bytes = match blobs.bytes(value(table, row, "ByteBlob")) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            issue(issues, format!("event script: {error}"));
-            return None;
-        }
-    };
-    let fields = match decode_blob(&bytes) {
-        Ok(fields) => fields,
-        Err(error) => {
-            issue(issues, format!("event script: {error}"));
-            return None;
-        }
-    };
-    let Some(event_name) = fields.parent_properties else {
-        issue(issues, "event script: missing ParentProperties");
-        return None;
-    };
-    let edge = match event_name.as_str() {
-        "OnKeyDown" => KeyEdge::Press,
-        "OnKeyUp" => KeyEdge::Release,
-        other => {
-            issue(issues, format!("unsupported event {other:?}"));
-            return None;
-        }
-    };
+) -> Option<(Vec<Action>, Vec<Action>)> {
     let list_id = match value(table, row, "ScriptHmiObjectId") {
         Some(Value::Guid(id)) => *id,
         None | Some(Value::Null) => {
@@ -944,6 +1074,45 @@ fn process_event(
             }
         }
     }
+    Some((actions, release_actions))
+}
+
+fn process_event(
+    table: &Table,
+    row: &Row,
+    softkey: &Softkey,
+    context: &EventContext<'_>,
+    issues: &mut Issues,
+    blobs: &Blobs<'_>,
+    budget: &mut ActionBudget,
+) -> Option<(String, KeyEdge, Vec<Action>, Vec<Action>)> {
+    let bytes = match blobs.bytes(value(table, row, "ByteBlob")) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            issue(issues, format!("event script: {error}"));
+            return None;
+        }
+    };
+    let fields = match decode_blob(&bytes) {
+        Ok(fields) => fields,
+        Err(error) => {
+            issue(issues, format!("event script: {error}"));
+            return None;
+        }
+    };
+    let Some(event_name) = fields.parent_properties else {
+        issue(issues, "event script: missing ParentProperties");
+        return None;
+    };
+    let edge = match event_name.as_str() {
+        "OnKeyDown" => KeyEdge::Press,
+        "OnKeyUp" => KeyEdge::Release,
+        other => {
+            issue(issues, format!("unsupported event {other:?}"));
+            return None;
+        }
+    };
+    let (actions, release_actions) = script_actions(table, row, edge, context, issues, budget)?;
     Some((softkey.key.clone(), edge, actions, release_actions))
 }
 
@@ -990,13 +1159,6 @@ pub(super) fn read_with_budget(
     ) {
         return ProjectEvents::default();
     }
-    if !dynamic
-        .rows()
-        .iter()
-        .any(|row| value(&dynamic, row, "DynamicType").and_then(Value::as_i64) == Some(2))
-    {
-        return ProjectEvents::default();
-    }
     if !columns(
         basic_table,
         &[
@@ -1010,20 +1172,35 @@ pub(super) fn read_with_budget(
     ) {
         return ProjectEvents::default();
     }
-    let (screens, screen_ids) = screen_map(db, basics, issues);
-    let (softkeys, item_ids) = item_map(db, basics, &screens, issues);
+    if !dynamic
+        .rows()
+        .iter()
+        .any(|row| value(&dynamic, row, "DynamicType").and_then(Value::as_i64) == Some(2))
+    {
+        return ProjectEvents {
+            item_scripts_known: true,
+            ..ProjectEvents::default()
+        };
+    }
+    let (screens, screen_ids, screens_ok) = screen_map(db, basics, issues);
+    let (softkeys, item_ids, softkey_ids, items_ok) = item_map(db, basics, &screens, issues);
     let functions = function_tables(db, basics, issues);
     let blobs = Blobs::new(db, DYNAMIC);
     let mut global: BTreeMap<i64, KeyBindings> = BTreeMap::new();
     let mut by_screen: ScreenMaps = BTreeMap::new();
     let mut lifecycle_not_read = 0;
+    let mut item_events = Vec::new();
+    let mut item_scripts_not_read = Vec::new();
+    let (dynamic_rows, dynamic_refused) = active_rows_checked(&dynamic, basics, issues);
+    let mut item_script_dropped = dynamic_refused;
     let mut action_budget = ActionBudget::new(budget);
-    for (_, row, basic) in active_rows(&dynamic, basics, issues) {
+    for (_, row, basic) in dynamic_rows {
         if value(&dynamic, row, "DynamicType").and_then(Value::as_i64) != Some(2) {
             continue;
         }
         let Some(parent) = basic.parent else {
             issue(issues, "event script without a parent");
+            item_script_dropped = true;
             continue;
         };
         if screen_ids.contains(&parent) {
@@ -1031,9 +1208,101 @@ pub(super) fn read_with_budget(
             continue;
         }
         if !softkeys.contains_key(&parent) {
+            if softkey_ids.contains(&parent) {
+                // item_map refused this softkey and already recorded why.
+                continue;
+            }
             if !item_ids.contains(&parent) {
                 issue(issues, "event script parent is not a screen or screen item");
+                item_script_dropped = true;
+                continue;
             }
+            let Some(item) = basics.get(&parent) else {
+                issue(issues, "event script screen item has no basic object");
+                item_script_dropped = true;
+                continue;
+            };
+            let Some(screen) = item.parent.and_then(|screen_id| screens.get(&screen_id)) else {
+                issue(
+                    issues,
+                    format!(
+                        "event script screen item {} has no supported screen",
+                        item.name
+                    ),
+                );
+                item_script_dropped = true;
+                continue;
+            };
+            let event_name = match blobs
+                .bytes(value(&dynamic, row, "ByteBlob"))
+                .and_then(|bytes| decode_blob(&bytes))
+            {
+                Ok(fields) => {
+                    if fields.parent_properties.is_none() {
+                        issue(issues, "event script: missing ParentProperties");
+                    }
+                    fields.parent_properties
+                }
+                Err(error) => {
+                    issue(issues, format!("event script: {error}"));
+                    None
+                }
+            };
+            let supported = matches!(
+                event_name.as_deref(),
+                Some(
+                    "OnClick"
+                        | "OnButtonDown"
+                        | "OnButtonUp"
+                        | "OnFinishInput"
+                        | "SelectField"
+                        | "Changed"
+                )
+            );
+            if supported {
+                let name = event_name.clone().unwrap_or_default();
+                let edge = if name == "OnButtonDown" {
+                    KeyEdge::Press
+                } else {
+                    KeyEdge::Release
+                };
+                let context = EventContext {
+                    basics,
+                    tags,
+                    screens: &screens,
+                    functions: &functions,
+                };
+                if let Some((actions, release_actions)) =
+                    script_actions(&dynamic, row, edge, &context, issues, &mut action_budget)
+                {
+                    item_events.push(ItemEvent {
+                        device: screen.device,
+                        screen_number: screen.number,
+                        screen_name: screen.name.clone(),
+                        item_name: item.name.clone(),
+                        event_name: name.clone(),
+                        actions,
+                    });
+                    if !release_actions.is_empty() {
+                        item_events.push(ItemEvent {
+                            device: screen.device,
+                            screen_number: screen.number,
+                            screen_name: screen.name.clone(),
+                            item_name: item.name.clone(),
+                            event_name: "OnButtonUp".into(),
+                            actions: release_actions,
+                        });
+                    }
+                    continue;
+                }
+            }
+            item_scripts_not_read.push(ItemScriptNotRead {
+                device: screen.device,
+                screen_number: screen.number,
+                screen_name: screen.name.clone(),
+                item_name: item.name.clone(),
+                event_name,
+            });
             continue;
         }
         let Some(screen_id) = basics.get(&parent).and_then(|item| item.parent) else {
@@ -1108,5 +1377,8 @@ pub(super) fn read_with_budget(
             )
             .collect(),
         lifecycle_not_read,
+        item_events,
+        item_scripts_not_read,
+        item_scripts_known: screens_ok && items_ok && !item_script_dropped,
     }
 }

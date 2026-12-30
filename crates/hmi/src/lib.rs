@@ -81,6 +81,11 @@ pub use alarms::{Alarm, AlarmText, AreaPointer, AreaPointerKind};
 pub use connections::{ConnectionS7, DeviceS7};
 pub use container::{Container, MAGIC, Section};
 pub use lzss::LzssError;
+pub use operation::appearance::{Appearance, AppearanceDetail, AppearanceKind, AppearanceRow};
+pub use operation::details::{
+    AnimationDetail, EnableDetail, MovementDetail, Visibility, VisibilityCondition,
+    VisibilityDetail,
+};
 pub use operation::events::{
     Action, Events, KeyBinding, KeyEdge, RecipeDirection, ScreenEvents, op277_key_name,
 };
@@ -91,8 +96,8 @@ pub use operation::system_areas::SystemAreaPointer;
 pub use project_db::{mdf, wincc};
 pub use record::SkippedRecord;
 pub use screens::{
-    BindingVia, CaptionText, Rect, Screen, Widget, WidgetDataType, WidgetKind, WidgetTag,
-    assign_nearby_labels, nearby_label,
+    BindingVia, CaptionText, Rect, Screen, Widget, WidgetDataType, WidgetEvent, WidgetEventNotRead,
+    WidgetKind, WidgetTag, WidgetWrap, WidgetWrapKind, assign_nearby_labels, nearby_label,
 };
 pub use strings::{StringStore, lcid_from_name, lcid_name};
 pub use tags::{DataLink, LinearScale, Tag};

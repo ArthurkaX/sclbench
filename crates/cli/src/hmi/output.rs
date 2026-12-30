@@ -97,6 +97,29 @@ struct JsonWidget<'a> {
     captions: Vec<JsonLocalizedText<'a>>,
     tag: Option<JsonWidgetTag>,
     nearby_label: Option<String>,
+    events: Vec<JsonWidgetEvent>,
+    events_not_read: Vec<JsonWidgetEventNotRead<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    wrappers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    appearances: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    animation_details: Vec<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct JsonWidgetEvent {
+    event: String,
+    field3: String,
+    actions: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct JsonWidgetEventNotRead<'a> {
+    widget_section: &'a str,
+    section: &'a str,
+    index: usize,
+    field3: String,
 }
 
 #[derive(Serialize)]
@@ -302,7 +325,11 @@ pub fn json(data: &Pdata) -> Result<String, serde_json::Error> {
             .iter()
             .map(|list| text_list_json(data, list))
             .collect(),
-        screens: data.screens.iter().map(screen_json).collect(),
+        screens: data
+            .screens
+            .iter()
+            .map(|screen| screen_json(screen, data))
+            .collect(),
         alarms: data.alarms.iter().map(alarm_json).collect(),
         recipes: data
             .recipes
@@ -406,7 +433,19 @@ fn text_list_json<'a>(data: &'a Pdata, list: &'a TextList) -> JsonTextList<'a> {
     }
 }
 
-fn screen_json(screen: &Screen) -> JsonScreen<'_> {
+fn screen_names_map(data: &Pdata) -> BTreeMap<u32, String> {
+    data.screen_numbers
+        .iter()
+        .filter_map(|(&number, &index)| {
+            data.screens
+                .get(index)
+                .map(|screen| (number, screen.name.clone()))
+        })
+        .collect()
+}
+
+fn screen_json<'a>(screen: &'a Screen, data: &'a Pdata) -> JsonScreen<'a> {
+    let names = screen_names_map(data);
     JsonScreen {
         index: screen.index,
         name: &screen.name,
@@ -415,12 +454,16 @@ fn screen_json(screen: &Screen) -> JsonScreen<'_> {
         widgets: screen
             .widgets
             .iter()
-            .map(|widget| widget_json(screen, widget))
+            .map(|widget| widget_json(screen, widget, &names))
             .collect(),
     }
 }
 
-fn widget_json<'a>(screen: &'a Screen, widget: &'a Widget) -> JsonWidget<'a> {
+fn widget_json<'a>(
+    screen: &'a Screen,
+    widget: &'a Widget,
+    names: &BTreeMap<u32, String>,
+) -> JsonWidget<'a> {
     JsonWidget {
         record: widget.record_index,
         kind: widget.kind.to_string(),
@@ -450,6 +493,123 @@ fn widget_json<'a>(screen: &'a Screen, widget: &'a Widget) -> JsonWidget<'a> {
             },
         }),
         nearby_label: sclbench_hmi::nearby_label(&screen.widgets, widget),
+        events: widget
+            .events
+            .iter()
+            .map(|event| JsonWidgetEvent {
+                event: event.event.clone(),
+                field3: format!("0x{:08x}", event.field3),
+                actions: event
+                    .actions
+                    .iter()
+                    .map(|action| event_action_text(action, &|number| names.get(&number).cloned()))
+                    .collect(),
+            })
+            .collect(),
+        events_not_read: widget
+            .events_not_read
+            .iter()
+            .map(|event| JsonWidgetEventNotRead {
+                widget_section: &event.widget_section,
+                section: &event.section,
+                index: event.index,
+                field3: format!("0x{:08x}", event.field3),
+            })
+            .collect(),
+        wrappers: widget.wraps.iter().map(|wrap| wrap.label()).collect(),
+        appearances: widget
+            .wraps
+            .iter()
+            .filter_map(|wrap| {
+                wrap.appearance.as_ref().map(|detail| {
+                    let mut value = appearance_json(detail);
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("label".into(), serde_json::json!(wrap.label()));
+                    }
+                    value
+                })
+            })
+            .collect(),
+        animation_details: widget
+            .wraps
+            .iter()
+            .filter_map(|wrap| {
+                wrap.detail.as_ref().map(|detail| {
+                    let mut value = animation_detail_json(detail);
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("label".into(), serde_json::json!(wrap.label()));
+                    }
+                    value
+                })
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn animation_detail_json(detail: &sclbench_hmi::AnimationDetail) -> serde_json::Value {
+    use sclbench_hmi::{AnimationDetail, EnableDetail, MovementDetail, VisibilityDetail};
+    use serde_json::json;
+    match detail {
+        AnimationDetail::Visibility(VisibilityDetail::Known(visibility)) => json!({
+            "kind": "visibility",
+            "state": if visibility.visible { "visible" } else { "hidden" },
+            "range": format!("{}..{}", visibility.from, visibility.to),
+        }),
+        AnimationDetail::Visibility(VisibilityDetail::Condition(condition)) => json!({
+            "kind": "visibility",
+            "condition": {
+                "count": condition.count,
+                "mode": condition.mode,
+                "mask": format!("0x{:08x}", condition.mask),
+                "states": condition.states,
+            },
+        }),
+        AnimationDetail::Visibility(VisibilityDetail::Unread(reason)) => json!({
+            "kind": "visibility",
+            "reason": reason,
+        }),
+        AnimationDetail::Enable(EnableDetail::Known { enabled, from, to }) => json!({
+            "kind": "enable",
+            "state": if *enabled { "enabled" } else { "disabled" },
+            "range": format!("{from}..{to}"),
+        }),
+        AnimationDetail::Enable(EnableDetail::Unread(reason)) => json!({
+            "kind": "enable",
+            "reason": reason,
+        }),
+        AnimationDetail::Movement(MovementDetail::Known { from, to, dx, dy }) => json!({
+            "kind": "movement",
+            "range": format!("{from}..{to}"),
+            "dx": dx,
+            "dy": dy,
+        }),
+        AnimationDetail::Movement(MovementDetail::Unproven(reason))
+        | AnimationDetail::Movement(MovementDetail::Unread(reason)) => json!({
+            "kind": "movement",
+            "reason": reason,
+        }),
+    }
+}
+
+pub(super) fn appearance_json(detail: &sclbench_hmi::AppearanceDetail) -> serde_json::Value {
+    use serde_json::json;
+    match detail {
+        sclbench_hmi::AppearanceDetail::Known(appearance) => json!({
+            "type": appearance.kind.label(),
+            "rows": appearance
+                .rows
+                .iter()
+                .map(|row| json!({
+                    "range": row.range_label(),
+                    "foreground": row.foreground_label(),
+                    "background": row.background_label(),
+                    "flashing": row.flashing,
+                }))
+                .collect::<Vec<_>>(),
+        }),
+        sclbench_hmi::AppearanceDetail::Unread(reason) => json!({
+            "reason": reason,
+        }),
     }
 }
 
@@ -719,6 +879,7 @@ pub fn text(data: &Pdata) -> String {
         }
     }
     out.push_str(&format!("Screens ({}):\n", data.screens.len()));
+    let panel_names = screen_names_map(data);
     for screen in &data.screens {
         out.push_str(&format!(
             "  [{}] {} {}x{}, {} widgets\n",
@@ -752,14 +913,48 @@ pub fn text(data: &Pdata) -> String {
                 .map_or_else(String::new, |label| {
                     format!(" nearby=\"{}\"", one_line(&label))
                 });
+            let wrappers = if widget.wraps.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " wrapper=\"{}\"",
+                    widget
+                        .wraps
+                        .iter()
+                        .map(|wrap| wrap.label())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            };
             out.push_str(&format!(
-                "    {} rect={} tag={} caption=\"{}\"{}\n",
+                "    {} rect={} tag={} caption=\"{}\"{nearby}{wrappers}\n",
                 widget.kind,
                 rect,
                 tag,
                 one_line(&widget.caption),
-                nearby
             ));
+            for wrap in &widget.wraps {
+                for line in wrap.show_lines() {
+                    out.push_str(&format!("      {line}\n"));
+                }
+            }
+            for event in &widget.events {
+                let actions = event
+                    .actions
+                    .iter()
+                    .map(|action| {
+                        event_action_text(action, &|number| panel_names.get(&number).cloned())
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                out.push_str(&format!("      Event {}: {}\n", event.event, actions));
+            }
+            for event in &widget.events_not_read {
+                out.push_str(&format!(
+                    "      Event not read: {} in {}[{}] event 0x{:08x}\n",
+                    event.widget_section, event.section, event.index, event.field3
+                ));
+            }
         }
     }
     out.push_str(&format!("Alarms ({}):\n", data.alarms.len()));
@@ -939,6 +1134,18 @@ mod tests {
                     section: "FUNC_SETPASSWOR".into(),
                     index: 9,
                 },
+                Action::SetBitInTag {
+                    tag: None,
+                    tag_name: Some("Mode_W".into()),
+                    address: None,
+                    bit: 3,
+                },
+                Action::InvertBitInTag {
+                    tag: None,
+                    tag_name: Some("Mode_W".into()),
+                    address: None,
+                    bit: 5,
+                },
             ],
         });
         data.events.by_screen.push(ScreenEvents {
@@ -994,9 +1201,298 @@ mod tests {
             value["events"]["global"][0]["actions"][2],
             "SecuritySkipped(FUNC_SETPASSWOR)"
         );
+        assert_eq!(
+            value["events"]["global"][0]["actions"][3],
+            "SetBitInTag(Mode_W, 3)"
+        );
+        assert_eq!(
+            value["events"]["global"][0]["actions"][4],
+            "InvertBitInTag(Mode_W, 5)"
+        );
         assert_eq!(value["events"]["by_screen"][0]["screen_index"], 0);
         assert_eq!(value["events"]["by_screen"][0]["uses_global"], false);
         assert_eq!(value["skipped_extras"][0]["section"], "FUNC_LINSCALE");
         assert!(!json(&data).unwrap().contains("\"index\":9"));
+    }
+
+    #[test]
+    fn text_and_json_show_widget_events_and_unread_sections() {
+        let mut data = empty_pdata();
+        data.screens.push(Screen {
+            index: 0,
+            name: "Main".into(),
+            width: 320,
+            height: 240,
+            widgets: vec![Widget {
+                record_index: 0,
+                kind: sclbench_hmi::WidgetKind::ViewButtons,
+                rect: Some(sclbench_hmi::Rect {
+                    x1: 10,
+                    y1: 10,
+                    x2: 50,
+                    y2: 30,
+                }),
+                caption: "Start".into(),
+                captions: Vec::new(),
+                tag: None,
+                events: vec![sclbench_hmi::WidgetEvent {
+                    event: "OnClick".into(),
+                    field3: 0x8000_0000,
+                    actions: vec![Action::SetLanguage { value: -1 }],
+                }],
+                events_not_read: vec![sclbench_hmi::WidgetEventNotRead {
+                    section: "FUNC_X".into(),
+                    index: 0,
+                    field3: 0x8019_0000,
+                    widget_section: "VIEW_STATEBUTTO".into(),
+                }],
+                wraps: Vec::new(),
+            }],
+        });
+        let rendered = text(&data);
+        assert!(
+            rendered.contains(
+                "VIEW_BUTTONS rect=(10,10,50,30) tag=- caption=\"Start\"\n      Event OnClick: SetLanguage(-1)"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Event not read: VIEW_STATEBUTTO in FUNC_X[0] event 0x80190000"),
+            "{rendered}"
+        );
+        let document = json(&data).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&document).unwrap();
+        let widget = &value["screens"][0]["widgets"][0];
+        assert_eq!(widget["events"][0]["event"], "OnClick");
+        assert_eq!(widget["events"][0]["field3"], "0x80000000");
+        assert_eq!(widget["events"][0]["actions"][0], "SetLanguage(-1)");
+        assert_eq!(
+            widget["events_not_read"][0]["widget_section"],
+            "VIEW_STATEBUTTO"
+        );
+        assert_eq!(widget["events_not_read"][0]["section"], "FUNC_X");
+        assert_eq!(widget["events_not_read"][0]["index"], 0);
+        assert_eq!(widget["events_not_read"][0]["field3"], "0x80190000");
+    }
+
+    #[test]
+    fn appearance_animation_is_shown_with_its_tag() {
+        let mut data = empty_pdata();
+        data.screens.push(sclbench_hmi::Screen {
+            index: 0,
+            name: "Anim".into(),
+            width: 320,
+            height: 240,
+            widgets: vec![sclbench_hmi::Widget {
+                record_index: 1,
+                kind: sclbench_hmi::WidgetKind::ViewButtons,
+                rect: Some(sclbench_hmi::Rect {
+                    x1: 10,
+                    y1: 10,
+                    x2: 90,
+                    y2: 30,
+                }),
+                caption: "A01".into(),
+                captions: Vec::new(),
+                tag: None,
+                events: Vec::new(),
+                events_not_read: Vec::new(),
+                wraps: vec![sclbench_hmi::WidgetWrap {
+                    kind: sclbench_hmi::WidgetWrapKind::Appearance,
+                    tag: Some("Level_SP".into()),
+                    tag_index: Some(0),
+                    appearance: Some(sclbench_hmi::AppearanceDetail::Known(
+                        sclbench_hmi::Appearance {
+                            kind: sclbench_hmi::AppearanceKind::Integer,
+                            rows: vec![sclbench_hmi::AppearanceRow {
+                                from: 0,
+                                to: 10,
+                                foreground: 0x000000,
+                                background: 0xff0000,
+                                flashing: true,
+                            }],
+                        },
+                    )),
+                    detail: None,
+                }],
+            }],
+        });
+        let rendered = text(&data);
+        assert!(
+            rendered.contains(
+                "VIEW_BUTTONS rect=(10,10,90,30) tag=- caption=\"A01\" wrapper=\"appearance by Level_SP\""
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("appearance by Level_SP (integer)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("range 0..10: foreground #000000, background #ff0000, flashing yes"),
+            "{rendered}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json(&data).unwrap()).unwrap();
+        assert_eq!(
+            value["screens"][0]["widgets"][0]["wrappers"][0],
+            "appearance by Level_SP"
+        );
+        let appearance = &value["screens"][0]["widgets"][0]["appearances"][0];
+        assert_eq!(appearance["label"], "appearance by Level_SP");
+        assert_eq!(appearance["type"], "integer");
+        assert_eq!(appearance["rows"][0]["range"], "0..10");
+        assert_eq!(appearance["rows"][0]["foreground"], "#000000");
+        assert_eq!(appearance["rows"][0]["background"], "#ff0000");
+        assert_eq!(appearance["rows"][0]["flashing"], true);
+    }
+
+    #[test]
+    fn visibility_enable_and_movement_animations_are_shown_with_details_and_json() {
+        use sclbench_hmi::{
+            AnimationDetail, EnableDetail, MovementDetail, Visibility, VisibilityDetail,
+            WidgetWrap, WidgetWrapKind,
+        };
+        let mut data = empty_pdata();
+        data.screens.push(sclbench_hmi::Screen {
+            index: 0,
+            name: "Anim".into(),
+            width: 320,
+            height: 240,
+            widgets: vec![sclbench_hmi::Widget {
+                record_index: 1,
+                kind: sclbench_hmi::WidgetKind::ViewButtons,
+                rect: Some(sclbench_hmi::Rect {
+                    x1: 10,
+                    y1: 10,
+                    x2: 90,
+                    y2: 30,
+                }),
+                caption: "A04".into(),
+                captions: Vec::new(),
+                tag: None,
+                events: Vec::new(),
+                events_not_read: Vec::new(),
+                wraps: vec![
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Visibility {
+                            visible: Some(true),
+                        },
+                        tag: Some("Pump_On".into()),
+                        tag_index: Some(0),
+                        appearance: None,
+                        detail: Some(AnimationDetail::Visibility(VisibilityDetail::Known(
+                            Visibility {
+                                visible: true,
+                                from: 1,
+                                to: 1,
+                            },
+                        ))),
+                    },
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Enable,
+                        tag: Some("Valve_Open".into()),
+                        tag_index: Some(1),
+                        appearance: None,
+                        detail: Some(AnimationDetail::Enable(EnableDetail::Known {
+                            enabled: false,
+                            from: 1,
+                            to: 1,
+                        })),
+                    },
+                    WidgetWrap {
+                        kind: WidgetWrapKind::Movement,
+                        tag: Some("Level_SP".into()),
+                        tag_index: Some(2),
+                        appearance: None,
+                        detail: Some(AnimationDetail::Movement(MovementDetail::Known {
+                            from: 0,
+                            to: 1,
+                            dx: 0,
+                            dy: 95,
+                        })),
+                    },
+                ],
+            }],
+        });
+        let rendered = text(&data);
+        assert!(
+            rendered.contains(
+                "wrapper=\"visible by Pump_On; disabled by Valve_Open; moves by Level_SP\""
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("visible by Pump_On: range 1..1"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("disabled by Valve_Open: range 1..1 (disabled state not compared)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("moves by Level_SP: range 0..1, dx 0, dy 95"),
+            "{rendered}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json(&data).unwrap()).unwrap();
+        let details = &value["screens"][0]["widgets"][0]["animation_details"];
+        assert_eq!(details[0]["label"], "visible by Pump_On");
+        assert_eq!(details[0]["kind"], "visibility");
+        assert_eq!(details[0]["state"], "visible");
+        assert_eq!(details[0]["range"], "1..1");
+        assert_eq!(details[1]["label"], "disabled by Valve_Open");
+        assert_eq!(details[1]["kind"], "enable");
+        assert_eq!(details[1]["state"], "disabled");
+        assert_eq!(details[2]["label"], "moves by Level_SP");
+        assert_eq!(details[2]["kind"], "movement");
+        assert_eq!(details[2]["range"], "0..1");
+        assert_eq!(details[2]["dx"], 0);
+        assert_eq!(details[2]["dy"], 95);
+    }
+
+    #[test]
+    fn wrapped_widget_is_shown_with_its_short_wrapper_label() {
+        let mut data = empty_pdata();
+        data.screens.push(sclbench_hmi::Screen {
+            index: 0,
+            name: "Anim".into(),
+            width: 320,
+            height: 240,
+            widgets: vec![sclbench_hmi::Widget {
+                record_index: 4,
+                kind: sclbench_hmi::WidgetKind::ViewButtons,
+                rect: Some(sclbench_hmi::Rect {
+                    x1: 10,
+                    y1: 10,
+                    x2: 90,
+                    y2: 30,
+                }),
+                caption: "A04".into(),
+                captions: Vec::new(),
+                tag: None,
+                events: Vec::new(),
+                events_not_read: Vec::new(),
+                wraps: vec![sclbench_hmi::WidgetWrap {
+                    kind: sclbench_hmi::WidgetWrapKind::Visibility {
+                        visible: Some(true),
+                    },
+                    tag: Some("Pump_On".into()),
+                    tag_index: None,
+                    appearance: None,
+                    detail: None,
+                }],
+            }],
+        });
+        let rendered = text(&data);
+        assert!(
+            rendered.contains(
+                "VIEW_BUTTONS rect=(10,10,90,30) tag=- caption=\"A04\" wrapper=\"visible by Pump_On\""
+            ),
+            "{rendered}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json(&data).unwrap()).unwrap();
+        assert_eq!(
+            value["screens"][0]["widgets"][0]["wrappers"][0],
+            "visible by Pump_On"
+        );
     }
 }

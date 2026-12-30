@@ -76,12 +76,13 @@ fn screen_who(screen: &super::super::model::Screen) -> String {
 /// screen. Leave out only the bindings that equal a global one; every other
 /// binding still takes part in the comparison.
 fn panel_screen_events(panel: &Model, screen: &super::super::model::Screen) -> Vec<EventBinding> {
+    let all = || screen.events.iter();
     if screen.number.is_some() {
-        return screen.events.clone();
+        return all().cloned().collect();
     }
     let mut used_global = vec![false; panel.global_events.len()];
     let mut out = Vec::new();
-    for binding in &screen.events {
+    for binding in all() {
         let matched = panel
             .global_events
             .iter()
@@ -99,6 +100,8 @@ fn compare_bindings(
     screen: Option<&str>,
     left: &[EventBinding],
     right: &[EventBinding],
+    left_unread: bool,
+    right_unread: bool,
     diff: &mut EventDiff,
 ) {
     let mut used = vec![false; right.len()];
@@ -130,6 +133,10 @@ fn compare_bindings(
                     });
                 }
             }
+            None if right_unread => {
+                // An event missing on a side that has an unread event may be
+                // that event; the unread row already reports it as not compared.
+            }
             None => {
                 diff.only_a += 1;
                 diff.rows.push(EventRow {
@@ -144,6 +151,9 @@ fn compare_bindings(
     }
     for (index, binding) in right.iter().enumerate() {
         if used[index] {
+            continue;
+        }
+        if left_unread {
             continue;
         }
         diff.only_b += 1;
@@ -161,6 +171,8 @@ fn compare_bindings(
 struct PanelCompilerNotes {
     protected_levels: BTreeSet<u32>,
     ack_addition: bool,
+    default_ack: bool,
+    default_show_alarm: bool,
 }
 
 /// Compiler and panel-runtime additions that wrap or follow an action already
@@ -228,6 +240,50 @@ fn flatten_project_actions(actions: &[Action]) -> Vec<Action> {
 
 fn binding_edge(trigger: &str) -> &str {
     trigger.split_whitespace().next().unwrap_or(trigger)
+}
+
+fn has_binding(events: &[EventBinding], key: &str, edge: &str) -> bool {
+    events
+        .iter()
+        .any(|binding| binding.key == key && binding_edge(&binding.trigger) == edge)
+}
+
+/// Drop the alarm bindings the compiler writes into the panel's global
+/// template when the project defines nothing for that key and edge. They are
+/// reported in one explanation, like the other compiler additions. A project
+/// ACK action still compares.
+fn filter_panel_default_globals(
+    project: &[EventBinding],
+    panel: &[EventBinding],
+    notes: &mut PanelCompilerNotes,
+) -> Vec<EventBinding> {
+    panel
+        .iter()
+        .filter(|binding| {
+            if binding_edge(&binding.trigger) != "press" {
+                return true;
+            }
+            if binding.key == "ACK"
+                && !has_binding(project, "ACK", "press")
+                && matches!(binding.raw_actions.as_slice(), [Action::QuitMessage])
+            {
+                notes.default_ack = true;
+                return false;
+            }
+            if binding.key == "mod30+VK_48"
+                && !has_binding(project, "mod30+VK_48", "press")
+                && matches!(
+                    binding.raw_actions.as_slice(),
+                    [Action::MessageWindow { op: 6, .. }]
+                )
+            {
+                notes.default_show_alarm = true;
+                return false;
+            }
+            true
+        })
+        .cloned()
+        .collect()
 }
 
 /// Equivalence that cannot be proven from the records we read. These two
@@ -314,6 +370,8 @@ fn compare_bindings_cross(
     right: &[EventBinding],
     left_panel: bool,
     right_panel: bool,
+    left_unread: bool,
+    right_unread: bool,
     screen_names_left: &BTreeMap<u32, String>,
     screen_names_right: &BTreeMap<u32, String>,
     notes: &mut PanelCompilerNotes,
@@ -366,6 +424,7 @@ fn compare_bindings_cross(
                     }
                 }
             }
+            None if right_unread => {}
             None => {
                 diff.only_a += 1;
                 diff.rows.push(EventRow {
@@ -380,6 +439,9 @@ fn compare_bindings_cross(
     }
     for (index, binding) in right.iter().enumerate() {
         if used[index] {
+            continue;
+        }
+        if left_unread {
             continue;
         }
         diff.only_b += 1;
@@ -420,22 +482,107 @@ fn wrap_event_diff(diff: EventDiff) -> EventComparison {
     }
 }
 
+fn widget_event_key(widget: &super::super::model::WidgetModel) -> String {
+    if let Some(name) = &widget.name {
+        return name.clone();
+    }
+    if let Some(caption) = widget
+        .captions
+        .iter()
+        .find(|caption| !caption.text.trim().is_empty())
+    {
+        return caption.text.trim().to_owned();
+    }
+    if let Some(rect) = &widget.rect {
+        return format!("{} {}", widget.kind, rect.label());
+    }
+    widget.kind.clone()
+}
+
+fn widget_pair_key(
+    a: &super::super::model::WidgetModel,
+    b: &super::super::model::WidgetModel,
+) -> String {
+    if a.name.is_some() {
+        widget_event_key(a)
+    } else if b.name.is_some() {
+        widget_event_key(b)
+    } else {
+        widget_event_key(a)
+    }
+}
+
+fn widget_events_with_key(
+    widget: &super::super::model::WidgetModel,
+    key: &str,
+) -> Vec<EventBinding> {
+    widget
+        .events
+        .iter()
+        .map(|binding| {
+            let mut binding = binding.clone();
+            binding.key = key.to_owned();
+            binding
+        })
+        .collect()
+}
+
 pub(super) fn compare_events(
     a: &Model,
     b: &Model,
     screen_pairs: &[(usize, usize)],
+    widget_pairs: &[(usize, usize, usize, usize)],
 ) -> EventComparison {
     let a_panel = a.format.is_panel();
     let b_panel = b.format.is_panel();
     if a_panel && b_panel {
         let mut diff = empty_diff();
-        compare_bindings(None, &a.global_events, &b.global_events, &mut diff);
+        compare_bindings(
+            None,
+            &a.global_events,
+            &b.global_events,
+            false,
+            false,
+            &mut diff,
+        );
         for &(ai, bi) in screen_pairs {
             let (Some(screen_a), Some(screen_b)) = (a.screens.get(ai), b.screens.get(bi)) else {
                 continue;
             };
             let who = screen_who(screen_a);
-            compare_bindings(Some(&who), &screen_a.events, &screen_b.events, &mut diff);
+            compare_bindings(
+                Some(&who),
+                &screen_a.events,
+                &screen_b.events,
+                false,
+                false,
+                &mut diff,
+            );
+        }
+        for &(ai, wa, bi, wb) in widget_pairs {
+            let (Some(screen_a), Some(screen_b)) = (a.screens.get(ai), b.screens.get(bi)) else {
+                continue;
+            };
+            let (Some(widget_a), Some(widget_b)) = (
+                screen_a.widget_details.get(wa),
+                screen_b.widget_details.get(wb),
+            ) else {
+                continue;
+            };
+            let who = screen_who(screen_a);
+            let key = widget_pair_key(widget_a, widget_b);
+            let left = widget_events_with_key(widget_a, &key);
+            let right = widget_events_with_key(widget_b, &key);
+            let left_unread = !widget_a.unread_events.is_empty();
+            let right_unread = !widget_b.unread_events.is_empty();
+            compare_bindings(
+                Some(&who),
+                &left,
+                &right,
+                left_unread,
+                right_unread,
+                &mut diff,
+            );
         }
         return wrap_event_diff(diff);
     }
@@ -444,12 +591,25 @@ pub(super) fn compare_events(
     let mut unproved: BTreeMap<&'static str, usize> = BTreeMap::new();
     let names_a = model_screen_names(a);
     let names_b = model_screen_names(b);
+    let a_global;
+    let b_global;
+    let (a_global, b_global): (&[EventBinding], &[EventBinding]) = if a_panel {
+        a_global = filter_panel_default_globals(&b.global_events, &a.global_events, &mut notes);
+        (&a_global, &b.global_events)
+    } else if b_panel {
+        b_global = filter_panel_default_globals(&a.global_events, &b.global_events, &mut notes);
+        (&a.global_events, &b_global)
+    } else {
+        (&a.global_events, &b.global_events)
+    };
     compare_bindings_cross(
         None,
-        &a.global_events,
-        &b.global_events,
+        a_global,
+        b_global,
         a_panel,
         b_panel,
+        false,
+        false,
         &names_a,
         &names_b,
         &mut notes,
@@ -484,6 +644,54 @@ pub(super) fn compare_events(
             b_events,
             a_panel,
             b_panel,
+            false,
+            false,
+            &names_a,
+            &names_b,
+            &mut notes,
+            &mut unproved,
+            &mut diff,
+        );
+    }
+    for &(ai, wa, bi, wb) in widget_pairs {
+        let (Some(screen_a), Some(screen_b)) = (a.screens.get(ai), b.screens.get(bi)) else {
+            continue;
+        };
+        let (Some(widget_a), Some(widget_b)) = (
+            screen_a.widget_details.get(wa),
+            screen_b.widget_details.get(wb),
+        ) else {
+            continue;
+        };
+        let side_unread = |model: &Model,
+                           screen: &super::super::model::Screen,
+                           widget: &super::super::model::WidgetModel,
+                           panel: bool| {
+            if panel {
+                !widget.unread_events.is_empty()
+            } else {
+                !model.item_scripts_known
+                    || widget.name.as_ref().is_some_and(|name| {
+                        model
+                            .unread_item_event_keys
+                            .contains(&(screen.name.clone(), name.clone()))
+                    })
+            }
+        };
+        let a_unread = side_unread(a, screen_a, widget_a, a_panel);
+        let b_unread = side_unread(b, screen_b, widget_b, b_panel);
+        let who = screen_who(screen_a);
+        let key = widget_pair_key(widget_a, widget_b);
+        let a_widget_events = widget_events_with_key(widget_a, &key);
+        let b_widget_events = widget_events_with_key(widget_b, &key);
+        compare_bindings_cross(
+            Some(&who),
+            &a_widget_events,
+            &b_widget_events,
+            a_panel,
+            b_panel,
+            a_unread,
+            b_unread,
             &names_a,
             &names_b,
             &mut notes,
@@ -525,6 +733,19 @@ pub(super) fn compare_events(
             "The alarm acknowledgement after ACK is added on the panel and is not counted."
                 .to_owned(),
         );
+    }
+    if notes.default_ack || notes.default_show_alarm {
+        let (default, verb) = match (notes.default_ack, notes.default_show_alarm) {
+            (true, true) => (
+                "The default ACK AcknowledgeAlarm and mod30+VK_48 ShowAlarmWindow bindings",
+                "are",
+            ),
+            (true, false) => ("The default ACK AcknowledgeAlarm binding", "is"),
+            (false, _) => ("The default mod30+VK_48 ShowAlarmWindow binding", "is"),
+        };
+        explanations.push(format!(
+            "{default} {verb} added on the panel and not counted."
+        ));
     }
     EventComparison {
         diff,

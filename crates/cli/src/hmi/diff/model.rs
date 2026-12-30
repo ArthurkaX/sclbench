@@ -48,6 +48,12 @@ pub struct Model {
     pub screen_issues: BTreeMap<String, usize>,
     pub event_issues: BTreeMap<String, usize>,
     pub limit_issues: BTreeMap<String, usize>,
+    /// Event scripts on project screen items that were not read, when known.
+    pub item_scripts_not_read: usize,
+    pub item_scripts_known: bool,
+    /// Project screen and item names whose event script was not read, so
+    /// their panel widget events are left to the count instead of compared.
+    pub unread_item_event_keys: std::collections::BTreeSet<(String, String)>,
     /// Reader warnings of a `.hmi` project (for example row-count mismatch).
     pub warnings: Vec<Warning>,
     pub global_events: Vec<EventBinding>,
@@ -239,6 +245,20 @@ impl WidgetTagModel {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetWrapModel {
+    /// appearance, visibility, enable, movement or mode N.
+    pub kind: String,
+    /// The tag name, or `None` when the tag was not read.
+    pub tag: Option<String>,
+    /// The short label, for example `visible by Pump_On`.
+    pub label: String,
+    /// Unknown project animation names stay named but are not compared.
+    pub known: bool,
+    pub appearance: Option<sclbench_hmi::AppearanceDetail>,
+    pub detail: Option<sclbench_hmi::AnimationDetail>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct WidgetModel {
     pub kind: String,
     /// Project widget names are shown but never a difference: panels have none.
@@ -248,7 +268,13 @@ pub struct WidgetModel {
     pub layer: Option<i64>,
     pub captions: Vec<LocalizedText>,
     pub tag: Option<WidgetTagModel>,
+    pub tag_known: bool,
     pub text_list: Option<Vec<ListEntry>>,
+    pub events: Vec<EventBinding>,
+    /// Panel event references that could not be read, naming the section.
+    pub unread_events: Vec<String>,
+    /// Animations bound to this widget: kind, tag and short label.
+    pub wraps: Vec<WidgetWrapModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -257,6 +283,7 @@ pub struct Screen {
     pub name: String,
     pub width: u16,
     pub height: u16,
+    pub size_known: bool,
     pub widgets: usize,
     pub widget_details: Vec<WidgetModel>,
     pub events: Vec<EventBinding>,
@@ -339,6 +366,48 @@ pub(super) fn event_action_text(action: &Action, screen_names: &BTreeMap<u32, St
         Action::ResetBit {
             tag_name, address, ..
         } => format!("ResetBit({})", action_target(tag_name, address)),
+        Action::InvertBit {
+            tag_name, address, ..
+        } => format!("InvertBit({})", action_target(tag_name, address)),
+        Action::SetBitInTag {
+            tag_name,
+            address,
+            bit,
+            ..
+        } => format!("SetBitInTag({}, {bit})", action_target(tag_name, address)),
+        Action::ResetBitInTag {
+            tag_name,
+            address,
+            bit,
+            ..
+        } => format!("ResetBitInTag({}, {bit})", action_target(tag_name, address)),
+        Action::InvertBitInTag {
+            tag_name,
+            address,
+            bit,
+            ..
+        } => format!(
+            "InvertBitInTag({}, {bit})",
+            action_target(tag_name, address)
+        ),
+        Action::IncreaseValue {
+            tag_name,
+            address,
+            step,
+            ..
+        } => format!(
+            "IncreaseValue({}, {step})",
+            action_target(tag_name, address)
+        ),
+        Action::DecreaseValue {
+            tag_name,
+            address,
+            step,
+            ..
+        } => format!(
+            "DecreaseValue({}, {step})",
+            action_target(tag_name, address)
+        ),
         Action::SetTagValue {
             tag_name,
             address,
@@ -393,6 +462,12 @@ fn collect_unread_action_sections(action: &Action, out: &mut Vec<String>) {
         | Action::SetDeviceMode { .. }
         | Action::SetBit { .. }
         | Action::ResetBit { .. }
+        | Action::InvertBit { .. }
+        | Action::SetBitInTag { .. }
+        | Action::ResetBitInTag { .. }
+        | Action::InvertBitInTag { .. }
+        | Action::IncreaseValue { .. }
+        | Action::DecreaseValue { .. }
         | Action::SetTagValue { .. }
         | Action::QuitMessage
         | Action::ClearMessages => {}
@@ -461,7 +536,39 @@ fn project_event_bindings(
         .collect()
 }
 
-fn project_widget(widget: &sclbench_hmi::wincc::Widget, data: &Database) -> WidgetModel {
+fn widget_event_bindings(
+    key: String,
+    events: impl Iterator<Item = (String, Vec<Action>)>,
+    screen_names: &BTreeMap<u32, String>,
+) -> Vec<EventBinding> {
+    events
+        .map(|(event, raw_actions)| {
+            let mut unread_sections = Vec::new();
+            for action in &raw_actions {
+                collect_unread_action_sections(action, &mut unread_sections);
+            }
+            unread_sections.sort();
+            unread_sections.dedup();
+            EventBinding {
+                key: key.clone(),
+                trigger: event,
+                actions: raw_actions
+                    .iter()
+                    .map(|action| event_action_text(action, screen_names))
+                    .collect(),
+                raw_actions,
+                unread_sections,
+            }
+        })
+        .collect()
+}
+
+fn project_widget(
+    widget: &sclbench_hmi::wincc::Widget,
+    data: &Database,
+    item_events: &[sclbench_hmi::wincc::ItemEvent],
+    screen_names: &BTreeMap<u32, String>,
+) -> WidgetModel {
     let kind = match widget.kind {
         sclbench_hmi::wincc::WidgetKind::TextField => "TextField",
         sclbench_hmi::wincc::WidgetKind::Button => "Button",
@@ -502,7 +609,29 @@ fn project_widget(widget: &sclbench_hmi::wincc::Widget, data: &Database) -> Widg
             })
             .collect(),
         tag,
+        tag_known: widget.tag_known,
         text_list: None,
+        events: widget_event_bindings(
+            widget.name.clone(),
+            item_events
+                .iter()
+                .filter(|event| event.item_name == widget.name)
+                .map(|event| (event.event_name.clone(), event.actions.clone())),
+            screen_names,
+        ),
+        unread_events: Vec::new(),
+        wraps: widget
+            .animations
+            .iter()
+            .map(|animation| WidgetWrapModel {
+                kind: animation.kind_label(),
+                tag: animation.tag.clone(),
+                label: animation.label(),
+                known: animation.is_known(),
+                appearance: animation.appearance.clone(),
+                detail: animation.detail.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -581,13 +710,65 @@ fn panel_widget(widget: &sclbench_hmi::Widget, data: &sclbench_hmi::Pdata) -> Wi
             }
             .to_owned(),
         }),
+        tag_known: true,
         text_list: widget
             .tag
             .as_ref()
             .and_then(|tag| tag.symb_index)
             .and_then(|index| data.text_lists.iter().find(|list| list.index == index))
             .map(|list| panel_list_entries(&list.entries)),
+        events: widget_event_bindings(
+            widget_event_key(widget),
+            widget
+                .events
+                .iter()
+                .map(|event| (event.event.clone(), event.actions.clone())),
+            &panel_screen_names(data),
+        ),
+        unread_events: widget
+            .events_not_read
+            .iter()
+            .map(|event| {
+                format!(
+                    "{} in {} event 0x{:08x} not read",
+                    event.widget_section, event.section, event.field3
+                )
+            })
+            .collect(),
+        wraps: widget
+            .wraps
+            .iter()
+            .map(|wrap| WidgetWrapModel {
+                kind: wrap.kind_label(),
+                tag: wrap.tag.clone(),
+                label: wrap.label(),
+                known: wrap.is_known(),
+                appearance: wrap.appearance.clone(),
+                detail: wrap.detail.clone(),
+            })
+            .collect(),
     }
+}
+
+fn widget_event_key(widget: &sclbench_hmi::Widget) -> String {
+    if !widget.caption.trim().is_empty() {
+        return widget.caption.trim().replace('\n', "\\n");
+    }
+    widget.rect.map_or_else(
+        || format!("{}[{}]", widget.kind, widget.record_index),
+        |rect| format!("({},{},{},{})", rect.x1, rect.y1, rect.x2, rect.y2),
+    )
+}
+
+fn panel_screen_names(data: &sclbench_hmi::Pdata) -> BTreeMap<u32, String> {
+    data.screen_numbers
+        .iter()
+        .filter_map(|(number, index)| {
+            data.screens
+                .get(*index)
+                .map(|screen| (*number, screen.name.clone()))
+        })
+        .collect()
 }
 
 fn from_panel(path: &str, panel: &PanelFile) -> Model {
@@ -740,6 +921,7 @@ fn from_panel(path: &str, panel: &PanelFile) -> Model {
             name: screen.name.clone(),
             width: screen.width,
             height: screen.height,
+            size_known: true,
             widgets: screen.widgets.len(),
             widget_details: screen
                 .widgets
@@ -803,6 +985,9 @@ fn from_panel(path: &str, panel: &PanelFile) -> Model {
         screen_issues: BTreeMap::new(),
         event_issues: BTreeMap::new(),
         limit_issues: BTreeMap::new(),
+        item_scripts_not_read: 0,
+        item_scripts_known: true,
+        unread_item_event_keys: std::collections::BTreeSet::new(),
         warnings: Vec::new(),
         global_events,
         limits,
@@ -1069,38 +1254,53 @@ fn from_database(path: &str, data: &Database) -> Model {
             Some(screen.device) == selected_device
                 && !matches!(screen.kind, sclbench_hmi::wincc::ScreenKind::Template)
         })
-        .map(|screen| Screen {
-            number: if matches!(screen.kind, sclbench_hmi::wincc::ScreenKind::Overview) {
-                None
-            } else {
-                u32::try_from(screen.number).ok()
-            },
-            name: screen.name.clone(),
-            width: screen
-                .size
-                .as_ref()
-                .and_then(|size| u16::try_from(size.width).ok())
-                .unwrap_or(0),
-            height: screen
-                .size
-                .as_ref()
-                .and_then(|size| u16::try_from(size.height).ok())
-                .unwrap_or(0),
-            widgets: screen.widgets.len(),
-            widget_details: screen
-                .widgets
-                .iter()
-                .map(|widget| project_widget(widget, data))
-                .collect(),
-            events: data
-                .events
-                .by_screen
-                .iter()
-                .find(|events| {
-                    Some(events.device) == selected_device && events.screen_number == screen.number
-                })
-                .map(|events| project_event_bindings(&events.bindings, &screen_names))
-                .unwrap_or_default(),
+        .map(|screen| {
+            let size = screen.size.as_ref().and_then(|size| {
+                Some((
+                    u16::try_from(size.width).ok()?,
+                    u16::try_from(size.height).ok()?,
+                ))
+            });
+            Screen {
+                number: if matches!(screen.kind, sclbench_hmi::wincc::ScreenKind::Overview) {
+                    None
+                } else {
+                    u32::try_from(screen.number).ok()
+                },
+                name: screen.name.clone(),
+                width: size.map_or(0, |size| size.0),
+                height: size.map_or(0, |size| size.1),
+                size_known: size.is_some(),
+                widgets: screen.widgets.len(),
+                widget_details: screen
+                    .widgets
+                    .iter()
+                    .map(|widget| {
+                        let item_events: Vec<_> = data
+                            .events
+                            .item_events
+                            .iter()
+                            .filter(|event| {
+                                event.device == screen.device
+                                    && event.screen_number == screen.number
+                                    && event.item_name == widget.name
+                            })
+                            .cloned()
+                            .collect();
+                        project_widget(widget, data, &item_events, &screen_names)
+                    })
+                    .collect(),
+                events: data
+                    .events
+                    .by_screen
+                    .iter()
+                    .find(|events| {
+                        Some(events.device) == selected_device
+                            && events.screen_number == screen.number
+                    })
+                    .map(|events| project_event_bindings(&events.bindings, &screen_names))
+                    .unwrap_or_default(),
+            }
         })
         .collect();
     let global_events = data
@@ -1146,6 +1346,14 @@ fn from_database(path: &str, data: &Database) -> Model {
         screen_issues: data.screen_issues.clone(),
         event_issues: data.event_issues.clone(),
         limit_issues: data.limit_issues.clone(),
+        item_scripts_not_read: data.events.item_scripts_not_read.len(),
+        item_scripts_known: data.events.item_scripts_known,
+        unread_item_event_keys: data
+            .events
+            .item_scripts_not_read
+            .iter()
+            .map(|row| (row.screen_name.clone(), row.item_name.clone()))
+            .collect(),
         warnings: data.warnings.clone(),
         global_events,
         limits,
@@ -1211,7 +1419,9 @@ mod tests {
     fn project_widget(name: &str) -> sclbench_hmi::wincc::Widget {
         sclbench_hmi::wincc::Widget {
             captions: Vec::new(),
+            animations: Vec::new(),
             tag_index: None,
+            tag_known: true,
             group: None,
             kind: sclbench_hmi::wincc::WidgetKind::Button,
             name: name.into(),
@@ -1294,6 +1504,9 @@ mod tests {
                     bindings: vec![key_event("F4")],
                 }],
                 lifecycle_not_read: 0,
+                item_events: Vec::new(),
+                item_scripts_not_read: Vec::new(),
+                item_scripts_known: true,
             },
             event_issues: BTreeMap::new(),
             tags: Vec::new(),
@@ -1489,6 +1702,69 @@ mod tests {
         );
         assert_eq!(bindings.len(), 1);
         assert_eq!(bindings[0].unread_sections, vec!["FUNC_SETSYSVAR"]);
+    }
+
+    #[test]
+    fn bit_and_counter_action_text_keeps_their_numbers() {
+        let names = BTreeMap::new();
+        for (action, expected) in [
+            (
+                Action::SetBitInTag {
+                    tag: None,
+                    tag_name: Some("Mode_W".into()),
+                    address: None,
+                    bit: 3,
+                },
+                "SetBitInTag(Mode_W, 3)",
+            ),
+            (
+                Action::SetBitInTag {
+                    tag: None,
+                    tag_name: Some("Mode_W".into()),
+                    address: None,
+                    bit: 5,
+                },
+                "SetBitInTag(Mode_W, 5)",
+            ),
+            (
+                Action::ResetBitInTag {
+                    tag: None,
+                    tag_name: Some("Mode_W".into()),
+                    address: None,
+                    bit: 7,
+                },
+                "ResetBitInTag(Mode_W, 7)",
+            ),
+            (
+                Action::InvertBitInTag {
+                    tag: None,
+                    tag_name: Some("Mode_W".into()),
+                    address: None,
+                    bit: 9,
+                },
+                "InvertBitInTag(Mode_W, 9)",
+            ),
+            (
+                Action::IncreaseValue {
+                    tag: None,
+                    tag_name: Some("Level_SP".into()),
+                    address: None,
+                    step: 2,
+                },
+                "IncreaseValue(Level_SP, 2)",
+            ),
+            (
+                Action::DecreaseValue {
+                    tag: None,
+                    tag_name: Some("Level_SP".into()),
+                    address: None,
+                    step: -1,
+                },
+                "DecreaseValue(Level_SP, -1)",
+            ),
+        ] {
+            assert_eq!(event_action_text(&action, &names), expected);
+        }
     }
 
     #[test]

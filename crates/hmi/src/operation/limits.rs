@@ -14,7 +14,7 @@ use crate::container::Container;
 use crate::record::SkippedRecord;
 use crate::tags::Tag;
 use crate::text_lists::Symb;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limit {
@@ -116,6 +116,30 @@ fn header_and_refs(rec: &[u8]) -> Option<RecordParts<'_>> {
     Some((name, refs, &rec[body_off..]))
 }
 
+/// `LIMIT` records that only `VIEW_DARK` records refer to are the condition
+/// of a visibility or enable wrapper, not the bounds of a tag.  A record that
+/// any other record refers to as well stays a limit.
+fn limits_only_referenced_by_dark(container: &Container<'_>) -> BTreeSet<usize> {
+    let mut dark = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    container.for_each_record(|section, rec| {
+        let Some((_, refs, _)) = header_and_refs(rec) else {
+            return;
+        };
+        for &(sid, idx) in &refs {
+            if container.name_of(sid) != Some("LIMIT") {
+                continue;
+            }
+            if section == "VIEW_DARK" {
+                dark.insert(usize::from(idx));
+            } else {
+                other.insert(usize::from(idx));
+            }
+        }
+    });
+    dark.difference(&other).copied().collect()
+}
+
 pub(crate) fn parse_limits(
     container: &Container<'_>,
     by_var: &[Option<usize>],
@@ -162,6 +186,8 @@ pub(crate) fn parse_limits(
             auth_level: None,
         });
     }
+    let dark_only = limits_only_referenced_by_dark(container);
+    out.retain(|limit| !dark_only.contains(&limit.index));
     out
 }
 

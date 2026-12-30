@@ -17,7 +17,11 @@ fn project_screens_use_panel_widget_kinds_and_names_are_never_a_difference() {
         captions: vec![loc(1031, "de-DE", text)],
         tag: None,
         layer: None,
+        tag_known: true,
         text_list: None,
+        events: Vec::new(),
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
     };
     let panel_widget = WidgetModel {
         kind: "VIEW_OUT".into(),
@@ -31,16 +35,21 @@ fn project_screens_use_panel_widget_kinds_and_names_are_never_a_difference() {
         captions: vec![caption],
         tag: None,
         layer: None,
+        tag_known: true,
         text_list: Some(vec![entry(
             ListValue::Range { min: 0, max: 0 },
             vec![loc(1031, "de-DE", "List text")],
         )]),
+        events: Vec::new(),
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
     };
     let screen = |widgets: Vec<WidgetModel>| Screen {
         number: Some(1),
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: widgets.len(),
         widget_details: widgets,
         events: Vec::new(),
@@ -95,7 +104,11 @@ fn project_screen_unsupported_panel_kinds_are_not_compared_not_only_in_b() {
         captions: vec![loc(1031, "de-DE", "Start")],
         tag: None,
         layer: None,
+        tag_known: true,
         text_list: None,
+        events: Vec::new(),
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
     };
     let ocx = WidgetModel {
         kind: "VIEW_OCX".into(),
@@ -109,7 +122,11 @@ fn project_screen_unsupported_panel_kinds_are_not_compared_not_only_in_b() {
         captions: Vec::new(),
         tag: None,
         layer: None,
+        tag_known: true,
         text_list: None,
+        events: Vec::new(),
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
     };
     let mut project = model(FormatKind::Project);
     project
@@ -120,6 +137,7 @@ fn project_screen_unsupported_panel_kinds_are_not_compared_not_only_in_b() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 1,
         widget_details: vec![project_widget],
         events: Vec::new(),
@@ -130,6 +148,7 @@ fn project_screen_unsupported_panel_kinds_are_not_compared_not_only_in_b() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 2,
         widget_details: vec![
             WidgetModel {
@@ -144,7 +163,11 @@ fn project_screen_unsupported_panel_kinds_are_not_compared_not_only_in_b() {
                 captions: vec![loc(1031, "de-DE", "Start")],
                 tag: None,
                 layer: None,
+                tag_known: true,
                 text_list: None,
+                events: Vec::new(),
+                unread_events: Vec::new(),
+                wraps: Vec::new(),
             },
             ocx,
         ],
@@ -224,6 +247,110 @@ fn protected(level: u32, inner: sclbench_hmi::Action) -> sclbench_hmi::Action {
     }
 }
 
+fn set_bit_in_tag(name: &str, bit: u32) -> sclbench_hmi::Action {
+    sclbench_hmi::Action::SetBitInTag {
+        tag: None,
+        tag_name: Some(name.into()),
+        address: None,
+        bit,
+    }
+}
+
+#[test]
+fn different_bit_numbers_are_shown_and_compared() {
+    let binding = |bit| {
+        raw_binding(
+            "F1",
+            "press",
+            &[&format!("SetBitInTag(Mode_W, {bit})")],
+            vec![set_bit_in_tag("Mode_W", bit)],
+        )
+    };
+    let mut project = model(FormatKind::Project);
+    project.global_events = vec![binding(3)];
+    let mut same = model(FormatKind::Fwx);
+    same.global_events = vec![binding(3)];
+    let report = compare(&project, &same);
+    assert!(!report.differs, "{report:?}");
+    assert_eq!(report.events.as_ref().unwrap().differs, 0);
+
+    let mut changed = model(FormatKind::Fwx);
+    changed.global_events = vec![binding(5)];
+    let report = compare(&project, &changed);
+    assert!(report.differs, "{report:?}");
+    let events = report.events.as_ref().unwrap();
+    assert_eq!((events.in_both, events.differs), (1, 1));
+    let row = &events.rows[0];
+    assert_eq!(row.a.as_deref(), Some("SetBitInTag(Mode_W, 3)"));
+    assert_eq!(row.b.as_deref(), Some("SetBitInTag(Mode_W, 5)"));
+}
+
+#[test]
+fn panel_compiler_default_alarm_bindings_are_explained_not_a_difference() {
+    let shared = raw_binding("F1", "press", &["SetBit(Start)"], vec![set_bit("Start")]);
+    let mut project = model(FormatKind::Project);
+    project.global_events = vec![shared.clone()];
+    let mut panel = model(FormatKind::Fwx);
+    panel.global_events = vec![
+        raw_binding(
+            "ACK",
+            "press",
+            &["AcknowledgeAlarm()"],
+            vec![sclbench_hmi::Action::QuitMessage],
+        ),
+        raw_binding(
+            "mod30+VK_48",
+            "press",
+            &["ShowAlarmWindow()"],
+            vec![sclbench_hmi::Action::MessageWindow { index: 0, op: 6 }],
+        ),
+        shared,
+    ];
+    let explanation = "The default ACK AcknowledgeAlarm and mod30+VK_48 ShowAlarmWindow bindings are added on the panel and not counted.";
+    for (a, b) in [(&project, &panel), (&panel, &project)] {
+        let report = compare(a, b);
+        assert!(!report.differs, "{report:?}");
+        assert_eq!(report.exit_code, 0);
+        let events = report.events.as_ref().unwrap();
+        assert_eq!(
+            (events.in_both, events.only_a, events.only_b, events.differs),
+            (1, 0, 0, 0)
+        );
+        assert_eq!(report.explanations, vec![explanation.to_owned()]);
+        let text = render_text(&report, true);
+        assert_eq!(text.matches(explanation).count(), 1, "{text}");
+    }
+
+    let mut project_ack = model(FormatKind::Project);
+    project_ack.global_events = vec![raw_binding(
+        "ACK",
+        "press",
+        &["SetValue(T, 3)"],
+        vec![set_value("T", 3.0)],
+    )];
+    let mut panel_ack = model(FormatKind::Fwx);
+    panel_ack.global_events = vec![raw_binding(
+        "ACK",
+        "press",
+        &["AcknowledgeAlarm()"],
+        vec![sclbench_hmi::Action::QuitMessage],
+    )];
+    let report = compare(&project_ack, &panel_ack);
+    assert!(report.differs, "{report:?}");
+    let events = report.events.as_ref().unwrap();
+    assert_eq!((events.in_both, events.differs), (1, 1));
+    assert_eq!(events.rows[0].a.as_deref(), Some("SetValue(T, 3)"));
+    assert_eq!(events.rows[0].b.as_deref(), Some("AcknowledgeAlarm()"));
+    assert!(
+        !report
+            .explanations
+            .iter()
+            .any(|line| line.contains("default ACK")),
+        "{:?}",
+        report.explanations
+    );
+}
+
 #[test]
 fn project_panel_events_explain_protected_wrappers_and_ack_once() {
     let mut project = model(FormatKind::Project);
@@ -256,6 +383,7 @@ fn project_panel_events_explain_protected_wrappers_and_ack_once() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![raw_binding(
@@ -270,6 +398,7 @@ fn project_panel_events_explain_protected_wrappers_and_ack_once() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![raw_binding(
@@ -474,6 +603,7 @@ fn project_panel_events_leave_proofless_equivalences_not_compared() {
             name: "Main".into(),
             width: 320,
             height: 240,
+            size_known: true,
             widgets: 0,
             widget_details: Vec::new(),
             events,
@@ -507,6 +637,7 @@ fn project_panel_events_leave_proofless_equivalences_not_compared() {
             name: "Main".into(),
             width: 320,
             height: 240,
+            size_known: true,
             widgets: 0,
             widget_details: Vec::new(),
             events,
@@ -552,7 +683,11 @@ fn project_overview_and_panel_overview_ignore_case_and_header_height_but_compare
         captions: vec![loc(1031, "de-DE", text)],
         tag: None,
         layer: None,
+        tag_known: true,
         text_list: None,
+        events: Vec::new(),
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
     };
     let mut project = model(FormatKind::Project);
     project.screens.push(Screen {
@@ -560,6 +695,7 @@ fn project_overview_and_panel_overview_ignore_case_and_header_height_but_compare
         name: "OverView".into(),
         width: 320,
         height: 16,
+        size_known: true,
         widgets: 1,
         widget_details: vec![widget("TextField", Some("Header"), "Title")],
         events: Vec::new(),
@@ -570,6 +706,7 @@ fn project_overview_and_panel_overview_ignore_case_and_header_height_but_compare
         name: "Overview".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 1,
         widget_details: vec![widget("VIEW_OUT", None, "Title")],
         events: Vec::new(),
@@ -608,6 +745,7 @@ fn panel_global_binding_hides_one_equal_screen_copy_per_occurrence() {
         name: "OverView".into(),
         width: 320,
         height: 16,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: Vec::new(),
@@ -619,6 +757,7 @@ fn panel_global_binding_hides_one_equal_screen_copy_per_occurrence() {
         name: "Overview".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![binding.clone(), binding],
@@ -639,6 +778,7 @@ fn overview_name_does_not_ignore_number_or_height_when_numbers_are_not_zero() {
         name: "Overview".into(),
         width: 320,
         height,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: Vec::new(),
@@ -688,6 +828,7 @@ fn unnumbered_panel_screen_keeps_non_global_events_and_drops_equal_globals() {
         name: "OverView".into(),
         width: 320,
         height: 16,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: Vec::new(),
@@ -699,6 +840,7 @@ fn unnumbered_panel_screen_keeps_non_global_events_and_drops_equal_globals() {
         name: "Overview".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![binding("F2"), binding("F1")],
@@ -720,6 +862,7 @@ fn nearest_widget_pairing_above_the_limit_pairs_in_order_and_says_so() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 400,
         widget_details: (0..400)
             .map(|_| WidgetModel {
@@ -734,7 +877,11 @@ fn nearest_widget_pairing_above_the_limit_pairs_in_order_and_says_so() {
                 layer: None,
                 captions: vec![loc(1031, "de-DE", "Shifted")],
                 tag: None,
+                tag_known: true,
                 text_list: None,
+                events: Vec::new(),
+                unread_events: Vec::new(),
+                wraps: Vec::new(),
             })
             .collect(),
         events: Vec::new(),
@@ -769,6 +916,7 @@ fn captions_compare_raw_text_before_escaping() {
             name: "Main".into(),
             width: 320,
             height: 240,
+            size_known: true,
             widgets: 1,
             widget_details: vec![WidgetModel {
                 kind: "Button".into(),
@@ -782,7 +930,11 @@ fn captions_compare_raw_text_before_escaping() {
                 layer: Some(0),
                 captions: vec![loc(1031, "de-DE", text)],
                 tag: None,
+                tag_known: true,
                 text_list: None,
+                events: Vec::new(),
+                unread_events: Vec::new(),
+                wraps: Vec::new(),
             }],
             events: Vec::new(),
         });
@@ -816,7 +968,11 @@ fn project_layer_is_named_not_compared_with_panel() {
         layer,
         captions: vec![loc(1031, "de-DE", "Title")],
         tag: None,
+        tag_known: true,
         text_list: None,
+        events: Vec::new(),
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
     };
     let mut project = model(FormatKind::Project);
     project.screens.push(Screen {
@@ -824,6 +980,7 @@ fn project_layer_is_named_not_compared_with_panel() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 1,
         widget_details: vec![widget("TextField", Some(0))],
         events: Vec::new(),
@@ -834,6 +991,7 @@ fn project_layer_is_named_not_compared_with_panel() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 1,
         widget_details: vec![widget("VIEW_OUT", None)],
         events: Vec::new(),
@@ -862,7 +1020,11 @@ fn equal_content_widgets_pair_by_nearest_position_not_order() {
         captions: vec![loc(1031, "de-DE", "open")],
         tag: None,
         layer: None,
+        tag_known: true,
         text_list: None,
+        events: Vec::new(),
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
     };
     let mut a = model(FormatKind::Project);
     a.screens.push(Screen {
@@ -870,6 +1032,7 @@ fn equal_content_widgets_pair_by_nearest_position_not_order() {
         name: "Manual".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 2,
         widget_details: vec![
             text(Some("RIGHT"), 254, 0, 320, 19),
@@ -883,6 +1046,7 @@ fn equal_content_widgets_pair_by_nearest_position_not_order() {
         name: "Manual".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 2,
         // Reversed order and shifted down by 1 px.
         widget_details: vec![
@@ -1006,6 +1170,7 @@ fn project_only_unused_tag_limit_is_not_a_difference() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 1,
         widget_details: vec![WidgetModel {
             kind: "IOField".into(),
@@ -1019,7 +1184,11 @@ fn project_only_unused_tag_limit_is_not_a_difference() {
                 via: "direct".into(),
             }),
             layer: None,
+            tag_known: true,
             text_list: None,
+            events: Vec::new(),
+            unread_events: Vec::new(),
+            wraps: Vec::new(),
         }],
         events: Vec::new(),
     });
@@ -1051,6 +1220,7 @@ fn project_panel_events_pair_by_key_edge_and_screen_and_not_event_number() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![EventBinding {
@@ -1067,6 +1237,7 @@ fn project_panel_events_pair_by_key_edge_and_screen_and_not_event_number() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![EventBinding {
@@ -1112,6 +1283,7 @@ fn project_panel_limits_compare_values_by_tag_and_keep_tag_references_visible() 
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 1,
         widget_details: vec![WidgetModel {
             kind: "IOField".into(),
@@ -1125,7 +1297,11 @@ fn project_panel_limits_compare_values_by_tag_and_keep_tag_references_visible() 
                 via: "direct".into(),
             }),
             layer: None,
+            tag_known: true,
             text_list: None,
+            events: Vec::new(),
+            unread_events: Vec::new(),
+            wraps: Vec::new(),
         }],
         events: Vec::new(),
     });
@@ -1206,6 +1382,7 @@ fn two_projects_compare_screens_events_and_limits_and_leave_only_recipes_out() {
         name: "Main".into(),
         width: 320,
         height: 240,
+        size_known: true,
         widgets: 0,
         widget_details: Vec::new(),
         events: vec![raw_binding(
@@ -1245,4 +1422,419 @@ fn two_projects_compare_screens_events_and_limits_and_leave_only_recipes_out() {
     assert_eq!(report.limits.as_ref().unwrap().in_both, 1);
     assert!(report.recipes.is_none());
     assert!(report.not_compared.iter().any(|row| row.what == "recipes"));
+}
+
+#[test]
+fn unknown_project_screen_size_is_not_a_difference_but_a_known_one_is() {
+    let screen = |size_known: bool, width: u16, height: u16| Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width,
+        height,
+        size_known,
+        widgets: 0,
+        widget_details: Vec::new(),
+        events: Vec::new(),
+    };
+    let mut project = model(FormatKind::Project);
+    project.screens.push(screen(false, 0, 0));
+    let mut panel = model(FormatKind::Fwx);
+    panel.screens.push(screen(true, 320, 240));
+    let report = compare(&project, &panel);
+    assert!(!report.differs, "{report:?}");
+    let screens = report.screens.as_ref().unwrap();
+    assert_eq!(screens.differs, 0);
+    assert!(screens.differ_rows.is_empty());
+
+    let mut known = model(FormatKind::Project);
+    known.screens.push(screen(true, 200, 100));
+    let report = compare(&known, &panel);
+    assert!(report.differs);
+    let screens = report.screens.as_ref().unwrap();
+    assert_eq!(screens.differs, 1);
+    assert_eq!(screens.differ_rows[0].fields[0].name, "size");
+    assert_eq!(screens.differ_rows[0].fields[0].a, "200x100");
+    assert_eq!(screens.differ_rows[0].fields[0].b, "320x240");
+}
+
+#[test]
+fn unknown_project_field_tag_is_not_a_difference_but_a_missing_tag_is() {
+    let rect = Some(WidgetRect {
+        x1: 4,
+        y1: 5,
+        x2: 40,
+        y2: 25,
+    });
+    let project = |tag_known: bool| {
+        let mut project = model(FormatKind::Project);
+        project.screens.push(Screen {
+            number: Some(1),
+            name: "Main".into(),
+            width: 320,
+            height: 240,
+            size_known: true,
+            widgets: 1,
+            widget_details: vec![WidgetModel {
+                kind: "IOField".into(),
+                name: Some("IO Field_1".into()),
+                rect,
+                captions: Vec::new(),
+                tag: None,
+                layer: None,
+                tag_known,
+                text_list: None,
+                events: Vec::new(),
+                unread_events: Vec::new(),
+                wraps: Vec::new(),
+            }],
+            events: Vec::new(),
+        });
+        project
+    };
+    let mut panel = model(FormatKind::Fwx);
+    panel.screens.push(Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        size_known: true,
+        widgets: 1,
+        widget_details: vec![WidgetModel {
+            kind: "VIEW_IN".into(),
+            name: None,
+            rect,
+            captions: Vec::new(),
+            tag: Some(WidgetTagModel {
+                name: "Level_SP".into(),
+                address: "DB1.DBW4".into(),
+                type_text: "Int".into(),
+                via: "direct".into(),
+            }),
+            layer: None,
+            tag_known: true,
+            text_list: None,
+            events: Vec::new(),
+            unread_events: Vec::new(),
+            wraps: Vec::new(),
+        }],
+        events: Vec::new(),
+    });
+    let report = compare(&project(false), &panel);
+    assert!(!report.differs, "{report:?}");
+    assert_eq!(report.screens.as_ref().unwrap().differs, 0);
+
+    let report = compare(&project(true), &panel);
+    assert!(report.differs);
+    let screens = report.screens.as_ref().unwrap();
+    assert_eq!(screens.differs, 1);
+    let fields = &screens.differ_rows[0].fields;
+    assert!(
+        fields
+            .iter()
+            .any(|field| field.name.ends_with(" tag") && field.a == "none"),
+        "{fields:?}"
+    );
+}
+
+pub(super) fn event_widget(name: Option<&str>, caption: &str, actions: Vec<&str>) -> WidgetModel {
+    WidgetModel {
+        kind: if name.is_some() {
+            "Button".into()
+        } else {
+            "VIEW_BUTTONS".into()
+        },
+        name: name.map(str::to_owned),
+        rect: Some(WidgetRect {
+            x1: 10,
+            y1: 10,
+            x2: 50,
+            y2: 30,
+        }),
+        layer: None,
+        captions: vec![loc(1031, "de-DE", caption)],
+        tag: None,
+        tag_known: true,
+        text_list: None,
+        events: vec![EventBinding {
+            key: "placeholder".into(),
+            trigger: "OnClick".into(),
+            actions: actions.iter().map(|a| (*a).to_owned()).collect(),
+            raw_actions: Vec::new(),
+            unread_sections: Vec::new(),
+        }],
+        unread_events: Vec::new(),
+        wraps: Vec::new(),
+    }
+}
+
+pub(super) fn event_screen(widgets: Vec<WidgetModel>) -> Screen {
+    Screen {
+        number: Some(1),
+        name: "Main".into(),
+        width: 320,
+        height: 240,
+        size_known: true,
+        widgets: widgets.len(),
+        widget_details: widgets,
+        events: Vec::new(),
+    }
+}
+
+#[test]
+fn widget_events_are_compared_for_existing_widget_pairs() {
+    let mut project = model(FormatKind::Project);
+    project.screens.push(event_screen(vec![event_widget(
+        Some("Button_1"),
+        "Start",
+        vec!["SetBit(Tag_A)"],
+    )]));
+    let mut panel = model(FormatKind::Fwx);
+    panel.screens.push(event_screen(vec![event_widget(
+        None,
+        "Start",
+        vec!["SetBit(Tag_A)"],
+    )]));
+    let report = compare(&project, &panel);
+    assert!(!report.differs, "{report:?}");
+    let events = report.events.as_ref().expect("events comparison");
+    assert_eq!(
+        (events.in_both, events.differs, events.rows.len()),
+        (1, 0, 0)
+    );
+    assert!(
+        report
+            .not_compared
+            .iter()
+            .all(|row| !row.sections.contains(&"button_events")),
+        "{:?}",
+        report.not_compared
+    );
+
+    let mut changed = model(FormatKind::Fwx);
+    changed.screens.push(event_screen(vec![event_widget(
+        None,
+        "Start",
+        vec!["SetBit(Tag_A); SetBit(Tag_B)"],
+    )]));
+    let report = compare(&project, &changed);
+    assert!(report.differs);
+    let events = report.events.as_ref().expect("event diff");
+    assert_eq!(events.differs, 1);
+    assert_eq!(events.rows[0].key, "Button_1");
+    assert_eq!(events.rows[0].trigger, "OnClick");
+}
+
+#[test]
+fn project_item_with_unread_script_still_compares_its_read_events() {
+    let mut project = model(FormatKind::Project);
+    project.screens.push(event_screen(vec![event_widget(
+        Some("Button_1"),
+        "Start",
+        vec!["SetBit(Tag_A)"],
+    )]));
+    project.item_scripts_not_read = 1;
+    project
+        .unread_item_event_keys
+        .insert(("Main".into(), "Button_1".into()));
+    let mut panel = model(FormatKind::Fwx);
+    panel.screens.push(event_screen(vec![event_widget(
+        None,
+        "Start",
+        vec!["SetBit(Tag_A)"],
+    )]));
+    let report = compare(&project, &panel);
+    assert!(!report.differs, "{report:?}");
+    let events = report.events.as_ref().expect("events comparison");
+    assert_eq!(
+        (events.in_both, events.differs, events.rows.len()),
+        (1, 0, 0)
+    );
+    assert!(
+        report
+            .not_compared
+            .iter()
+            .any(|row| row.what.contains("button events (1)") && row.only_in == Some("A")),
+        "{:?}",
+        report.not_compared
+    );
+
+    let mut changed = model(FormatKind::Fwx);
+    changed.screens.push(event_screen(vec![event_widget(
+        None,
+        "Start",
+        vec!["SetBit(Tag_B)"],
+    )]));
+    let report = compare(&project, &changed);
+    assert!(report.differs, "{report:?}");
+    let events = report.events.as_ref().expect("events comparison");
+    assert_eq!((events.in_both, events.differs), (1, 1));
+    assert_eq!(events.rows[0].trigger, "OnClick");
+}
+
+#[test]
+fn panel_unread_event_keeps_shared_events_compared_and_absorbs_the_missing_one() {
+    let mut project = model(FormatKind::Project);
+    let mut project_widget = event_widget(Some("Button_1"), "Start", vec!["SetBit(Tag_A)"]);
+    project_widget.events.push(EventBinding {
+        key: "placeholder".into(),
+        trigger: "OnButtonDown".into(),
+        actions: vec!["SetBit(Tag_B)".into()],
+        raw_actions: Vec::new(),
+        unread_sections: Vec::new(),
+    });
+    project.screens.push(event_screen(vec![project_widget]));
+    let mut panel = model(FormatKind::Fwx);
+    let mut panel_widget = event_widget(None, "Start", vec!["SetBit(Tag_A)"]);
+    panel_widget
+        .unread_events
+        .push("VIEW_BUTTONS in FUNC_X event 0x80380000 not read".into());
+    panel.screens.push(event_screen(vec![panel_widget]));
+    let report = compare(&project, &panel);
+    assert!(!report.differs, "{report:?}");
+    let events = report.events.as_ref().expect("events comparison");
+    assert_eq!(
+        (events.in_both, events.only_a, events.only_b, events.differs),
+        (1, 0, 0, 0)
+    );
+    assert!(events.rows.is_empty(), "{:?}", events.rows);
+    assert!(
+        report
+            .not_compared
+            .iter()
+            .any(|row| row.what.contains("button events not read (1)") && row.only_in == Some("B")),
+        "{:?}",
+        report.not_compared
+    );
+
+    let mut changed = model(FormatKind::Fwx);
+    let mut changed_widget = event_widget(None, "Start", vec!["SetBit(Tag_Other)"]);
+    changed_widget
+        .unread_events
+        .push("VIEW_BUTTONS in FUNC_X event 0x80380000 not read".into());
+    changed.screens.push(event_screen(vec![changed_widget]));
+    let report = compare(&project, &changed);
+    assert!(report.differs, "{report:?}");
+    let events = report.events.as_ref().expect("events comparison");
+    assert_eq!(
+        (events.in_both, events.only_a, events.only_b, events.differs),
+        (1, 0, 0, 1)
+    );
+    assert_eq!(events.rows[0].trigger, "OnClick");
+}
+
+#[test]
+fn panel_pair_unread_event_does_not_report_an_event_missing_on_that_side() {
+    let mut panel_a = model(FormatKind::Fwx);
+    let mut left = event_widget(None, "Start", vec!["SetBit(Tag_A)"]);
+    left.unread_events
+        .push("VIEW_BUTTONS in FUNC_X event 0x80380000 not read".into());
+    panel_a.screens.push(event_screen(vec![left]));
+    let mut panel_b = model(FormatKind::Fwx);
+    let mut right = event_widget(None, "Start", vec!["SetBit(Tag_A)"]);
+    right.events.push(EventBinding {
+        key: "placeholder".into(),
+        trigger: "OnButtonDown".into(),
+        actions: vec!["SetBit(Tag_B)".into()],
+        raw_actions: Vec::new(),
+        unread_sections: Vec::new(),
+    });
+    panel_b.screens.push(event_screen(vec![right]));
+    let report = compare(&panel_a, &panel_b);
+    assert!(!report.differs, "{report:?}");
+    let events = report.events.as_ref().expect("events comparison");
+    assert_eq!(
+        (events.in_both, events.only_a, events.only_b, events.differs),
+        (1, 0, 0, 0)
+    );
+
+    let report = compare(&panel_b, &panel_a);
+    assert!(!report.differs, "{report:?}");
+    let events = report.events.as_ref().expect("events comparison");
+    assert_eq!(
+        (events.in_both, events.only_a, events.only_b, events.differs),
+        (1, 0, 0, 0)
+    );
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.what.contains("button events not read"))
+        .expect("unread event row");
+    assert_eq!(row.only_in, Some("B"));
+    assert_eq!(
+        row.what,
+        "button events not read (1): VIEW_BUTTONS in FUNC_X event 0x80380000 not read (1)"
+    );
+}
+
+#[test]
+fn unread_event_row_groups_by_widget_section_function_section_and_code() {
+    let mut panel_a = model(FormatKind::Fwx);
+    let mut left = event_widget(None, "Start", vec!["SetBit(Tag_A)"]);
+    left.unread_events = vec![
+        "VIEW_BUTTONS in FUNC_X event 0x80380000 not read".into(),
+        "VIEW_BUTTONS in FUNC_X event 0x80380000 not read".into(),
+        "VIEW_BUTTONS in FUNC_Y event 0x80380000 not read".into(),
+    ];
+    panel_a.screens.push(event_screen(vec![left]));
+    let mut panel_b = model(FormatKind::Fwx);
+    panel_b.screens.push(event_screen(vec![event_widget(
+        None,
+        "Start",
+        vec!["SetBit(Tag_A)"],
+    )]));
+    let report = compare(&panel_a, &panel_b);
+    let row = report
+        .not_compared
+        .iter()
+        .find(|row| row.only_in == Some("A") && row.what.starts_with("button events not read"))
+        .expect("unread event row");
+    assert_eq!(
+        row.what,
+        "button events not read (3): VIEW_BUTTONS in FUNC_X event 0x80380000 not read (2), VIEW_BUTTONS in FUNC_Y event 0x80380000 not read (1)"
+    );
+}
+
+#[test]
+fn an_unpaired_widget_is_reported_once_not_once_per_event() {
+    let mut project = model(FormatKind::Project);
+    project.screens.push(event_screen(vec![event_widget(
+        Some("Button_1"),
+        "Start",
+        vec!["SetBit(Tag_A)"],
+    )]));
+    let mut extra = event_widget(None, "Extra", vec!["SetBit(Tag_A)"]);
+    extra.events.push(EventBinding {
+        key: "placeholder".into(),
+        trigger: "OnButtonDown".into(),
+        actions: vec!["SetBit(Tag_B)".into()],
+        raw_actions: Vec::new(),
+        unread_sections: Vec::new(),
+    });
+    let mut panel = model(FormatKind::Fwx);
+    panel.screens.push(event_screen(vec![
+        event_widget(None, "Start", vec!["SetBit(Tag_A)"]),
+        extra,
+    ]));
+    let report = compare(&project, &panel);
+    assert!(report.differs);
+    assert_eq!(
+        report.events.as_ref().map_or(0, |events| events.rows.len()),
+        0
+    );
+    let screens = report.screens.as_ref().unwrap();
+    assert_eq!(screens.differs, 1);
+    assert_eq!(screens.only_b, 0);
+    let fields = &screens.differ_rows[0].fields;
+    assert_eq!(
+        fields
+            .iter()
+            .filter(|field| field.name.starts_with("widget "))
+            .count(),
+        1,
+        "{fields:?}"
+    );
+    assert!(
+        fields.iter().any(|field| field.name == "widgets"),
+        "{fields:?}"
+    );
 }

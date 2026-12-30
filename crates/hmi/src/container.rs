@@ -30,7 +30,7 @@ pub struct Section<'a> {
 #[derive(Debug, Clone)]
 pub struct Container<'a> {
     pub device_name: String,
-    sections: Vec<Section<'a>>,
+    pub(crate) sections: Vec<Section<'a>>,
     id_names: BTreeMap<u16, String>,
     pub skipped: Vec<SkippedRecord>,
 }
@@ -240,6 +240,15 @@ impl<'a> Container<'a> {
         self.sections.iter().any(|s| s.name == name)
     }
 
+    /// Visit every present record with its section name.
+    pub(crate) fn for_each_record(&self, mut visit: impl FnMut(&str, &[u8])) {
+        for section in &self.sections {
+            for record in section.records.iter().flatten() {
+                visit(&section.name, record);
+            }
+        }
+    }
+
     pub fn name_of(&self, id: u16) -> Option<&str> {
         self.id_names.get(&id).map(String::as_str)
     }
@@ -250,8 +259,74 @@ fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
-fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
+pub(crate) fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
     u32_at(data, offset)
+}
+
+pub(crate) fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
+    let bytes = data.get(offset..offset.checked_add(2)?)?;
+    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
+pub(crate) fn read_i32(data: &[u8], offset: usize) -> Option<i32> {
+    let bytes = data.get(offset..offset.checked_add(4)?)?;
+    Some(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+pub(crate) fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
+    let bytes: [u8; 8] = data.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
+    Some(u64::from_le_bytes(bytes))
+}
+
+pub(crate) fn read_i64(data: &[u8], offset: usize) -> Option<i64> {
+    let bytes: [u8; 8] = data.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
+    Some(i64::from_le_bytes(bytes))
+}
+
+pub(crate) fn align4(value: usize) -> usize {
+    (value + 3) & !3
+}
+
+/// Header and reference table shared by wrapper records and the records they
+/// point through. Returns the references as `(section, index, field3)` and the
+/// body offset.
+pub(crate) type RefsAndBody = (Vec<(u16, u16, u32)>, usize);
+
+pub(crate) fn refs_and_body(rec: &[u8]) -> Option<RefsAndBody> {
+    let header = if read_u16(rec, 0) == Some(3) {
+        let name_len = read_u16(rec, 2)?;
+        let end = usize::from(name_len).checked_mul(2)?.checked_add(4)?;
+        let header = align4(end);
+        if header > rec.len() {
+            return None;
+        }
+        header
+    } else {
+        4
+    };
+    if header > rec.len() {
+        return None;
+    }
+    let ref_count = read_u16(rec, header)?;
+    let ref_flags = read_u16(rec, header + 2)?;
+    let refs_end = usize::from(ref_count)
+        .checked_mul(8)?
+        .checked_add(header)?
+        .checked_add(4)?;
+    if refs_end > rec.len() {
+        return None;
+    }
+    let mut refs = Vec::with_capacity(usize::from(ref_count));
+    for r in 0..usize::from(ref_count) {
+        let at = header + 4 + r * 8;
+        refs.push((
+            read_u16(rec, at)?,
+            read_u16(rec, at + 2)?,
+            read_u32(rec, at + 4)?,
+        ));
+    }
+    let body = refs_end.checked_add(if ref_flags & 4 != 0 { 4 } else { 0 })?;
+    (body <= rec.len()).then_some((refs, body))
 }
 
 fn section_name(bytes: &[u8]) -> Option<String> {

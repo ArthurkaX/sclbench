@@ -49,6 +49,8 @@ mod shape;
 mod structure;
 #[path = "core/template.rs"]
 mod template;
+#[path = "core/tia.rs"]
+mod tia;
 #[path = "core/types.rs"]
 mod types;
 
@@ -63,6 +65,7 @@ pub use error::{Reason, Unsupported};
 pub use invokes::{Placed, Use};
 pub use machine::{Bits, Callees, DataMember, Program, Shift};
 pub use model::{BlockModel, Report as ModelReport, Verdict as ModelVerdict};
+pub use tia::tia_address_for_symbol;
 
 use frame::BlockType;
 use sclbench_mc7::{DecodedCode, Interface, Operand};

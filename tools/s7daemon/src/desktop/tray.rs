@@ -80,8 +80,35 @@ pub struct Shown {
     /// The model again for the window showing (`refresh`, a sync folder's state read): filled in
     /// place, not shown when the window is hidden.
     pub refresh: bool,
+    /// Hide the popup if it is currently shown without focus and without a file dialog open
+    /// (foreground moved away from TIA to another program).
+    pub hide: bool,
     /// The settings the tray runs with, for 8 Settings.
     pub settings: Settings,
+}
+
+impl Shown {
+    /// A request on the existing popup channel to hide an unfocused quick window.
+    pub fn hide_unfocused() -> Shown {
+        Shown {
+            pages: Vec::new(),
+            first: 0,
+            manager: None,
+            received: Instant::now(),
+            built_ms: 0.0,
+            hotkey: false,
+            live: None,
+            refresh: false,
+            hide: true,
+            settings: Settings {
+                ini: String::new(),
+                config: crate::config::Config::default(),
+                hotkey_problem: None,
+                reloaded: None,
+                sclbench: Err(String::new()),
+            },
+        }
+    }
 }
 
 /// Hands a run's conflicts to the conflict window; called on the run's thread, which then waits
@@ -138,6 +165,40 @@ pub(crate) static TRAY: AtomicUsize = AtomicUsize::new(0);
 /// The quick window shows: a sync folder's state read in the background or a run that ended
 /// fills it in place, and one that finished before the window showed refreshes it then.
 static SHOWING: Mutex<Showing> = Mutex::new(Showing::new());
+/// PID of the TIA Portal process running our job (`0` when no TIA run goes).
+#[cfg(windows)]
+static TIA_RUN_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(windows)]
+pub(crate) fn set_tia_run_pid(pid: u32) {
+    TIA_RUN_PID.store(pid, Ordering::Release);
+}
+
+/// `true` while a TIA run of ours goes and the foreground window belongs to that TIA process.
+/// Used by the quick window so TIA's flickering helper forms do not hide the progress view.
+#[cfg(windows)]
+pub fn foreground_is_active_tia_run() -> bool {
+    let run_pid = TIA_RUN_PID.load(Ordering::Acquire);
+    if run_pid == 0 {
+        return false;
+    }
+    let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    if fg.is_null() {
+        return false;
+    }
+    let root = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetAncestor(
+            fg,
+            windows_sys::Win32::UI::WindowsAndMessaging::GA_ROOT,
+        )
+    };
+    crate::desktop::wnd::pid_of(root) == run_pid
+}
+
+#[cfg(not(windows))]
+pub fn foreground_is_active_tia_run() -> bool {
+    false
+}
 
 /// The quick window was shown (`true`) or hidden.
 pub fn showing(shown: bool) {

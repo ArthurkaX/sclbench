@@ -84,18 +84,51 @@ pub(super) fn follow_foreground(event: Option<HWND>) {
     if hwnd.is_null() {
         return;
     }
+    let root_hwnd = root(hwnd);
     let seen = seen(hwnd, run_started);
+    // A window whose owner process could not be named is not remembered so the next tick asks again.
+    let remembered = if seen.exe.is_some() {
+        root_hwnd as isize
+    } else {
+        0
+    };
+    with(|s| s.front_root = remembered);
     let front = Front::of(&seen);
     let want = front.hotkey(running);
-    let new_front = with(|s| std::mem::replace(&mut s.front_logged, root(hwnd) as isize))
-        != root(hwnd) as isize;
-    if running && new_front {
+    // When the TIA quick window was left open without focus (over TIA during or after a run)
+    // and the foreground moves to another program, ask the window's thread to hide it.
+    let tia_shown = with(|s| s.shown_kind == menu::SceneKind::Tia);
+    if tia_shown
+        && front::hide_on_foreign_front(is_showing(), false, false, seen.ours, front == Front::Tia)
+    {
+        let popup = with(|s| s.popup.take());
+        if let Some(p) = popup {
+            p(Shown::hide_unfocused());
+            with(|s| s.popup = Some(p));
+        }
+    }
+    let pid = pid_of(root_hwnd);
+    let logged = front::LoggedFront {
+        pid,
+        front,
+        hotkey: want,
+    };
+    let new_front = running
+        && with(|s| {
+            if front::should_log_front(s.front_logged, logged) {
+                s.front_logged = Some(logged);
+                true
+            } else {
+                false
+            }
+        });
+    if new_front {
         log(&format!(
             "front during the run: [{}] '{}' {} pid {}{}: {}; hotkey {}",
             seen.class,
-            window_text(root(hwnd)).chars().take(60).collect::<String>(),
+            window_text(root_hwnd).chars().take(60).collect::<String>(),
             seen.exe.as_deref().unwrap_or("?"),
-            pid_of(root(hwnd)),
+            pid,
             seen.ghost_of
                 .as_deref()
                 .map_or(String::new(), |g| format!(" (ghost of {g})")),
@@ -138,6 +171,20 @@ pub(super) fn follow_foreground(event: Option<HWND>) {
         }
         _ => {}
     }
+}
+
+pub(super) fn handle_front_timer(_: HWND) -> LRESULT {
+    let hwnd = unsafe { GetForegroundWindow() };
+    let current = if hwnd.is_null() {
+        0
+    } else {
+        unsafe { GetAncestor(hwnd, GA_ROOT) as isize }
+    };
+    let last = with(|s| s.front_root);
+    if front::front_tick_action(last, current) == front::FrontTick::Changed {
+        follow_foreground(None);
+    }
+    0
 }
 
 pub(super) unsafe extern "system" fn on_foreground(

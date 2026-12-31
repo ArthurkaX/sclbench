@@ -155,9 +155,25 @@ fn handle_state(lparam: LPARAM) -> LRESULT {
     0
 }
 
+fn handle_tia_state(lparam: LPARAM) -> LRESULT {
+    let read = unsafe { Box::from_raw(lparam as *mut super::model::TiaRead) };
+    let (state, alive) = super::model::classify_tia_read(read.pid, read.res);
+    let shown = with(|s| s.tia.apply_state(read.pid, state, alive.as_deref()));
+    if shown {
+        refresh(true);
+    }
+    0
+}
+
 fn handle_tip(hwnd: HWND) -> LRESULT {
     if let Some(run) = with(|s| s.run.clone()) {
-        set_tip(hwnd, &run.tip());
+        // Keep the TIA permission prompt tip visible until the first progress arrives.
+        let waiting_tia = (run.what.starts_with("TIA export of ")
+            || run.what.starts_with("TIA create "))
+            && run.meter.stage().is_none();
+        if !waiting_tia {
+            set_tip(hwnd, &run.tip());
+        }
     }
     0
 }
@@ -209,9 +225,15 @@ fn log_done(done: &Done) {
                 ));
             }
         }
+        if let Some(td) = &done.tia {
+            menu::apply_tia_done(&mut s.tia, td.pid, td.sync_dir.as_deref(), td.note.clone());
+        }
         s.last_open = done.open.clone();
         stage
     });
+    if let Some(td) = &done.tia {
+        super::model::read_tia_later(td.pid);
+    }
     log(&format!(
         "{}: {:?} (last stage {})",
         done.what,
@@ -350,6 +372,9 @@ fn handle_done(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             });
         });
     }
+    if done.tia.is_some() {
+        crate::desktop::tray::set_tia_run_pid(0);
+    }
     unsafe { KillTimer(hwnd, TIP_TIMER) };
     set_tip(hwnd, TIP);
     set_icon(hwnd, with(|s| s.run.is_some()));
@@ -368,6 +393,7 @@ fn handle_done(hwnd: HWND, lparam: LPARAM) -> LRESULT {
         online_restore,
         compare,
         project: _,
+        tia: _,
     } = *done;
     if let Some(event) = &event {
         serve::send(&Event::Done(event.clone()));
@@ -419,7 +445,9 @@ pub(super) unsafe extern "system" fn wndproc(
             0
         }
         WM_STATE => handle_state(lparam),
+        WM_TIA_STATE => handle_tia_state(lparam),
         WM_TIMER if wparam == TIP_TIMER => handle_tip(hwnd),
+        WM_TIMER if wparam == FRONT_TIMER => super::foreground::handle_front_timer(hwnd),
         WM_CHOOSE => handle_choose(hwnd, wparam, lparam),
         WM_DISMISS => {
             with(|s| s.last_result = None);

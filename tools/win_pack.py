@@ -23,6 +23,8 @@ HELPERS = ('s7read32.exe', 's7write32.exe')
 # DLL, no resources (a manifest would show it Windows 10, and the Manager then misses its changes)
 TARGET32 = 'i686-pc-windows-gnu'
 SESSION_HELPER = 's7com32.exe'
+TIA_HELPER = 's7tia.exe'
+TIA_HELPER_CONFIG = 's7tia.exe.config'
 # the mingw runtime (libgcc_s_seh-1, libstdc++-6, libwinpthread-1) is the only thing an exe imports that
 # Windows does not bring; every other name (kernel32, d3d11, api-ms-win-*, icuuc, ...) is a system DLL
 RUNTIME_DLL = re.compile(r'^lib[\w+.-]*\.dll$', re.I)
@@ -107,11 +109,12 @@ First commands
 """
 
 
-def layout(exes, dlls, readme=README, helpers=()):
+def layout(exes, dlls, readme=README, helpers=(), extras=()):
     """The pack as (kind, source, path inside the pack) rows: kind is 'file' (copied from source) or
-    'text' (source is the text). exes, dlls and helpers are paths."""
+    'text' (source is the text). exes, dlls, helpers and extras are paths."""
     rows = [('file', e, os.path.basename(e)) for e in exes]
     rows += [('file', h, os.path.basename(h)) for h in helpers]
+    rows += [('file', x, os.path.basename(x)) for x in extras]
     rows += [('file', d, os.path.basename(d)) for d in dlls]
     rows.append(('text', readme, 'README.txt'))
     names = [r[2].lower() for r in rows]
@@ -165,12 +168,29 @@ def build_commands(jobs, target_dir):
             head32 + ['-p', 's7com'] + common]
 
 
+def find_tia_extras(tia_dir):
+    """Returns [s7tia.exe, s7tia.exe.config?] when built, else []."""
+    exe = os.path.join(tia_dir, TIA_HELPER)
+    if not os.path.isfile(exe):
+        return []
+    out = [exe]
+    cfg = os.path.join(tia_dir, TIA_HELPER_CONFIG)
+    if os.path.isfile(cfg):
+        out.append(cfg)
+    return out
+
+
 def build(jobs, target_dir):
     env = dict(os.environ, CARGO_INCREMENTAL='0')
     for cmd in build_commands(jobs, target_dir):
         subprocess.run(cmd, cwd=ROOT, env=env, check=True)
     release = os.path.join(target_dir or os.path.join(ROOT, 'target'), TARGET, 'release')
     subprocess.run(['sh', os.path.join(ROOT, 'tools', 's7daemon', 'helper', 'build.sh'), release], check=True)
+    if shutil.which('dotnet'):
+        tia_out = os.path.join(target_dir or os.path.join(ROOT, 'target'), 's7tia-out')
+        subprocess.run(['bash', os.path.join(ROOT, 'tools', 's7tia', 'build.sh'), tia_out], check=True)
+    else:
+        print('note: dotnet not found; packing without s7tia.exe')
 
 
 def write_pack(out, rows):
@@ -222,7 +242,9 @@ def main():
         if problem:
             raise SystemExit(f'{helper}: {problem}')
     dlls = [find_dll(n) for n in sorted(names, key=str.lower)]
-    pack, archive = write_pack(args.out, layout(exes, dlls, helpers=helpers))
+    tia_out = os.path.join(args.target_dir or os.path.join(ROOT, 'target'), 's7tia-out')
+    extras = find_tia_extras(tia_out)
+    pack, archive = write_pack(args.out, layout(exes, dlls, helpers=helpers, extras=extras))
     for dirpath, _, files in sorted(os.walk(pack)):
         for f in sorted(files):
             p = os.path.join(dirpath, f)

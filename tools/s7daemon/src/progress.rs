@@ -141,6 +141,11 @@ impl Meter {
         self.update(|s| (s.stage, s.item) = (Some(stage), None));
     }
 
+    /// Sets both stage and item atomically (without attaching or finishing the meter).
+    pub fn set_stage(&self, stage: Stage, item: Option<String>) {
+        self.update(|s| (s.stage, s.item) = (Some(stage), item));
+    }
+
     /// The helper's count, taken only while the run is in its generate phase: the read-back of
     /// one written item (phase verify) also runs the read helper, and its `1/1` is not the run's.
     fn count(&self, done: usize, total: usize) {
@@ -320,7 +325,17 @@ pub fn last_count(text: &str) -> Option<(usize, usize)> {
 /// of plant · Reading blocks from STEP 7 · 120 of 446 · 18 s`.
 pub fn running_line(what: &str, stage: Option<Stage>, item: Option<&str>, seconds: u64) -> String {
     match stage {
-        Some(s) => format!("running: {what} · {} · {seconds} s", s.words(item)),
+        Some(s) => {
+            let mut words = s.words(item);
+            if what.starts_with("TIA ") && s.phase == Phase::Generate {
+                words = words.replacen(
+                    "Reading blocks from STEP 7",
+                    "Reading blocks from TIA Portal",
+                    1,
+                );
+            }
+            format!("running: {what} · {words} · {seconds} s")
+        }
         None => format!("running: {what} · {seconds} s"),
     }
 }
@@ -519,5 +534,22 @@ mod pace_tests {
         assert!(pace.due("download", 50, 1342, t + Duration::from_secs(62)));
         assert!(!pace.due("template", 1, 1342, t + Duration::from_secs(63)));
         assert!(pace.due("template", 50, 1342, t + Duration::from_secs(63)));
+    }
+
+    #[test]
+    fn tia_generate_line_names_tia_portal() {
+        let stage = Stage {
+            phase: Phase::Generate,
+            done: Some(12),
+            total: Some(40),
+        };
+        assert_eq!(
+            running_line("TIA export of plant", Some(stage), Some("FC1"), 5),
+            "running: TIA export of plant · Reading blocks from TIA Portal FC1 · 12 of 40 · 5 s"
+        );
+        assert_eq!(
+            running_line("STEP 7 → Disk of plant", Some(stage), Some("FC1"), 5),
+            "running: STEP 7 → Disk of plant · Reading blocks from STEP 7 FC1 · 12 of 40 · 5 s"
+        );
     }
 }

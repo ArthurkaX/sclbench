@@ -18,4 +18,5 @@ pub mod report;
 pub use report::{evidence, highlight, status};
 mod symbols;
 pub mod text;
+pub use compare::tia_verify;
 pub mod view_apply;

@@ -12,7 +12,7 @@ use gpui_kit::*;
 use s7daemon::config::Hotkey;
 use s7daemon::desktop::branches;
 use s7daemon::desktop::menu::{Action, Command, ProjectInfo};
-use s7daemon::desktop::quick::{self, Confirm, Note, Page, Row, Settings, Sub, Tone};
+use s7daemon::desktop::quick::{self, Act, Confirm, Note, Page, Row, Settings, Sub, Tone};
 use s7daemon::git::Git;
 use s7daemon::ops::evidence::{self, Prepare};
 use s7daemon::progress::Live;
@@ -64,6 +64,10 @@ pub trait Host {
     fn upload(&self, command: Command, choice: &UploadChoice) {
         let _ = (command, choice);
     }
+    /// Hands the `tia-order.txt` path picked for "New project from a sclbench build" to the tray.
+    fn tia_build(&self, path: &std::path::Path) {
+        let _ = path;
+    }
     /// The system's file dialog (owned by this window) opens or its answer arrived: the window
     /// stays while it is open, though the dialog takes the activation.
     fn dialog_open(&self, open: bool) {
@@ -77,11 +81,11 @@ pub trait Host {
     fn dismiss_report(&self) {}
 }
 
-/// Whether a lost activation hides the quick window: only while it shows and no file dialog of
-/// its own is open (the dialog takes the activation, and its answer is shown in the window).
+/// Whether a lost activation hides the quick window: only while it shows, no file dialog of
+/// its own is open, and focus did not just move to a TIA Portal process running our job.
 #[cfg(any(windows, test))]
-pub fn hide_on_focus_lost(visible: bool, dialog_open: bool) -> bool {
-    visible && !dialog_open
+pub fn hide_on_focus_lost(visible: bool, dialog_open: bool, tia_run_front: bool) -> bool {
+    visible && !dialog_open && !tia_run_front
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -476,6 +480,23 @@ impl Popup {
                 }
             }
             // the window stays on its page: the tray fills it again with what the file said
+            Outcome::Run(Command::TiaNewProject) => self.pick_tia_order(window, cx),
+            Outcome::Run(Command::TiaCreateCopyDevicePath) => {
+                if let Some(path) = self
+                    .nav
+                    .page()
+                    .and_then(|p| {
+                        p.rows
+                            .iter()
+                            .find(|r| r.act == Act::Run(Command::TiaCreateCopyDevicePath))
+                    })
+                    .map(|r| r.hint.clone())
+                    .filter(|s| !s.is_empty())
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path));
+                }
+                self.host.hand(outcome, key_ms);
+            }
             Outcome::Run(Command::ReloadSettings) => self.host.hand(outcome, key_ms),
             // a run shown in place: ask for the commit message first, or keep the window and let
             // its progress/result line fill it on the tray's refresh
@@ -525,7 +546,9 @@ impl Popup {
                     | Action::Compare
                     | Action::RecordEdits
                     | Action::Commit
-            )
+            ) | Command::TiaExport
+                | Command::TiaCreateStart
+                | Command::TiaCreateBack
         )
     }
 
@@ -579,6 +602,31 @@ impl Popup {
 
     /// Row `U`'s file dialog: picks one STEP 7 project (`.s7p`) and hands its folder to the
     /// nav; cancel changes nothing and a bad pick becomes a warning line in the window.
+    fn pick_tia_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = crate::pick_owner(window);
+        let (tx, rx) = async_channel::bounded(1);
+        self.host.dialog_open(true);
+        let host = self.host.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(crate::pick_tia_order(owner, None));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = rx.recv().await;
+            host.dialog_open(false);
+            let picked = match answer {
+                Ok(Ok(paths)) => paths.into_iter().next(),
+                _ => None,
+            };
+            let _ = this.update_in(cx, |p, window, cx| {
+                crate::focus_back(window, cx);
+                if let Some(path) = picked {
+                    p.host.tia_build(&path);
+                }
+            });
+        })
+        .detach();
+    }
+
     fn pick_upload(&mut self, project: usize, window: &mut Window, cx: &mut Context<Self>) {
         let initial = self
             .nav
@@ -1104,18 +1152,30 @@ fn row_bar(enabled: bool) -> impl IntoElement {
 }
 
 fn row_badge(r: &Row, selected: bool, enabled: bool) -> impl IntoElement {
-    div()
+    let text = match r.act {
+        Act::Run(Command::TiaCreateStart) => "Enter".to_string(),
+        Act::Run(Command::TiaCreateBack) => "Esc".to_string(),
+        _ => r.key.to_string(),
+    };
+    let wide = text.len() > 1;
+    let mut badge = div()
         .flex()
         .items_center()
         .justify_center()
-        .size(px(26.))
+        .h(px(26.))
         .rounded(px(6.))
         .flex_shrink_0()
         .bg(c(if selected && enabled { ACCENT } else { BADGE }))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(KEY_PX))
+        .text_size(px(if wide { SMALL_PX } else { KEY_PX }))
         .text_color(c(if enabled { INK } else { FAINT }))
-        .child(r.key.to_string())
+        .child(text);
+    if wide {
+        badge = badge.px(px(6.)).min_w(px(26.));
+    } else {
+        badge = badge.w(px(26.));
+    }
+    badge
 }
 
 fn row_hint(i: usize, r: &Row, enabled: bool) -> impl IntoElement {
@@ -1289,15 +1349,28 @@ impl Popup {
     ) -> impl IntoElement + use<> {
         // the sync folder's line opens it, as O does
         let can_open = page.more.iter().any(|r| r.key == 'O' && r.enabled());
+        // On the TIA Create page `place:` holds the destination project path, which matters
+        // more than the build path in `changed`: keep `place` full and let `changed` elide.
+        let place_first = page.place.starts_with("place: ");
         let mut place = div()
             .id("place")
-            .flex_1()
-            .min_w_0()
             .text_color(c(MUTED))
             .whitespace_nowrap()
-            .overflow_hidden()
-            .text_ellipsis_middle()
             .child(page.place.clone());
+        place = if place_first {
+            place
+                .flex_shrink_0()
+                .max_w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis_middle()
+        } else {
+            place
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis_middle()
+        };
         if can_open {
             place = place
                 .cursor_pointer()
@@ -1309,20 +1382,29 @@ impl Popup {
         if page.place.chars().count() > PLACE_CHARS {
             place = place.tooltip(tip(page.place.clone()));
         }
+        let mut changed = div()
+            .ml(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c(tone))
+            .whitespace_nowrap()
+            .child(page.changed.clone());
+        changed = if place_first {
+            changed
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_right()
+                .text_ellipsis_middle()
+        } else {
+            changed.flex_shrink_0()
+        };
         let mut under = div()
             .flex()
             .items_center()
             .mt(px(2.))
             .text_size(px(SMALL_PX))
             .child(place)
-            .child(
-                div()
-                    .ml(px(16.))
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c(tone))
-                    .child(page.changed.clone()),
-            );
+            .child(changed);
         // the link to a `.sclb` after it; amber while edits wait to be recorded (More > R)
         if !page.sclbench.is_empty() {
             under = under.child(
@@ -1608,9 +1690,10 @@ mod tests {
 
     #[test]
     fn lost_focus_hides_only_a_shown_window_without_a_dialog() {
-        assert!(hide_on_focus_lost(true, false));
-        assert!(!hide_on_focus_lost(false, false));
-        assert!(!hide_on_focus_lost(true, true));
-        assert!(!hide_on_focus_lost(false, true));
+        assert!(hide_on_focus_lost(true, false, false));
+        assert!(!hide_on_focus_lost(false, false, false));
+        assert!(!hide_on_focus_lost(true, true, false));
+        assert!(!hide_on_focus_lost(false, true, false));
+        assert!(!hide_on_focus_lost(true, false, true));
     }
 }

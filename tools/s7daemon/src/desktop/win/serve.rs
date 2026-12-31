@@ -186,7 +186,7 @@ fn resolve(choose: &link::Choose) -> Result<(MenuLine, super::Scene), String> {
         return Ok((line, front));
     }
     if choose.id.is_some() {
-        for which in [MenuFor::Manager, MenuFor::Tray] {
+        for which in [MenuFor::Manager, MenuFor::Tray, MenuFor::Tia] {
             let sc = scene(which);
             if let Some(line) = find_line(&sc.lines, choose) {
                 return Ok((line, sc));

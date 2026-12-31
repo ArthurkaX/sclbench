@@ -410,6 +410,30 @@ project the earlier import made (step 15; the GUI's step 6 does it on a PC with 
 `patch.txt: N sources to compile (of M)`, and the ledger line says `patch of OUT_BEFORE`
 or `full`.
 
+## Comparing a TIA Portal export (optional)
+
+To take the recovered program into TIA Portal instead of STEP 7, build the TIA target
+(`sclbench build PLANT.sclb OUT --target tia`; one `.scl`/`.awl`/`.db`/`.udt` per block,
+`tia-order.txt` and `tia-notes.txt`) and export the blocks from TIA Portal. Compare the
+exported texts with the build:
+
+```sh
+sclbench tia-verify BUILD_DIR EXPORT_DIR [--json]
+```
+
+For every block in `BUILD_DIR/tia-order.txt` it reports one of five classes:
+
+- `equal` — the texts match up to the accepted spelling rewrites (`equal, spelling only` is not a separate class);
+- `rounded` — only REAL values differ, and they are equal in 7 significant digits;
+- `differs` — the first difference, with both texts' line numbers and the reason;
+- `missing` — the block is not in the export;
+- `extra` — an exported block the build does not have.
+
+Counts are printed at the end; the exit code is 0 only when every block is `equal` or
+`rounded`, 1 otherwise. It compares texts only, not behaviour and not compiled code.
+Tags named in the build's `tia-tags.txt` are matched with their addresses. TIA Portal names any other
+absolute address by a tag of its own (`Tag_1`): such addresses are counted and not checked.
+
 ## 10. VM setup (once)
 
 The VM runs STEP 7 and PLCSIM; sclbench drives it through the QEMU guest agent.
@@ -783,3 +807,35 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
   `sclbench project restore PLANT.sclb 'C:\S7Proj\PLANT_R'` writes the project folder the `.sclb`
   keeps, byte for byte, into a new or empty folder; open it in SIMATIC Manager (File > Open).
   `sclbench verify ORIGINAL PLANT_R` is equal when the original has not changed since the import.
+
+## Exporting to TIA Portal (optional)
+
+- Write TIA external sources from the `.sclb`:
+  `sclbench build PLANT.sclb OUT --target tia`.
+  The output folder holds `tia-order.txt`, `tia-notes.txt`, `tia-tags.txt` when the program has
+  I/Q/M/T/C symbols (UTF-8, tab separated name, TIA type, TIA address, comment; block, DB, UDT, SFC
+  and VAT symbols are counted as left out, peripheral PIW/PQW symbols are noted and left out because
+  TIA tags have no `:P`; `DT`/`DATE_AND_TIME` does not fit a dword, and names holding `"` or no name
+  are noted and left out), and `tia-device.txt` when the classic project links the program to a unique
+  S7-300 CPU record in `hOmSave7/s7hstatx/<id>.s7h`.
+- Failsafe blocks (header language 31, 33, 34, 35 or 39) and Siemens communication library blocks
+  calling SFC 131-134 (`FAMILY COMM`, `AUTHOR SIMATIC`) are left out of `tia-order.txt` and listed in
+  `tia-left-out.txt` with the reason. Their callers stay in the order with a `tia-notes.txt` line naming
+  the missing block; the build prints `N failsafe blocks left out: make them again in STEP 7 Safety`.
+- With an open TIA Portal that has no project loaded, create the project and compile it:
+  `s7daemon-cli tia create --build OUT/00000001 --into NEW_DIR [--device ORDER/VERSION] [--name N]`.
+  `--device` overrides `tia-device.txt`; without either, the command refuses and names both ways.
+  If TIA Portal does not support the classic CPU or firmware, it fails with TIA's error and does
+  not substitute another CPU (pass `--device` to pick one explicitly).
+- `s7daemon-cli tia create` reads `tia-tags.txt` and makes the tags through Openness in a tag table
+  named `sclbench` before the block sources: `PlcSoftware.TagTableGroup.TagTables.Create` and
+  `TagTable.Tags.Create(name, dataTypeName, logicalAddress)`. Comments are written through the
+  read-only `Tag.Comment` `MultilingualText`, its `Items`, and each item's writable `Text`; a comment
+  TIA refuses is logged as `TAG COMMENT FAILED name: reason` without failing the tag. A tag TIA
+  refuses is logged as `TAG FAILED name: reason`, the run goes on, and the summary ends with
+  `N tags, M failed`. A build without `tia-tags.txt` works as before.
+- What is **not** carried over: hardware configuration, networks/subnets, LAD/FBD/GRAPH as original
+  graphical networks, and the full `Symbols.sdf` (only its I/Q/M/T/C rows go into `tia-tags.txt`; TIA
+  still generates automatic tags for direct addresses the table does not name).
+- Only import and compilation are checked; runtime behaviour in TIA has not been compared against
+  STEP 7.

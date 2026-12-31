@@ -1,6 +1,14 @@
 use sclbench_cli::{exit::Failure, project, view_apply};
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum BuildTarget {
+    #[value(name = "step7", alias = "step-7")]
+    Step7,
+    #[value(name = "tia")]
+    Tia,
+}
+
 #[derive(clap::Args)]
 /// Write the import sources of the recovered project for STEP 7
 ///
@@ -10,6 +18,12 @@ pub struct Build {
     project: PathBuf,
     /// The build folder (default: build/ beside the .sclb)
     out: Option<PathBuf>,
+    /// What to write: step7 import sources (default; unchanged), or tia Portal external sources
+    /// (one .scl/.awl/.db/.udt file per FC/FB/OB/DB/UDT, tia-order.txt, tia-notes.txt,
+    /// tia-left-out.txt when blocks are left out and tia-tags.txt when there are tag symbols;
+    /// not with --patch, and SFC/SFB are not written)
+    #[arg(long, value_enum, default_value_t = BuildTarget::Step7, value_name = "TARGET")]
+    target: BuildTarget,
     /// Only this block folder, by id as `project folders` lists it (e.g. 00000012). OUT gets one directory per built program named after the S7 program (e.g. Bausteine or Bausteine_00000012), which is what `vm import --folder` expects
     #[arg(long)]
     folder: Option<String>,
@@ -39,6 +53,7 @@ impl Build {
         let Self {
             project,
             out,
+            target,
             folder,
             proposed,
             stl_sources,
@@ -46,10 +61,15 @@ impl Build {
             patch,
             allow_stale_callers,
         } = self;
+        let target = match target {
+            BuildTarget::Step7 => project::build::Target::Step7,
+            BuildTarget::Tia => project::build::Target::Tia,
+        };
         project::build::run(
             &project,
             &project::build::Ask {
                 out: out.as_deref(),
+                target,
                 folder: folder.as_deref(),
                 proposed,
                 stl_sources,

@@ -69,6 +69,11 @@ into STEP 7, and keep the history.
 
 - **Changes after the recovery.** An edited block is kept with its history, and only the changes
   are written into STEP 7. `project stamps` lists the time stamp conflicts STEP 7 would report.
+- **On to TIA Portal.** `build --target tia` writes the recovered program as external sources for
+  TIA Portal, with its tags and the order to compile them in, and `s7daemon` makes a new TIA
+  project from them (see below).
+- **S7-1500 memory cards.** `sclbench card` reads the blocks, comments and tag tables that a
+  card holds and writes them as text (see below).
 - **A report for colleagues:** one self-contained HTML file with the summary, every block
   with its STL and SCL, and the names.
 
@@ -132,6 +137,43 @@ To link a `.sclb` for `R`, `M` and `E`, run `2` once to create `<project>-s7sync
 A write that is not safe (a dialog open in the Manager, a block open in an editor) is refused
 with the reason. The details are in [tools/s7daemon/README.md](tools/s7daemon/README.md).
 
+## TIA Portal
+
+Needs TIA Portal with Openness on the same PC and a Windows user in the group `Siemens TIA
+Openness`; tried with V18 only. TIA asks each time whether the program may connect.
+
+- With TIA Portal in front, `Alt+Q` opens the same window with TIA's own commands: export the open
+  project's blocks as text into a git folder, or make a new project from a build.
+- `sclbench build PLANT.sclb OUT --target tia` writes one source per block, the tags, and notes on
+  what was rewritten for TIA. SCL stays SCL, the other blocks become STL. Failsafe blocks and
+  Siemens communication blocks that TIA does not take are left out and listed.
+- `sclbench tia-verify BUILD EXPORT` compares the texts TIA exports with the build, block by block.
+  It compares texts, not behaviour: no program has been run from TIA Portal yet.
+
+Hardware configuration, networks and the graphical form of LAD and FBD are not carried over.
+
+## S7-1500 memory cards
+
+`sclbench card` reads a card (its folder, a PLCSIM Advanced one too, or a `.img` image of it) and
+never writes to it:
+
+```sh
+sclbench card list CARD                  # the blocks: number, name, language
+sclbench card text CARD OUT              # SCL, STL, DB and UDT texts with their comments
+sclbench card tags CARD tags.csv         # the PLC tags, in the table sclbench io import reads
+sclbench card xml  CARD OUT              # the documents as the card holds them
+```
+
+LAD and FBD networks are named in the text, not drawn, and anything that could not be read stands
+there as `??...??`. Know-how protected blocks are not opened.
+
+The documents on a card are compressed with preset dictionaries that are not part of sclbench: they
+come from [S7CommPlusDriver](https://github.com/thomas-v2/S7CommPlusDriver) under the LGPL. Copy the
+19 `.xml` files of the folder `s7commplus/zlib_dicts` of
+[s7commplus-python](https://github.com/gijzelaerr/s7commplus-python/tree/master/s7commplus/zlib_dicts), names unchanged, to
+`%LOCALAPPDATA%\sclbench\cache\card-dicts` (Linux: `~/.cache/sclbench/card-dicts`), or name their
+folder with `--dicts DIR`. Without them only `card list` works.
+
 ## How it is checked
 
 - The decoder and the lifter rest on evidence from STEP 7 itself: sources written for the
@@ -146,11 +188,13 @@ with the reason. The details are in [tools/s7daemon/README.md](tools/s7daemon/RE
   on); every rebuilt program ran in PLCSIM with the original's diagnostic buffer. A block
   that is not equal is reported as such, with the first difference.
 
-Not tested yet: real hardware (only PLCSIM), and TIA Portal projects (not supported).
+Not tested yet: a rebuilt program on real hardware (only PLCSIM), and a program running from TIA
+Portal (only its import, compilation and texts).
 
 ## Limits
 
-- STEP 7 V5.x (SIMATIC Manager) projects of S7-300 and S7-400. Not S7-1200/1500 or TIA Portal.
+- Recovery is for STEP 7 V5.x (SIMATIC Manager) projects of S7-300 and S7-400. Of an S7-1500 only
+  the memory card is read, as text; S7-1200 and TIA Portal project files are not read.
 - Only blocks compiled from S7-SCL are lifted to SCL. STL, LAD and FBD blocks, system blocks
   and F-blocks are kept as they are.
 
@@ -190,12 +234,13 @@ cross-built with `python3 -I tools/win_pack.py OUT`.
 - `crates/mc7` — MC7 machine code and block interfaces to STL text and DB values.
 - `crates/lift` — MC7 compiled from S7-SCL back to SCL.
 - `crates/hmi` — WinCC flexible panel projects and backups as evidence for names.
+- `crates/s7card` — S7-1500 memory cards: blocks, comments and tags as text.
 - `crates/stamps` — STEP 7's time stamp conflicts of a program.
 - `crates/link` — the channel between `sclbench-gui` and `s7daemon`.
 - `crates/db` — the `.sclb` SQLite project store: originals, name layer, run ledger.
 - `crates/cli` — the project library (STEP 7 project reading, names, build, verify, chain, VM steps) and the `sclbench` binary.
 - `crates/gui` — `sclbench-gui`, the Guide and the Workbench.
-- `tools/` — the test gates, the session helper `s7com` and the tray companion `s7daemon`.
+- `tools/` — the test gates, the session helper `s7com`, the TIA Portal helper `s7tia` and the tray companion `s7daemon`.
 - `testproj/mega` — a test project written for this repository (no customer code).
 
 ## License

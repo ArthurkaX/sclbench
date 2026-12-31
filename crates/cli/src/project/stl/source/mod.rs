@@ -4,6 +4,7 @@
 
 mod declarations;
 mod scratch;
+mod tia_calls;
 
 use super::Selection;
 use crate::project::core::declarations::{RowKind, declaration_rows};
@@ -14,20 +15,42 @@ use crate::project::db::db_source;
 use crate::text::stored_text;
 use sclbench_mc7::layout::{Field, Node, Shape, layout_text, parse_declarations_text};
 use sclbench_mc7::{
-    AddressRegister, Area, BlockKind, Constant, DataType, DeclaredType, IndirectTarget, Instr,
-    InstrKind, Interface, ListingPart, LocalSlot, Mnemonic, NetworkTable, Operand, ReturnType,
-    Section, TypeShape, UdtLayout, UdtTexts, Width, source_real,
+    AddressRegister, Area, BlockKind, CallTarget, Constant, DataType, DeclaredType, IndirectTarget,
+    Instr, InstrKind, Interface, ListingPart, LocalSlot, Mnemonic, NetworkTable, Operand,
+    ReturnType, Section, TypeShape, UdtLayout, UdtTexts, Width, source_real,
 };
 use sclbench_s7p::{Block, BlockType, InstanceAccess, Language, SubblockKind};
 use std::collections::BTreeMap;
 
-/// A block's complete AWL source.
+/// A block's complete AWL source, with any TIA target notes.
 pub(in crate::project) struct Source {
     pub(in crate::project) text: String,
+    pub(in crate::project) notes: Vec<String>,
 }
 
 /// The complete AWL source of `b`, or why its source cannot be complete.
 pub(in crate::project) fn source(b: &Block, selection: &Selection<'_>) -> Result<Source, String> {
+    source_in(b, selection, false)
+}
+
+/// The complete AWL source of `b` for `--target tia`: spots TIA is known to
+/// refuse are written as decoded and named in `notes`, not dropped.
+pub(in crate::project) fn tia_source(
+    b: &Block,
+    selection: &Selection<'_>,
+) -> Result<Source, String> {
+    source_in(b, selection, true)
+}
+
+fn push_note(notes: &mut Vec<String>, text: impl Into<String>) {
+    let text = text.into();
+    if !notes.contains(&text) {
+        notes.push(text);
+    }
+}
+
+fn source_in(b: &Block, selection: &Selection<'_>, tia: bool) -> Result<Source, String> {
+    let mut notes = Vec::new();
     if !matches!(b.kind, BlockType::Fc | BlockType::Fb | BlockType::Ob) {
         return Err(format!("{} is not an FC, FB or OB", b.kind));
     }
@@ -38,7 +61,7 @@ pub(in crate::project) fn source(b: &Block, selection: &Selection<'_>) -> Result
         .iter()
         .find(|s| s.kind == kind)
         .ok_or_else(|| "the block has no code subblock".to_owned())?;
-    if code.language != Language::Stl {
+    if code.language != Language::Stl && !tia {
         return Err(format!(
             "language {:?} is not written as an STL source",
             code.language
@@ -48,47 +71,92 @@ pub(in crate::project) fn source(b: &Block, selection: &Selection<'_>) -> Result
         return Err("the block holds no code".into());
     }
     if code.attributes & 0x40 != 0 && crate::project::core::blocks::siemens_author(b) {
+        // A protected Siemens block is taken from TIA's library, never
+        // written from decoded code (not even as a note with code).
         return Err(format!(
             "KNOW_HOW_PROTECT: the source cannot be shown (author {})",
             crate::project::core::blocks::field(&b.author)
         ));
     }
-    if code.attributes & 0x02 != 0 {
+    if code.attributes & 0x02 != 0 && !tia {
         return Err("STANDARD: its source cannot be written".into());
     }
     let unknown_attributes = code.attributes & !(0x01 | 0x02 | 0x04 | 0x40);
     if unknown_attributes != 0 {
-        return Err(format!(
-            "unsupported block attributes 0x{unknown_attributes:x}"
-        ));
+        let why = format!("unsupported block attributes 0x{unknown_attributes:x}");
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
     }
     let declaration = declaration_text_subblock(b);
     let mut interface = selection.interface(b, code);
-    check_comm_attribute(code.attributes, &interface, selection.blocks)?;
-    if interface.initial_values().is_none() {
-        return Err("the initial values of the declaration record did not decode".into());
+    if let Err(why) = check_comm_attribute(code.attributes, &interface, selection.blocks) {
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
+    }
+    let values_ok = interface.initial_values().is_some();
+    if !values_ok {
+        let why = "the initial values of the declaration record did not decode";
+        if !tia {
+            return Err(why.into());
+        }
+        push_note(&mut notes, why);
     }
     let declaration_lines = match declaration {
-        Some(declaration) => {
+        Some(declaration) if values_ok => {
             let raw_declarations = stored_text(&declaration.code);
-            declarations::check_declarations(&interface, &raw_declarations)?;
-            declaration_source(b, &mut interface, &raw_declarations, selection)
+            match declarations::check_declarations(&interface, &raw_declarations) {
+                Ok(()) => declaration_source(b, &mut interface, &raw_declarations, selection),
+                Err(why) if tia => {
+                    push_note(&mut notes, why);
+                    source_lines(&interface.var_sections())
+                }
+                Err(why) => return Err(why),
+            }
         }
+        Some(_) => source_lines(&interface.var_sections()),
         None => {
             if code.interface.is_empty() {
                 return Err(
                     "the block has no declarations: no declaration text or interface record".into(),
                 );
             }
-            source_lines(&interface.var_sections_with_initial_values())
+            match values_ok {
+                true => source_lines(&interface.var_sections_with_initial_values()),
+                false => source_lines(&interface.var_sections()),
+            }
         }
     };
 
-    if b.kind == BlockType::Ob {
-        declarations::check_ob_declarations(&interface, &declaration_lines, selection.udt_texts())?;
+    if b.kind == BlockType::Ob
+        && let Err(why) = declarations::check_ob_declarations(
+            &interface,
+            &declaration_lines,
+            selection.udt_texts(),
+        )
+    {
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
     }
 
-    let heading = block_heading(b.kind, b.number, &interface, selection)?;
+    let heading = match block_heading(b.kind, b.number, &interface, selection, tia) {
+        Ok(heading) => heading,
+        Err(why) if tia => {
+            push_note(&mut notes, why);
+            match b.kind {
+                BlockType::Ob => format!("ORGANIZATION_BLOCK OB{}", b.number),
+                BlockType::Fb => format!("FUNCTION_BLOCK FB{}", b.number),
+                BlockType::Fc => format!("FUNCTION FC{} : VOID", b.number),
+                _ => return Err(format!("{} is not an FC, FB or OB", b.kind)),
+            }
+        }
+        Err(why) => return Err(why),
+    };
     let info = block_info(b);
     let title_comment = match info {
         Some(info) => super::block_heading(&info),
@@ -105,6 +173,10 @@ pub(in crate::project) fn source(b: &Block, selection: &Selection<'_>) -> Result
         Some(InstanceAccess::Absolute) => properties.push("CODE_VERSION1".to_owned()),
         Some(InstanceAccess::Ar2Relative) => {}
         None if b.kind == BlockType::Ob => {}
+        None if tia => push_note(
+            &mut notes,
+            "the instance access record is missing or unknown",
+        ),
         None => return Err("the instance access record is missing or unknown".into()),
     }
 
@@ -118,50 +190,95 @@ pub(in crate::project) fn source(b: &Block, selection: &Selection<'_>) -> Result
     for (db, byte, bit, ty, count, name) in known.db_any_names() {
         global.name_db_any(db, byte, bit, ty, count, name);
     }
-    let decoded = sclbench_mc7::decode_code(&code.code, &interface, known, table.as_ref());
+    let mut decoded = sclbench_mc7::decode_code(&code.code, &interface, known, table.as_ref());
     if let Some(actual) = decoded.instructions.iter().find_map(|i| match &i.kind {
         InstrKind::Call(call) => known.unnamed_composite(call, &interface),
         _ => None,
     }) {
-        return Err(format!(
+        let why = format!(
             "no member of the DB is known at the address a composite parameter gets: {actual}"
-        ));
+        );
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
     }
     if let Some(unknown) = decoded.instructions.iter().find(|i| i.is_unknown()) {
-        return Err(format!(
-            "unknown instruction at offset {:#06x}",
-            unknown.offset
-        ));
+        let why = format!("unknown instruction at offset {:#06x}", unknown.offset);
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
     }
     if !decoded.coverage_faults(code.code.len()).is_empty() {
-        return Err("the code bytes do not tile the code subblock".into());
+        let why = "the code bytes do not tile the code subblock";
+        if !tia {
+            return Err(why.into());
+        }
+        push_note(&mut notes, why);
     }
     if !decoded.instructions.is_empty() {
-        let Some(table) = table.as_ref() else {
-            return Err("the network table is missing".into());
-        };
-        if table.starts().first() != Some(&0) {
-            return Err("the network table does not start its first network at offset 0".into());
+        match table.as_ref() {
+            None => {
+                let why = "the network table is missing";
+                if !tia {
+                    return Err(why.into());
+                }
+                push_note(&mut notes, why);
+            }
+            Some(table) if table.starts().first() != Some(&0) => {
+                let why = "the network table does not start its first network at offset 0";
+                if !tia {
+                    return Err(why.into());
+                }
+                push_note(&mut notes, why);
+            }
+            Some(_) => {}
         }
     }
     if let Some(offset) = raw_call_frame(&decoded.instructions) {
-        return Err(format!("CALL frame at {offset:#06x} is not folded"));
+        let why = format!("unfolded CALL frame ({{...}} in pointers) at {offset:#06x}");
+        if !tia {
+            return Err(format!("CALL frame at {offset:#06x} is not folded"));
+        }
+        push_note(&mut notes, why);
     }
     if let Some((offset, actual)) = ar2_call_actual(&decoded.instructions) {
-        return Err(format!(
-            "CALL at {offset:#06x} prints an AR2 address as an actual: {actual}"
-        ));
+        let why = format!("CALL at {offset:#06x} prints an AR2 address as an actual: {actual}");
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
     }
-    scratch::check_compiler_scratch(
+    if let Err(why) = scratch::check_compiler_scratch(
         &code.code,
         &interface,
         table.as_ref(),
         &decoded.instructions,
-    )?;
+    ) {
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
+    }
     if let Some((offset, bits)) = unwritable_real(&decoded.instructions) {
-        return Err(format!(
+        let why = format!(
             "REAL constant {bits:08X} at offset {offset:#06x} has no source literal that gives its bits"
-        ));
+        );
+        if !tia {
+            return Err(why);
+        }
+        push_note(&mut notes, why);
+    }
+    if tia {
+        tia_calls::rewrite_raw_frames(
+            &mut decoded.instructions,
+            &interface,
+            selection.blocks,
+            selection,
+            &mut notes,
+        );
+        note_tia_constructs(b, &interface, &decoded.instructions, &mut notes);
     }
     let spans = decoded.statement_spans;
     let lines = sclbench_mc7::listing_for_source_with_spans(
@@ -208,7 +325,94 @@ pub(in crate::project) fn source(b: &Block, selection: &Selection<'_>) -> Result
     );
     let mut text = out.join("\n");
     text.push('\n');
-    Ok(Source { text })
+    Ok(Source { text, notes })
+}
+
+/// Typed constructs TIA is known to refuse or whose TIA spelling this slice
+/// cannot write: a system function or block call, and `#RET_VAL` in an FC
+/// whose interface has no result.
+fn note_tia_constructs(
+    b: &Block,
+    interface: &Interface,
+    instructions: &[Instr],
+    notes: &mut Vec<String>,
+) {
+    let void_fc = b.kind == BlockType::Fc && interface.return_type().is_none();
+    for instruction in instructions {
+        match &instruction.kind {
+            InstrKind::Call(call) => {
+                let target = match call.target {
+                    CallTarget::Block { kind, number }
+                    | CallTarget::Instance { kind, number, .. }
+                    | CallTarget::Formal { kind, number, .. } => Some((kind, number)),
+                    CallTarget::Local(_) => None,
+                };
+                if let Some((kind, number)) = target
+                    && matches!(kind, BlockKind::Sfc | BlockKind::Sfb)
+                {
+                    let prefix = match kind {
+                        BlockKind::Sfb => "SFB",
+                        _ => "SFC",
+                    };
+                    push_note(notes, format!("system function call: {prefix} {number}"));
+                }
+                if void_fc {
+                    for arg in &call.args {
+                        note_ret_val(&arg.actual, notes);
+                    }
+                }
+            }
+            InstrKind::BlockCall {
+                block, parameters, ..
+            } => {
+                if parameters.as_ref().is_some_and(|list| !list.is_empty()) {
+                    push_note(notes, "call frame ({...} in pointers)");
+                }
+                match block {
+                    Operand::Block { kind, number }
+                        if matches!(kind, BlockKind::Sfc | BlockKind::Sfb) =>
+                    {
+                        let prefix = match kind {
+                            BlockKind::Sfb => "SFB",
+                            _ => "SFC",
+                        };
+                        push_note(notes, format!("system function call: {prefix} {number}"));
+                    }
+                    _ => {}
+                }
+                if void_fc {
+                    note_ret_val(block, notes);
+                }
+            }
+            InstrKind::Op { operand, .. } => {
+                if let Some(operand) = operand
+                    && void_fc
+                {
+                    note_ret_val(operand, notes);
+                }
+            }
+            InstrKind::Unknown => {}
+        }
+    }
+}
+
+fn note_ret_val(operand: &Operand, notes: &mut Vec<String>) {
+    if operand_uses_ret_val(operand) {
+        push_note(notes, "VOID function writes RET_VAL (operand Void)");
+    }
+}
+
+fn operand_uses_ret_val(operand: &Operand) -> bool {
+    match operand {
+        Operand::Symbol(name) => name.eq_ignore_ascii_case("RET_VAL"),
+        Operand::Composite { root, .. } => root.eq_ignore_ascii_case("RET_VAL"),
+        Operand::Qualified { inner, .. }
+        | Operand::InRegister { inner, .. }
+        | Operand::PointerTo(inner) => operand_uses_ret_val(inner),
+        Operand::MemoryIndirect { via, .. } => operand_uses_ret_val(via),
+        Operand::Any { pointer, .. } => operand_uses_ret_val(pointer),
+        _ => false,
+    }
 }
 
 /// A REAL constant whose bits no literal STEP 7 accepts gives: the block is
@@ -336,13 +540,15 @@ fn block_heading(
     number: u32,
     interface: &Interface,
     selection: &Selection<'_>,
+    tia: bool,
 ) -> Result<String, String> {
+    let gap = if tia { "" } else { " " };
     match kind {
-        BlockType::Ob => Ok(format!("ORGANIZATION_BLOCK OB {number}")),
-        BlockType::Fb => Ok(format!("FUNCTION_BLOCK FB {number}")),
+        BlockType::Ob => Ok(format!("ORGANIZATION_BLOCK OB{gap}{number}")),
+        BlockType::Fb => Ok(format!("FUNCTION_BLOCK FB{gap}{number}")),
         BlockType::Fc => {
             let Some(result) = interface.return_type() else {
-                return Ok(format!("FUNCTION FC {number} : VOID"));
+                return Ok(format!("FUNCTION FC{gap}{number} : VOID"));
             };
             let return_type = match result {
                 ReturnType::Named(ty) => ty,
@@ -373,7 +579,7 @@ fn block_heading(
                     }
                 }
             };
-            Ok(format!("FUNCTION FC {number} : {return_type}"))
+            Ok(format!("FUNCTION FC{gap}{number} : {return_type}"))
         }
         _ => Err(format!("{kind} is not an FC or FB")),
     }
@@ -548,5 +754,60 @@ mod tests {
             }),
         };
         assert_eq!(unwritable_real(&[call]), Some((4, 0x7f80_0000)));
+    }
+
+    #[test]
+    fn tia_notes_system_calls_and_unfolded_call_frames() {
+        let block = Block {
+            problems: Vec::new(),
+            id: String::new(),
+            kind: BlockType::Fc,
+            number: 1,
+            language: Language::Stl,
+            family: Vec::new(),
+            name: Vec::new(),
+            author: Vec::new(),
+            version: Vec::new(),
+            subblocks: Vec::new(),
+        };
+        let system = Instr {
+            offset: 0,
+            bytes: Vec::new(),
+            label: None,
+            kind: InstrKind::Call(sclbench_mc7::Call {
+                target: sclbench_mc7::CallTarget::Block {
+                    kind: BlockKind::Sfc,
+                    number: 20,
+                },
+                args: Vec::new(),
+                form: sclbench_mc7::CallForm::Bare,
+            }),
+        };
+        let frame = Instr {
+            offset: 2,
+            bytes: Vec::new(),
+            label: None,
+            kind: InstrKind::BlockCall {
+                conditional: false,
+                block: Operand::Block {
+                    kind: BlockKind::Fc,
+                    number: 5,
+                },
+                parameters: Some(vec![sclbench_mc7::ParamDescriptor::Pointer {
+                    area: sclbench_mc7::ParamArea::L,
+                    bit_address: 0,
+                }]),
+            },
+        };
+        let mut notes = Vec::new();
+        note_tia_constructs(&block, &Interface::default(), &[system, frame], &mut notes);
+        assert!(
+            notes.contains(&"system function call: SFC 20".to_owned()),
+            "{notes:?}"
+        );
+        assert!(
+            notes.contains(&"call frame ({...} in pointers)".to_owned()),
+            "{notes:?}"
+        );
     }
 }

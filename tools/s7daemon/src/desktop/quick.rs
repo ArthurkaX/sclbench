@@ -11,8 +11,8 @@ use crate::desktop::branches::{Branches, refusal};
 use crate::desktop::evidence;
 use crate::desktop::evidence::{AddLine, DocKept, IoKept, Kept, ResultLine};
 use crate::desktop::menu::{
-    Absence, Action, Busy, Command, Freshness, Linked, ProjectInfo, RunResult, unavailable,
-    upload_unavailable,
+    Absence, Action, Busy, Command, Freshness, Item, Linked, ProjectInfo, RunResult, TiaMenuState,
+    tia_menu, unavailable, upload_unavailable,
 };
 use crate::desktop::partner;
 use crate::desktop::title::{ProjectRef, last_component};
@@ -1004,6 +1004,161 @@ pub fn evidence_rows(
     rows
 }
 
+/// The TIA Portal quick-window page, built strictly from `menu::tia_menu` so the Win32 menu,
+/// `menu --for tia`, and the gpui quick window share one `Item` tree.
+pub fn tia_pages(state: &TiaMenuState, busy: &Busy) -> (Vec<Page>, usize) {
+    let running = busy.running.is_some();
+    let items = tia_menu(state, running);
+    let mut rows = Vec::new();
+    for item in &items {
+        if let Item::Entry {
+            text,
+            command,
+            enabled,
+            reason,
+            ..
+        } = item
+        {
+            let key = crate::desktop::menu::accelerator(text)
+                .and_then(|k| k.chars().next())
+                .unwrap_or(' ');
+            let label = text
+                .split_once("  ")
+                .map(|(_, rest)| rest)
+                .unwrap_or(text.as_str());
+            rows.push(Row {
+                key,
+                label: label.to_string(),
+                hint: if *enabled {
+                    String::new()
+                } else {
+                    reason.clone().unwrap_or_default()
+                },
+                act: Act::Run(*command),
+                unavailable: (!*enabled).then(|| reason.clone().unwrap_or_default()),
+                current: false,
+            });
+        }
+    }
+    let (project, branch, place, changed, tone, note, absent) = match state {
+        TiaMenuState::Reading => (
+            "TIA Portal".into(),
+            "TIA Portal".into(),
+            "reading...".into(),
+            String::new(),
+            Tone::Unknown,
+            None,
+            true,
+        ),
+        TiaMenuState::Disabled {
+            project, reason, ..
+        } => {
+            let title = match project.as_deref().filter(|s| !s.is_empty()) {
+                Some(p) => format!("{p} · TIA Portal"),
+                None => "TIA Portal".into(),
+            };
+            (
+                title.clone(),
+                title,
+                reason.clone(),
+                String::new(),
+                Tone::Unknown,
+                None,
+                true,
+            )
+        }
+        TiaMenuState::Create {
+            build_dir,
+            block_count,
+            device,
+            target_dir,
+            note,
+            ..
+        } => {
+            let cpu = device
+                .as_deref()
+                .unwrap_or("no CPU known: put it into tia-device.txt");
+            (
+                "New project from a sclbench build".into(),
+                format!("CPU: {cpu}"),
+                format!("place: {target_dir}"),
+                format!("{block_count} blocks from {build_dir}"),
+                if device.is_some() {
+                    Tone::InSync
+                } else {
+                    Tone::Unknown
+                },
+                note.clone(),
+                true,
+            )
+        }
+        TiaMenuState::Ready {
+            project,
+            sync_dir,
+            sync_exists,
+            note,
+            ..
+        } => {
+            let title = format!("{project} · TIA Portal");
+            (
+                title.clone(),
+                title,
+                sync_dir.clone(),
+                if *sync_exists {
+                    "sync folder ready".into()
+                } else {
+                    "not synced yet".into()
+                },
+                if *sync_exists {
+                    Tone::InSync
+                } else {
+                    Tone::Unknown
+                },
+                note.clone(),
+                // Use `page.rows` directly in Popup/Nav instead of regenerating STEP 7 Manager rows.
+                true,
+            )
+        }
+    };
+    let page = Page {
+        project,
+        online: false,
+        branch,
+        place,
+        changed,
+        tone,
+        sclbench: String::new(),
+        sclbench_pending: false,
+        // while a run goes its progress, not the last run's result
+        note: busy.running_line().or(note),
+        report: None,
+        rows,
+        more: Vec::new(),
+        index: 0,
+        info: ProjectInfo {
+            project: ProjectRef {
+                name: "TIA Portal".into(),
+                path: None,
+                online: false,
+            },
+            sync: None,
+            status: String::new(),
+            branch: String::new(),
+            changed: 0,
+            synced: false,
+            context: None,
+            freshness: Freshness::Current,
+            sclb: None,
+            build: None,
+            sclbench: None,
+            upload: None,
+        },
+        busy: busy.clone(),
+        absent,
+    };
+    (vec![page], 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1458,10 +1613,10 @@ mod tests {
             settings_note(&s),
             Note::info(r"C:\bin\s7daemon.ini · Enter opens it in Notepad · 8 reads it again")
         );
-        s.reloaded = Some("hotkey Alt+Q, over SIMATIC Manager".into());
+        s.reloaded = Some("hotkey Alt+Q, over SIMATIC Manager or TIA Portal".into());
         assert_eq!(
             settings_note(&s),
-            Note::info("read again: hotkey Alt+Q, over SIMATIC Manager")
+            Note::info("read again: hotkey Alt+Q, over SIMATIC Manager or TIA Portal")
         );
         s.hotkey_problem = Some("taken by another program".into());
         s.reloaded = Some("hotkey Alt+Q: taken by another program".into());

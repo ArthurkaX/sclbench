@@ -145,6 +145,9 @@ pub struct ProgramView {
     names: Names,
     /// The UDTs a build restores from the upload ([`super::db::udt_synth`]).
     synthesis: super::db::udt_synth::Synthesis,
+    /// Symbols this build added to type untyped words (`Sym_MW270` ->
+    /// `MW 270`), with their address keys.
+    pub(in crate::project) added_symbols: BTreeMap<String, String>,
 }
 
 /// What the lifter made of a block. Lifted is not verified: whether the

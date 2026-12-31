@@ -1,4 +1,4 @@
-use sclbench_cli::{exit::Failure, project, report};
+use sclbench_cli::{exit::Failure, project, report, tia_verify};
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
@@ -299,5 +299,29 @@ pub mod keep_original {
                 ),
             }
         }
+    }
+}
+
+#[derive(clap::Args)]
+/// Compare the texts exported from a TIA Portal project with the build they came from
+///
+/// Compares texts only, not behaviour and not compiled code. Every block in BUILD_DIR/tia-order.txt is equal, rounded (only REAL values differ and are equal in 7 significant digits), differs (with the first difference and both line numbers), or missing; exported blocks absent from the build are extra. Exits 0 only when every block is equal or rounded, else 1.
+pub(crate) struct TiaVerify {
+    /// The build folder, with tia-order.txt and its sources
+    build_dir: PathBuf,
+    /// The folder TIA Portal exported the block texts to
+    export_dir: PathBuf,
+    /// Print JSON instead of text
+    #[arg(long)]
+    json: bool,
+}
+
+impl TiaVerify {
+    pub fn run(self) -> Result<(), Failure> {
+        tia_verify::run(
+            &self.build_dir,
+            &self.export_dir,
+            &tia_verify::Options { json: self.json },
+        )
     }
 }

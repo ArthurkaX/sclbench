@@ -57,10 +57,11 @@ class Pack(unittest.TestCase):
     def test_layout_with_s7daemon(self):
         exes = ['/t/' + e for e in pack.EXES]
         rows = pack.layout(exes, [], 'text',
-                           helpers=['/t/' + h for h in pack.HELPERS] + ['/t32/' + pack.SESSION_HELPER])
+                           helpers=['/t/' + h for h in pack.HELPERS] + ['/t32/' + pack.SESSION_HELPER],
+                           extras=['/t/' + pack.TIA_HELPER, '/t/' + pack.TIA_HELPER_CONFIG])
         self.assertEqual([r[2] for r in rows], ['sclbench.exe', 'sclbench-gui.exe', 's7daemon.exe',
                                                  's7daemon-cli.exe', 's7read32.exe', 's7write32.exe', 's7com32.exe',
-                                                 'README.txt'])
+                                                 's7tia.exe', 's7tia.exe.config', 'README.txt'])
         self.assertEqual(rows[4], ('file', '/t/s7read32.exe', 's7read32.exe'))
 
     def test_readme_names_s7daemon_and_its_helpers(self):

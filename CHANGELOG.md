@@ -1,5 +1,25 @@
 # Changes
 
+## 0.5.0 (2026-12-31)
+
+New:
+
+- TIA Portal: `sclbench build --target tia` writes the recovered program as TIA external sources
+  (`.scl`, `.awl`, `.db`, `.udt`) with the compile order, the I/Q/M/T/C tags, the CPU and notes on what
+  was rewritten. Failsafe blocks and Siemens communication blocks calling SFC 131-134 are left out
+  and listed with the reason.
+- `s7daemon` tells whether SIMATIC Manager or TIA Portal is in front: the same hotkey opens TIA's own
+  commands, export to a git folder and a new project from a build. `s7daemon-cli tia
+  list|blocks|export|sync|create` does the same on the command line. Needs TIA Portal with Openness;
+  tried with V18.
+- `sclbench tia-verify BUILD EXPORT` compares the texts TIA Portal exports with the build. It compares
+  texts, not behaviour or compiled code.
+- S7-1500 memory cards: `sclbench card list|text|tags|xml` reads a card folder (PLCSIM Advanced too) or
+  a `.img` image. SCL, STL, DB and UDT come out as text with their comments, the PLC tags as a table
+  `io import` reads. LAD and FBD networks are named, not drawn; protected blocks are not opened. The
+  dictionaries it needs are not included: README "S7-1500 memory cards" says where to get them.
+- `io import` takes `TIMER` on `T` and `COUNTER` on `C` addresses.
+
 ## 0.4.2 (2026-12-30)
 
 New:

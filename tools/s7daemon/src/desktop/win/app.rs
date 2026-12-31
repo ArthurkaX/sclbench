@@ -356,11 +356,12 @@ fn install_state(
                 hotkey_on: false,
                 hotkey_error_shown: false,
                 hotkey_problem,
+                front_root: 0,
                 setup,
                 run: None,
                 run_dir: None,
                 run_started: None,
-                front_logged: 0,
+                front_logged: None,
                 stray_events: 0,
                 stray_last: String::new(),
                 states: sync_state::Cache::default(),
@@ -383,6 +384,9 @@ fn install_state(
                 online_restore_running: false,
                 online_cleanup: false,
                 shown: Vec::new(),
+                tia: menu::TiaCache::default(),
+                tia_hwnd: 0,
+                shown_kind: menu::SceneKind::Manager,
                 menu_asked: None,
             })
         });
@@ -429,12 +433,13 @@ pub fn run_with(variant: Option<Variant>) -> Result<(), String> {
             WINEVENT_OUTOFCONTEXT,
         );
         follow_foreground(None);
+        SetTimer(hwnd, FRONT_TIMER, front::FRONT_POLL_MS, None);
         serve::start(hwnd);
         SetTimer(hwnd, serve::LINK_TIMER, 2000, None);
         write::left_over(hwnd);
         startup_cleanup();
         log(&format!(
-            "started ({}); hotkey {hotkey_text} (while SIMATIC Manager or a window of a run is in front)",
+            "started ({}); hotkey {hotkey_text} (while SIMATIC Manager, TIA Portal or a window of a run is in front)",
             env!("CARGO_PKG_VERSION")
         ));
 

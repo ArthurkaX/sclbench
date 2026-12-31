@@ -370,30 +370,42 @@ pub(crate) fn parse_grid(
             }),
         }
         let ty = ty.trim().to_ascii_uppercase();
-        match type_width(&ty) {
-            None => errors.push(RowError {
-                row: *row_no,
-                column: "Type".into(),
-                reason: match ty.is_empty() {
-                    true => "no Type (expected BOOL, BYTE, WORD or DWORD for the width)".into(),
-                    false => format!("unknown type \"{ty}\""),
-                },
-            }),
-            Some(bits) => {
-                if let Some(span) = key.as_deref().and_then(Span::of)
-                    && let Some(address_bits) = address_width(&span)
-                    && address_bits != bits
-                {
-                    errors.push(RowError {
-                        row: *row_no,
-                        column: "Type".into(),
-                        reason: format!(
-                            "type {ty} is {}; address {} is {}",
-                            bit_count(bits),
-                            key.as_deref().unwrap_or_default(),
-                            bit_count(address_bits)
-                        ),
-                    });
+        let timer_ok = ty == "TIMER"
+            && key
+                .as_deref()
+                .and_then(Span::of)
+                .is_some_and(|span| span.area() == "T");
+        let counter_ok = ty == "COUNTER"
+            && key
+                .as_deref()
+                .and_then(Span::of)
+                .is_some_and(|span| span.area() == "C");
+        if !timer_ok && !counter_ok {
+            match type_width(&ty) {
+                None => errors.push(RowError {
+                    row: *row_no,
+                    column: "Type".into(),
+                    reason: match ty.is_empty() {
+                        true => "no Type (expected BOOL, BYTE, WORD or DWORD for the width)".into(),
+                        false => format!("unknown type \"{ty}\""),
+                    },
+                }),
+                Some(bits) => {
+                    if let Some(span) = key.as_deref().and_then(Span::of)
+                        && let Some(address_bits) = address_width(&span)
+                        && address_bits != bits
+                    {
+                        errors.push(RowError {
+                            row: *row_no,
+                            column: "Type".into(),
+                            reason: format!(
+                                "type {ty} is {}; address {} is {}",
+                                bit_count(bits),
+                                key.as_deref().unwrap_or_default(),
+                                bit_count(address_bits)
+                            ),
+                        });
+                    }
                 }
             }
         }

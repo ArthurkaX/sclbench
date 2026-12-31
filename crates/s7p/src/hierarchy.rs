@@ -37,6 +37,9 @@ const CPU_PROGRAM_RELATION: u32 = 52;
 const PROGRAM_OBJECT: u32 = 1_331_969;
 /// The unit type of the project: a station sits in it.
 const PROJECT_UNIT: u32 = 1_122_305;
+/// `OBJTYP` of an S7-300 station (`hOmSave7/s7hstatx`): only its id names a file there,
+/// ids of other station kinds are counted on their own.
+const S7_300_STATION: u32 = 1_314_969;
 const LINK_PAGE: usize = 512;
 /// The words before a page's first entry: its offset, a zero, the count of
 /// its entries and three zeros.
@@ -342,8 +345,29 @@ struct Object {
     unit: ObjectKey,
 }
 
-/// Program id to the station and CPU it runs on.
-fn cpus(files: &Files) -> BTreeMap<u32, Placement> {
+struct PlacementWithId {
+    station: ObjectKey,
+    placement: Placement,
+}
+
+impl Project {
+    /// The id of the S7-300 station owning block folder `folder`, if linked to one.
+    pub(crate) fn s7_300_station_of_folder(&self, folder: &str) -> Option<u32> {
+        let program = self.programs().into_iter().find(|p| {
+            p.blocks
+                .as_deref()
+                .is_some_and(|b| b.eq_ignore_ascii_case(folder))
+        })?;
+        let map = cpus_with_id(&self.files);
+        map.get(&program.id)
+            .map(|p| p.station)
+            .filter(|station| station.kind == S7_300_STATION)
+            .map(|station| station.id)
+    }
+}
+
+/// Program id to the station (with object id) and CPU it runs on.
+fn cpus_with_id(files: &Files) -> BTreeMap<u32, PlacementWithId> {
     let Ok(Some(top)) = files.locate(Path::new(""), "hOmSave7") else {
         return BTreeMap::new();
     };
@@ -363,7 +387,15 @@ fn cpus(files: &Files) -> BTreeMap<u32, Placement> {
         }
     }
     runs.into_iter()
-        .filter_map(|run| Some((run.program, placement(&objects, run.cpu)?)))
+        .filter_map(|run| Some((run.program, placement_with_id(&objects, run.cpu)?)))
+        .collect()
+}
+
+/// Program id to the station and CPU it runs on.
+fn cpus(files: &Files) -> BTreeMap<u32, Placement> {
+    cpus_with_id(files)
+        .into_iter()
+        .map(|(k, v)| (k, v.placement))
         .collect()
 }
 
@@ -386,7 +418,10 @@ fn object_key(r: &Record, kind: &'static str, id: &'static str) -> ObjectKey {
 }
 
 /// The CPU `cpu` and the station it sits in, by way of its rack.
-fn placement(objects: &BTreeMap<ObjectKey, Object>, cpu: ObjectKey) -> Option<Placement> {
+fn placement_with_id(
+    objects: &BTreeMap<ObjectKey, Object>,
+    cpu: ObjectKey,
+) -> Option<PlacementWithId> {
     let own = objects.get(&cpu)?;
     let mut unit = own.unit;
     // a station holds a rack holds a CPU; a few more steps for a CPU in a
@@ -394,9 +429,12 @@ fn placement(objects: &BTreeMap<ObjectKey, Object>, cpu: ObjectKey) -> Option<Pl
     for _ in 0..8 {
         let object = objects.get(&unit)?;
         if object.unit.kind == PROJECT_UNIT {
-            return Some(Placement {
-                station: object.name.clone(),
-                cpu: own.name.clone(),
+            return Some(PlacementWithId {
+                station: unit,
+                placement: Placement {
+                    station: object.name.clone(),
+                    cpu: own.name.clone(),
+                },
             });
         }
         unit = object.unit;
@@ -630,6 +668,48 @@ mod tests {
             ("s7asrcom/00000007/00000001.SCL", b"FUNCTION FC1".to_vec()),
             ("s7asrcom/00000007/00000003.AWL", b"DATA_BLOCK DB1".to_vec()),
         ]
+    }
+
+    #[test]
+    fn the_cpu_device_is_read_from_the_programs_own_s7_300_station() {
+        use crate::{CpuDevice, NoCpuDevice};
+        let record = b"\x00\x01\x136ES7 315-2EH14-0AB0\x04V3.2\x00".to_vec();
+        let kind = |kind: &str| {
+            let mut files = two_cpus();
+            for (path, bytes) in &mut files {
+                if path.eq_ignore_ascii_case("hOmSave7/s7hstatx/HOBJECT1.DBF") {
+                    *bytes = dbf(OBJECT, &[&["22", kind, "115", "1122305", "Station 1"]]);
+                } else if path.eq_ignore_ascii_case("hOmSave7/s7hss30x/HOBJECT1.DBF") {
+                    *bytes = dbf(OBJECT, &[&["202", "1314866", "22", kind, "UR1"]]);
+                }
+            }
+            files
+        };
+        let mut files = kind("1314969");
+        assert_eq!(
+            stored(files.clone()).cpu_device("0000000d").unwrap(),
+            Err(NoCpuDevice::NoStationFile { station_id: 22 })
+        );
+        files.push(("hOmSave7/s7hstatx/22.s7h", record.clone()));
+        let project = stored(files);
+        assert_eq!(
+            project.cpu_device("0000000d").unwrap(),
+            Ok(CpuDevice {
+                order_number: "6ES7 315-2EH14-0AB0".into(),
+                firmware: "V3.2".into(),
+            })
+        );
+        // a folder no program links, and a station of another kind with the same id
+        assert_eq!(
+            project.cpu_device("0000000e").unwrap(),
+            Err(NoCpuDevice::NoStation)
+        );
+        let mut other = kind("1314970");
+        other.push(("hOmSave7/s7hstatx/22.s7h", record));
+        assert_eq!(
+            stored(other).cpu_device("0000000d").unwrap(),
+            Err(NoCpuDevice::NoStation)
+        );
     }
 
     #[test]

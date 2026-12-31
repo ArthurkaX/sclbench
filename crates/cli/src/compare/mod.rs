@@ -1,5 +1,7 @@
 //! `sclbench compare`: declaration layouts of the same units in an upload
-//! export and an offline export.
+//! export and an offline export; `tia_verify` compares TIA Portal export texts.
+
+pub mod tia_verify;
 
 use crate::{
     exit::Failure,

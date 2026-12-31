@@ -17,7 +17,7 @@ use sclbench_link::{
 };
 use std::io::Write as _;
 
-pub const USAGE: &str = "usage: s7daemon-cli menu [--json] [--for manager|tray|front]
+pub const USAGE: &str = "usage: s7daemon-cli menu [--json] [--for manager|tray|front|tia]
   [--choose KEY|id:N [--wait] [--dry-run]] [--script FILE]
   expect KEY enabled|disabled|absent   script: the row of KEY (absent: no such key)
   choose KEY done ok|failed            script: choose KEY and wait for the run's result";
@@ -153,8 +153,11 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                     "manager" => MenuFor::Manager,
                     "tray" => MenuFor::Tray,
                     "front" => MenuFor::Front,
+                    "tia" => MenuFor::Tia,
                     other => {
-                        return Err(format!("--for {other}: manager, tray or front expected"));
+                        return Err(format!(
+                            "--for {other}: manager, tray, front or tia expected"
+                        ));
                     }
                 };
             }

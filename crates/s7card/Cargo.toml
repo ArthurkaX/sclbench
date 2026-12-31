@@ -1,0 +1,11 @@
+[package]
+name = "sclbench-s7card"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+roxmltree = "0.21"

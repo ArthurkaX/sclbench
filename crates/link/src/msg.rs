@@ -177,6 +177,7 @@ pub enum MenuFor {
     Manager,
     Tray,
     Front,
+    Tia,
 }
 
 /// The kind of a menu line: a greyed note, a separator, a command or a submenu.

@@ -14,11 +14,169 @@ fn manager_in_front() -> bool {
     !hwnd.is_null() && Front::of(&seen(hwnd, None)) == Front::Manager
 }
 
+fn tia_in_front() -> bool {
+    let hwnd = unsafe { GetForegroundWindow() };
+    !hwnd.is_null() && Front::of(&seen(hwnd, None)) == Front::Tia
+}
+
+pub(super) struct TiaRead {
+    pub(super) pid: u32,
+    pub(super) res: Result<
+        Vec<crate::step7::tia::protocol::ProcessInfo>,
+        crate::step7::tia::protocol::TiaError,
+    >,
+}
+
+fn foreground_tia_pid() -> Option<(HWND, u32)> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return None;
+    }
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    let s = seen(root, None);
+    if Front::of(&s) != Front::Tia {
+        return None;
+    }
+    let pid = if s.class == front::GHOST_CLASS {
+        ghost_target(root)
+            .map(pid_of)
+            .unwrap_or_else(|| pid_of(root))
+    } else {
+        pid_of(root)
+    };
+    Some((root, pid))
+}
+
+pub(super) fn classify_tia_read(
+    for_pid: u32,
+    res: Result<
+        Vec<crate::step7::tia::protocol::ProcessInfo>,
+        crate::step7::tia::protocol::TiaError,
+    >,
+) -> (menu::TiaMenuState, Option<Vec<u32>>) {
+    match res {
+        Ok(procs) => {
+            let alive: Vec<u32> = procs.iter().map(|p| p.pid).collect();
+            let want = (for_pid != 0).then_some(for_pid);
+            let state = match crate::step7::tia::select::pick_process(&procs, want) {
+                Ok(p) => {
+                    let project = std::path::Path::new(&p.project_path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "TIA".into());
+                    let (sync_dir, sync_exists) =
+                        match crate::step7::tia::sync::sync_paths(&p.project_path) {
+                            Ok((_, sr)) => {
+                                let ex = sr.is_dir();
+                                (sr.to_string_lossy().into_owned(), ex)
+                            }
+                            Err(_) => (String::new(), false),
+                        };
+                    menu::TiaMenuState::Ready {
+                        project,
+                        project_path: p.project_path.clone(),
+                        sync_dir,
+                        sync_exists,
+                        pid: p.pid,
+                        note: None,
+                    }
+                }
+                Err(e) => {
+                    let free_pid =
+                        if matches!(e, crate::step7::tia::protocol::TiaError::NoProjectOpen) {
+                            crate::step7::tia::select::pick_free_process(&procs, want)
+                                .ok()
+                                .map(|p| p.pid)
+                        } else {
+                            None
+                        };
+                    menu::TiaMenuState::Disabled {
+                        project: None,
+                        reason: e.to_string(),
+                        pid: free_pid,
+                    }
+                }
+            };
+            (state, Some(alive))
+        }
+        Err(crate::step7::tia::protocol::TiaError::HelperMissing(_)) => (
+            menu::TiaMenuState::Disabled {
+                project: None,
+                reason: "s7tia.exe is missing".into(),
+                pid: None,
+            },
+            None,
+        ),
+        Err(e) => (
+            menu::TiaMenuState::Disabled {
+                project: None,
+                reason: e.to_string(),
+                pid: None,
+            },
+            None,
+        ),
+    }
+}
+
+pub(super) fn read_tia_later(pid: u32) {
+    let start = with(|s| s.tia.begin_query(pid));
+    if !start {
+        return;
+    }
+    let hwnd = with(|s| s.hwnd) as usize;
+    std::thread::spawn(move || {
+        let res = (|| {
+            let mut client = crate::step7::tia::client::TiaClient::spawn_beside_exe()?;
+            let procs = client.processes()?;
+            client.quit();
+            Ok(procs)
+        })();
+        let read = Box::into_raw(Box::new(TiaRead { pid, res }));
+        if unsafe { PostMessageW(hwnd as HWND, WM_TIA_STATE, 0, read as LPARAM) } == 0 {
+            drop(unsafe { Box::from_raw(read) });
+        }
+    });
+}
+
+pub(super) fn tia_state_now() -> menu::TiaMenuState {
+    if let Some((root, pid)) = foreground_tia_pid() {
+        with(|s| s.tia_hwnd = root as isize);
+        read_tia_later(pid);
+        return with(|s| s.tia.current(pid));
+    }
+    // Not in front (asked over the pipe): the one shown last, read again as it may be closed.
+    if let Some(pid) = with(|s| s.tia.active_pid.filter(|p| *p != 0)) {
+        let state = with(|s| s.tia.current(pid));
+        if !matches!(state, menu::TiaMenuState::Disabled { .. }) {
+            read_tia_later(pid);
+            return state;
+        }
+    }
+    // No TIA in front and no cached pid yet: resolve the only running TIA (pid 0 sentinel).
+    read_tia_later(0);
+    with(|s| s.tia.current(0))
+}
+
+pub(super) fn current_busy() -> Busy {
+    with(|s| match &s.run {
+        Some(live) => Busy {
+            running: Some(live.what.clone()),
+            running_s: live.started.elapsed().as_secs(),
+            stage: live.meter.stage(),
+            item: live.meter.reading().item,
+            ..Busy::default()
+        },
+        None => Busy::default(),
+    })
+}
+
 /// The menu lines for `which`; `Front` picks the Manager's menu while the Manager is in front,
-/// the tray's otherwise.
+/// TIA's while TIA Portal is in front, the tray's otherwise.
 pub(super) fn scene(which: MenuFor) -> Scene {
     let which = match which {
         MenuFor::Front if manager_in_front() => MenuFor::Manager,
+        MenuFor::Front if tia_in_front() => MenuFor::Tia,
         MenuFor::Front => MenuFor::Tray,
         other => other,
     };
@@ -30,6 +188,16 @@ pub(super) fn scene(which: MenuFor) -> Scene {
                 lines: menu::wire(&items),
                 infos: m.infos,
                 busy: m.busy,
+            }
+        }
+        MenuFor::Tia => {
+            let busy = current_busy();
+            let running = busy.running.is_some();
+            let items = menu::tia_menu(&tia_state_now(), running);
+            Scene {
+                lines: menu::wire(&items),
+                infos: Vec::new(),
+                busy,
             }
         }
         MenuFor::Tray => Scene {

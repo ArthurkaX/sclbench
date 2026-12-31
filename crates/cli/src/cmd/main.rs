@@ -66,12 +66,14 @@ enum Command {
     Merge(merge_cmd::Merge),
     Online(online_cmd::Online),
     Verify(verify_cmd::Verify),
+    TiaVerify(verify_cmd::TiaVerify),
     AcceptDiff(verify_cmd::accept_diff::AcceptDiff),
     KeepOriginal(verify_cmd::keep_original::KeepOriginal),
     Chain(chain_cmd::Chain),
     Runs(misc_cmd::Runs),
     Vm(vm_cmd::Vm),
     Sysif(sysif_cmd::Sysif),
+    Card(misc_cmd::Card),
 }
 
 fn main() {
@@ -120,11 +122,13 @@ fn run() -> Result<(), Failure> {
         Command::Merge(cmd) => cmd.run(),
         Command::Online(cmd) => cmd.run(),
         Command::Verify(cmd) => cmd.run(),
+        Command::TiaVerify(cmd) => cmd.run(),
         Command::AcceptDiff(cmd) => cmd.run(),
         Command::KeepOriginal(cmd) => cmd.run(),
         Command::Chain(cmd) => cmd.run(),
         Command::Runs(cmd) => cmd.run(),
         Command::Vm(cmd) => cmd.run(),
         Command::Sysif(cmd) => cmd.run(),
+        Command::Card(cmd) => cmd.run(),
     }
 }

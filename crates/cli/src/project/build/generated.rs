@@ -3,16 +3,21 @@
 //! program prepared and built), or read from a build already written
 //! ([`from_build`], no lift).
 
+use super::order::{Input, compile_order, named_blocks};
 use super::{
     Built, COPY, Edits, LIBRARY, ORDER, PUT_BACK, Prepared, RECORD, REGENERATE, Stale, TextCache,
     build_with_prepared, chosen, default_stl_sources, patch, prepare, stored_edits, wrap,
 };
 use crate::exit::Failure;
+use crate::project::core::subblocks::code_subblock;
+use crate::project::stl::source::Source as StlSource;
 use crate::project::{
     platform::canonicalize,
     rendered::{hash_of, io, plcs, read_record},
     view::{PreparedLifted, ProgramView, ProjectView},
 };
+use crate::text::ansi;
+use sclbench_lift::Block as LiftedBlock;
 use sclbench_s7p::BlockType;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -477,6 +482,1013 @@ fn one<T>(mut found: Vec<T>, block: &str) -> Result<T, Failure> {
             "{block} is in several block folders: give --folder"
         ))),
     }
+}
+
+/// What `--target tia` wrote for one program.
+pub(super) struct TiaBuild {
+    /// Files under the program's folder, already encoded.
+    pub(super) files: BTreeMap<String, Vec<u8>>,
+    pub(super) report: Vec<String>,
+    /// Blocks written as files.
+    pub(super) written: usize,
+    /// Blocks named `not written` in `tia-notes.txt`.
+    pub(super) not_written: usize,
+    /// Written blocks with another note in `tia-notes.txt`.
+    pub(super) noted: usize,
+}
+
+fn protected_siemens(block: &sclbench_s7p::Block) -> bool {
+    code_subblock(block).is_some_and(|code| code.attributes & 0x40 != 0)
+        && crate::project::core::blocks::siemens_author(block)
+}
+
+/// Failsafe editors and F-DBs use block-language codes outside the ordinary
+/// STEP 7 set. A block written in one of them is made by STEP 7 Safety in
+/// TIA, never from our text.
+fn failsafe_language(block: &sclbench_s7p::Block) -> bool {
+    matches!(block.language.code(), 31 | 33 | 34 | 35 | 39)
+}
+
+fn failsafe_reason(block: &sclbench_s7p::Block) -> String {
+    format!(
+        "failsafe block (header language {}): make it again in STEP 7 Safety",
+        block.language.code()
+    )
+}
+
+/// A Siemens communication library block calling one of SFC 131-134
+/// (the T_SEND family): TIA has its own blocks and refuses this text.
+fn comm_library(
+    block: &sclbench_s7p::Block,
+    text: &str,
+    symbols: &BTreeMap<String, String>,
+) -> bool {
+    crate::project::core::blocks::field(&block.family).eq_ignore_ascii_case("COMM")
+        && crate::project::core::blocks::siemens_author(block)
+        && named_blocks(text, symbols)
+            .iter()
+            .any(|name| matches!(name.as_str(), "SFC131" | "SFC132" | "SFC133" | "SFC134"))
+}
+
+const COMM_REASON: &str = "Siemens communication library block calling SFC 131-134 \
+                           (FAMILY COMM, AUTHOR SIMATIC): TIA has its own";
+
+fn standard_set(block: &sclbench_s7p::Block) -> bool {
+    code_subblock(block).is_some_and(|code| code.attributes & 0x02 != 0)
+}
+
+/// The formal names of every written FC, in the order its written interface
+/// declares them, by block name and quoted block symbol.
+fn written_fc_formals(
+    names: &[String],
+    program: &ProgramView,
+    selection: &crate::project::stl::Selection<'_>,
+    lifted: &BTreeMap<String, LiftedBlock>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    for name in names {
+        if target_kind(name, program) != Some(BlockType::Fc) {
+            continue;
+        }
+        let Some(block) = program.block(name) else {
+            continue;
+        };
+        if protected_siemens(block) {
+            continue;
+        }
+        let formals: Option<Vec<String>> = if let Some(block) = lifted.get(name) {
+            Some(
+                block
+                    .inputs
+                    .iter()
+                    .chain(block.outputs.iter())
+                    .chain(block.in_outs.iter())
+                    .map(|decl| decl.name.clone())
+                    .collect(),
+            )
+        } else {
+            code_subblock(block).map(|code| {
+                selection
+                    .interface(block, code)
+                    .declarations()
+                    .iter()
+                    .filter(|decl| {
+                        matches!(
+                            decl.section,
+                            sclbench_mc7::Section::In
+                                | sclbench_mc7::Section::Out
+                                | sclbench_mc7::Section::InOut
+                        )
+                    })
+                    .map(|decl| decl.name.clone())
+                    .collect()
+            })
+        };
+        let Some(formals) = formals else {
+            continue;
+        };
+        out.insert(name.clone(), formals.clone());
+        if let Some(entry) = program.entries().find(|entry| entry.name == *name)
+            && let Some(symbol) = program.block_symbol(entry)
+        {
+            let quoted = if symbol.starts_with('"') {
+                symbol
+            } else {
+                format!("\"{symbol}\"")
+            };
+            out.entry(quoted).or_insert(formals);
+        }
+    }
+    out
+}
+
+/// Write the TIA sources of one program: all its FCs, FBs, OBs, DBs and
+/// UDTs (and the UDTs the build synthesized), never SFCs or SFBs. A block
+/// whose source cannot be rendered is not written as a placeholder.
+pub(super) fn tia_build(
+    plc: &str,
+    project: Option<&sclbench_s7p::Project>,
+    program: &ProgramView,
+    built: &Built,
+    lifted: &BTreeMap<String, LiftedBlock>,
+) -> Result<TiaBuild, Failure> {
+    let selection = program.selection();
+    let symbols = program.blocks_by_symbol();
+    let added: BTreeMap<String, String> = program
+        .added_symbols()
+        .iter()
+        .filter_map(|(name, key)| {
+            sclbench_lift::tia_address_for_symbol(key)
+                .map(|address| (name.to_ascii_uppercase(), address))
+        })
+        .collect();
+    let mut names = Vec::new();
+    let mut seen = BTreeSet::new();
+    for block in built.tia_order_names() {
+        if target_kind(&block, program).is_some() && seen.insert(block.clone()) {
+            names.push(block);
+        }
+    }
+    for entry in program.entries() {
+        if target_kind(&entry.name, program).is_some() && seen.insert(entry.name.clone()) {
+            names.push(entry.name.clone());
+        }
+    }
+    let callees = written_fc_formals(&names, program, &selection, lifted);
+
+    let mut texts: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut notes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut left_out: Vec<(String, String)> = Vec::new();
+    let mut left_out_reason: BTreeMap<String, String> = BTreeMap::new();
+    let mut report = Vec::new();
+    let mut not_written = 0usize;
+    let mut failsafe_left_out = 0usize;
+    let push_note = |notes: &mut BTreeMap<String, Vec<String>>, block: &str, text: String| {
+        let list = notes.entry(block.to_owned()).or_default();
+        if !list.contains(&text) {
+            list.push(text);
+        }
+    };
+    for name in &names {
+        let block = program.block(name);
+        if let Some(block) = block
+            && failsafe_language(block)
+        {
+            failsafe_left_out += 1;
+            let reason = failsafe_reason(block);
+            left_out_reason.insert(name.clone(), reason.clone());
+            left_out.push((name.clone(), reason));
+            not_written += 1;
+            continue;
+        }
+        if block.is_some_and(protected_siemens) {
+            push_note(
+                &mut notes,
+                name,
+                "not written: protected Siemens block, take it from TIA's library".to_owned(),
+            );
+            not_written += 1;
+            continue;
+        }
+        let kind = target_kind(name, program).expect("target block kind");
+        let rendered: Result<(String, String, Vec<String>), String> = match kind {
+            BlockType::Fc | BlockType::Fb | BlockType::Ob => {
+                if let Some(block) = lifted.get(name) {
+                    let (text, notes) = block.tia_text_with(&callees);
+                    if text.trim().is_empty() {
+                        Err("source cannot be written: the SCL source is empty".to_owned())
+                    } else {
+                        Ok((format!("{name}.scl"), text, notes))
+                    }
+                } else {
+                    match program.tia_stl_source_in(&selection, name) {
+                        Ok(StlSource { text, notes }) if !text.trim().is_empty() => {
+                            Ok((format!("{name}.awl"), text, notes))
+                        }
+                        Ok(_) => {
+                            Err("source cannot be written: the STL source is empty".to_owned())
+                        }
+                        Err(why) => Err(format!("STL source cannot be written: {why}")),
+                    }
+                }
+            }
+            BlockType::Db => data_text(program, built, name, false)
+                .map(|text| (format!("{name}.db"), text, Vec::new())),
+            BlockType::Udt => data_text(program, built, name, true)
+                .map(|text| (format!("{name}.udt"), text, Vec::new())),
+            _ => continue,
+        };
+        match rendered {
+            Ok((filename, text, mut block_notes)) => {
+                if block.is_some_and(|b| comm_library(b, &text, &symbols)) {
+                    left_out_reason.insert(name.clone(), COMM_REASON.to_owned());
+                    left_out.push((name.clone(), COMM_REASON.to_owned()));
+                    not_written += 1;
+                    continue;
+                }
+                let text = replace_added_symbols(&text, &added);
+                if block.is_some_and(standard_set) {
+                    block_notes.push("STANDARD attribute set".to_owned());
+                }
+                note_rounded_reals(&text, &mut block_notes);
+                texts.insert(name.clone(), (filename, text));
+                for note in block_notes {
+                    push_note(&mut notes, name, note);
+                }
+            }
+            Err(why) => {
+                push_note(&mut notes, name, format!("not written: {why}"));
+                not_written += 1;
+            }
+        }
+    }
+
+    // An instance DB whose FB is not written is silently accepted by TIA
+    // without its FB and loses all start values: omit it too.
+    let dropped_dbs: Vec<String> = texts
+        .keys()
+        .filter_map(|name| {
+            let db = name.strip_prefix("DB")?.parse::<u16>().ok()?;
+            let fb = program.instance_fb(db)?;
+            let fb_name = format!("FB{fb}");
+            (!texts.contains_key(&fb_name)).then(|| name.clone())
+        })
+        .collect();
+    for name in dropped_dbs {
+        texts.remove(&name);
+        notes.remove(&name);
+        push_note(
+            &mut notes,
+            &name,
+            "not written: its FB is not written".to_owned(),
+        );
+        not_written += 1;
+    }
+
+    let inputs: Vec<Input> = texts
+        .iter()
+        .map(|(block, (file, text))| Input {
+            block: block.clone(),
+            file: Some(file.clone()),
+            needs: named_blocks(text, &symbols),
+        })
+        .collect();
+    let (ordered, _cycles) = compile_order(&inputs);
+    let ordered_names: Vec<String> = ordered.iter().map(|input| input.block.clone()).collect();
+
+    // A user's own block that names a left-out block stays in the order, but
+    // its note names what it cannot find.
+    for input in &ordered {
+        let missing: Vec<String> = input
+            .needs
+            .iter()
+            .filter_map(|need| {
+                left_out_reason
+                    .get(need)
+                    .map(|reason| format!("{need} ({reason})"))
+            })
+            .collect();
+        if !missing.is_empty() {
+            push_note(
+                &mut notes,
+                &input.block,
+                format!("missing left-out {}", missing.join(", ")),
+            );
+        }
+    }
+
+    let mut files = BTreeMap::new();
+    for name in &ordered_names {
+        let (file, text) = &texts[name];
+        add_file(&mut files, &mut report, plc, file, text);
+    }
+    let mut order_text = String::new();
+    for input in &ordered {
+        order_text.push_str(&format!(
+            "{}\t{}\n",
+            input.block,
+            input.file.as_deref().unwrap_or_default()
+        ));
+    }
+    add_file(&mut files, &mut report, plc, "tia-order.txt", &order_text);
+
+    if !left_out.is_empty() {
+        let mut left_out_text = String::new();
+        for (name, reason) in &left_out {
+            left_out_text.push_str(&format!("{name}\t{reason}\n"));
+        }
+        add_file(
+            &mut files,
+            &mut report,
+            plc,
+            "tia-left-out.txt",
+            &left_out_text,
+        );
+    }
+
+    let tag_table = tia_tags_table(plc, &program.sdf_rows());
+    if let Some(text) = tag_table.text() {
+        files.insert(format!("{plc}/tia-tags.txt"), text.into_bytes());
+    }
+    for (name, reason) in tag_table.notes {
+        push_note(&mut notes, &name, reason);
+    }
+    if let Some(line) = tag_table.report {
+        report.push(line);
+    }
+
+    if let Some(project) = project {
+        match project.cpu_device(program.id()) {
+            Ok(Ok(device)) => {
+                add_file(
+                    &mut files,
+                    &mut report,
+                    plc,
+                    "tia-device.txt",
+                    &format!("{device}\n"),
+                );
+            }
+            Ok(Err(why)) => {
+                push_note(&mut notes, "device", format!("no tia-device.txt: {why}"));
+            }
+            Err(why) => {
+                push_note(&mut notes, "device", format!("no tia-device.txt: {why}"));
+            }
+        }
+    }
+
+    let mut note_text = String::new();
+    let mut noted = 0usize;
+    for name in &ordered_names {
+        if let Some(reasons) = notes.get(name) {
+            noted += 1;
+            let joined: Vec<&str> = reasons.iter().map(String::as_str).collect();
+            note_text.push_str(&format!("{name}\t{}\n", joined.join("; ")));
+        }
+    }
+    for (name, reasons) in &notes {
+        if texts.contains_key(name) {
+            continue;
+        }
+        let joined: Vec<&str> = reasons.iter().map(String::as_str).collect();
+        note_text.push_str(&format!("{name}\t{}\n", joined.join("; ")));
+    }
+    add_file(&mut files, &mut report, plc, "tia-notes.txt", &note_text);
+
+    let written = ordered_names.len();
+    report.insert(
+        0,
+        format!("tia\t{plc}\t{written} written, {not_written} not written, {noted} noted"),
+    );
+    if failsafe_left_out > 0 {
+        report.push(format!(
+            "{failsafe_left_out} failsafe blocks left out: make them again in STEP 7 Safety"
+        ));
+    }
+    Ok(TiaBuild {
+        files,
+        report,
+        written,
+        not_written,
+        noted,
+    })
+}
+
+fn target_kind(name: &str, program: &ProgramView) -> Option<BlockType> {
+    if let Some(entry) = program.entries().find(|entry| entry.name == name) {
+        return matches!(
+            entry.kind,
+            BlockType::Fc | BlockType::Fb | BlockType::Ob | BlockType::Db | BlockType::Udt
+        )
+        .then_some(entry.kind);
+    }
+    let kind = if name.starts_with("UDT") {
+        BlockType::Udt
+    } else if name.starts_with("FC") {
+        BlockType::Fc
+    } else if name.starts_with("FB") {
+        BlockType::Fb
+    } else if name.starts_with("DB") {
+        BlockType::Db
+    } else if name.starts_with("OB") {
+        BlockType::Ob
+    } else {
+        return None;
+    };
+    Some(kind)
+}
+
+/// A DB's or UDT's source: the build's written source or the project's own
+/// text. `Err` is why it cannot be rendered; no placeholder is written.
+fn data_text(
+    program: &ProgramView,
+    built: &Built,
+    name: &str,
+    udt: bool,
+) -> Result<String, String> {
+    if let Some((_file, text)) = built.source_of(name)
+        && !text.trim().is_empty()
+    {
+        return Ok(text);
+    }
+    if !udt && let Some(why) = program.db_declaration_error(name) {
+        return Err(format!("source cannot be written: {why}"));
+    }
+    if udt
+        && let Some(block) = program.block(name)
+        && let Some(text) = crate::project::core::subblocks::udt_declaration_text_subblock(block)
+        && crate::text::stored_text(&text.code).trim().is_empty()
+    {
+        return Err("source cannot be written: the UDT declaration is empty".to_owned());
+    }
+    match program.stl(name) {
+        Ok(parts) => {
+            let text = if parts.code.is_empty() {
+                parts.declarations
+            } else {
+                format!("{}\n{}", parts.declarations, parts.code)
+            };
+            if text.trim().is_empty() {
+                Err("source cannot be written: the source is empty".to_owned())
+            } else {
+                Ok(text)
+            }
+        }
+        Err(why) => Err(format!("source cannot be written: {why}")),
+    }
+}
+
+pub(super) fn note_rounded_reals(text: &str, notes: &mut Vec<String>) {
+    let mut found = Vec::new();
+    let mut in_block_comment = false;
+    for (idx, raw_line) in text.lines().enumerate() {
+        let lineno = idx + 1;
+        let line = strip_comments(raw_line, &mut in_block_comment);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path_for_line = || {
+            if let Some((lhs, _)) = trimmed.split_once(":=") {
+                let lhs = lhs.trim();
+                let lhs = lhs.split_once(':').map_or(lhs, |(name, _)| name.trim());
+                if !lhs.is_empty() {
+                    return lhs.to_owned();
+                }
+            }
+            format!("line {lineno}")
+        };
+        for lit in real_literals(&line) {
+            if real_changes_at_7_digits(&lit) {
+                found.push((path_for_line(), lit));
+            }
+        }
+    }
+    const LIMIT: usize = 5;
+    for (path, lit) in found.iter().take(LIMIT) {
+        notes.push(format!("REAL rounded by TIA: {path} {lit}"));
+    }
+    if found.len() > LIMIT {
+        notes.push(format!(
+            "REAL rounded by TIA: and {} more",
+            found.len() - LIMIT
+        ));
+    }
+}
+
+fn strip_comments(line: &str, in_block_comment: &mut bool) -> String {
+    let mut out = String::with_capacity(line.len());
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        if *in_block_comment {
+            if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b')' {
+                *in_block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if !in_single && !in_double {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                break;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'(' && bytes[i + 1] == b'*' {
+                *in_block_comment = true;
+                i += 2;
+                continue;
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        let len = ch.len_utf8();
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+            out.push(' ');
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+            out.push(' ');
+        } else if in_single || in_double {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+        i += len;
+    }
+    out
+}
+
+fn real_literals(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let sign_start = if matches!(bytes[i], b'-' | b'+') {
+            let prev_ok = i == 0
+                || !matches!(
+                    bytes[i - 1],
+                    b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_' | b')' | b']' | b'.'
+                );
+            prev_ok && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit()
+        } else {
+            false
+        };
+        let is_start = sign_start
+            || (bytes[i].is_ascii_digit()
+                && (i == 0
+                    || !matches!(
+                        bytes[i - 1],
+                        b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'#' | b'.'
+                    )));
+        if !is_start {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if sign_start {
+            i += 1;
+        }
+        let mut int_digits = 0usize;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            int_digits += 1;
+            i += 1;
+        }
+        if i >= bytes.len()
+            || bytes[i] != b'.'
+            || i + 1 >= bytes.len()
+            || !bytes[i + 1].is_ascii_digit()
+        {
+            continue;
+        }
+        i += 1; // skip '.'
+        let mut frac_digits = 0usize;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            frac_digits += 1;
+            i += 1;
+        }
+        let mut has_exp = false;
+        if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
+            let exp_start = i;
+            let mut j = i + 1;
+            if j < bytes.len() && matches!(bytes[j], b'+' | b'-') {
+                j += 1;
+            }
+            let mut exp_digits = 0usize;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                exp_digits += 1;
+                j += 1;
+            }
+            if exp_digits > 0 {
+                has_exp = true;
+                i = j;
+            } else {
+                i = exp_start;
+            }
+        }
+        let after_ok =
+            i == bytes.len() || !matches!(bytes[i], b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'0'..=b'9');
+        if after_ok && (has_exp || int_digits + frac_digits >= 7) {
+            out.push(line[start..i].to_owned());
+        }
+    }
+    out
+}
+
+fn real_changes_at_7_digits(literal: &str) -> bool {
+    let Ok(value) = literal.parse::<f32>() else {
+        return false;
+    };
+    if !value.is_finite() || value == 0.0 {
+        return false;
+    }
+    let rounded = format!("{value:.6e}");
+    let Ok(parsed) = rounded.parse::<f32>() else {
+        return false;
+    };
+    value.to_bits() != parsed.to_bits()
+}
+
+/// TIA has no tag table in this build: a symbol this build made to type an
+/// untyped word must be written as its address (`%MW270`), or TIA says the
+/// tag is not defined.
+fn replace_added_symbols(text: &str, added: &BTreeMap<String, String>) -> String {
+    if added.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            let mut inner = String::new();
+            let mut closed = false;
+            for c in chars.by_ref() {
+                if c == '"' {
+                    closed = true;
+                    break;
+                }
+                inner.push(c);
+            }
+            if closed {
+                match added.get(&inner.to_ascii_uppercase()) {
+                    Some(address) => out.push_str(address),
+                    None => {
+                        out.push('"');
+                        out.push_str(&inner);
+                        out.push('"');
+                    }
+                }
+            } else {
+                out.push('"');
+                out.push_str(&inner);
+            }
+        } else if ch.is_alphanumeric() || ch == '_' {
+            let mut token = String::from(ch);
+            while chars
+                .peek()
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+            {
+                token.push(chars.next().expect("peeked character"));
+            }
+            match added.get(&token.to_ascii_uppercase()) {
+                Some(address) => out.push_str(address),
+                None => out.push_str(&token),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn add_file(
+    files: &mut BTreeMap<String, Vec<u8>>,
+    report: &mut Vec<String>,
+    plc: &str,
+    file: &str,
+    text: &str,
+) {
+    let (bytes, missing) = ansi(&wrap::crlf(text));
+    if missing > 0 {
+        report.push(format!(
+            "warning\t{plc}/{file}\t{missing} characters neither cp1252 nor cp1251 has, written as ?"
+        ));
+    }
+    files.insert(format!("{plc}/{file}"), bytes);
+}
+
+use crate::symbols::TableRow;
+
+/// One row of `tia-tags.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TiaTag {
+    name: String,
+    data_type: String,
+    address: String,
+    comment: String,
+}
+
+/// What one program's symbol rows give for the TIA tag table.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct TiaTagTable {
+    tags: Vec<TiaTag>,
+    notes: Vec<(String, String)>,
+    report: Option<String>,
+}
+
+impl TiaTagTable {
+    fn text(&self) -> Option<String> {
+        if self.tags.is_empty() {
+            return None;
+        }
+        let mut text = String::new();
+        for tag in &self.tags {
+            text.push_str(&format!(
+                "{}\t{}\t{}\t{}\n",
+                tag.name, tag.data_type, tag.address, tag.comment
+            ));
+        }
+        Some(text)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TagWidth {
+    Bit,
+    Byte,
+    Word,
+    Dword,
+    Number,
+}
+
+enum ParsedTagAddress {
+    Tag {
+        key: String,
+        area: &'static str,
+        width: TagWidth,
+    },
+    Peripheral {
+        key: String,
+    },
+    Block(&'static str),
+    Unknown,
+}
+
+fn parse_tag_address(text: &str) -> ParsedTagAddress {
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    let compact = compact.trim_start_matches('%');
+    let Some(digits) = compact.find(|c: char| c.is_ascii_digit()) else {
+        return ParsedTagAddress::Unknown;
+    };
+    let (letters, rest) = compact.split_at(digits);
+    let block = match letters {
+        "FB" => Some("FB"),
+        "FC" => Some("FC"),
+        "DB" => Some("DB"),
+        "UDT" => Some("UDT"),
+        "SFC" => Some("SFC"),
+        "SFB" => Some("SFB"),
+        "OB" => Some("OB"),
+        "VAT" => Some("VAT"),
+        _ => None,
+    };
+    if let Some(kind) = block {
+        if rest.chars().all(|c| c.is_ascii_digit()) {
+            return ParsedTagAddress::Block(kind);
+        }
+        return ParsedTagAddress::Unknown;
+    }
+    let (area, canonical_area, width, peripheral) = match letters {
+        "I" | "E" | "IX" | "EX" => ("I", "I", TagWidth::Bit, false),
+        "Q" | "A" | "QX" | "AX" => ("Q", "Q", TagWidth::Bit, false),
+        "M" | "MX" => ("M", "M", TagWidth::Bit, false),
+        "IB" | "EB" => ("IB", "I", TagWidth::Byte, false),
+        "IW" | "EW" => ("IW", "I", TagWidth::Word, false),
+        "ID" | "ED" => ("ID", "I", TagWidth::Dword, false),
+        "QB" | "AB" => ("QB", "Q", TagWidth::Byte, false),
+        "QW" | "AW" => ("QW", "Q", TagWidth::Word, false),
+        "QD" | "AD" => ("QD", "Q", TagWidth::Dword, false),
+        "MB" => ("MB", "M", TagWidth::Byte, false),
+        "MW" => ("MW", "M", TagWidth::Word, false),
+        "MD" => ("MD", "M", TagWidth::Dword, false),
+        "PIB" | "PEB" => ("PIB", "PI", TagWidth::Byte, true),
+        "PIW" | "PEW" => ("PIW", "PI", TagWidth::Word, true),
+        "PID" | "PED" => ("PID", "PI", TagWidth::Dword, true),
+        "PQB" | "PAB" => ("PQB", "PQ", TagWidth::Byte, true),
+        "PQW" | "PAW" => ("PQW", "PQ", TagWidth::Word, true),
+        "PQD" | "PAD" => ("PQD", "PQ", TagWidth::Dword, true),
+        "T" => ("T", "T", TagWidth::Number, false),
+        "C" | "Z" => ("C", "C", TagWidth::Number, false),
+        _ => return ParsedTagAddress::Unknown,
+    };
+    let rest = rest.replace(',', ".");
+    let key = match width {
+        TagWidth::Bit => {
+            let Some((byte, bit)) = rest.split_once('.') else {
+                return ParsedTagAddress::Unknown;
+            };
+            let Ok(byte) = byte.parse::<u16>() else {
+                return ParsedTagAddress::Unknown;
+            };
+            let Ok(bit) = bit.parse::<u8>() else {
+                return ParsedTagAddress::Unknown;
+            };
+            if bit > 7 {
+                return ParsedTagAddress::Unknown;
+            }
+            format!("{canonical_area} {byte}.{bit}")
+        }
+        _ => {
+            if rest.contains('.') {
+                return ParsedTagAddress::Unknown;
+            }
+            let Ok(number) = rest.parse::<u16>() else {
+                return ParsedTagAddress::Unknown;
+            };
+            format!("{area} {number}")
+        }
+    };
+    if peripheral {
+        ParsedTagAddress::Peripheral { key }
+    } else {
+        ParsedTagAddress::Tag { key, area, width }
+    }
+}
+
+fn tia_type(row_type: &str, width: TagWidth, area: &str) -> Option<(&'static str, bool)> {
+    let upper = row_type.trim().to_ascii_uppercase().replace(' ', "_");
+    let tia = match upper.as_str() {
+        "BOOL" => "Bool",
+        "BYTE" => "Byte",
+        "WORD" => "Word",
+        "DWORD" => "DWord",
+        "INT" => "Int",
+        "DINT" => "DInt",
+        "REAL" => "Real",
+        "S5TIME" => "S5Time",
+        "TIME" => "Time",
+        "DATE" => "Date",
+        "TOD" | "TIME_OF_DAY" => "Time_Of_Day",
+        "DT" | "DATE_AND_TIME" => "Date_And_Time",
+        "CHAR" => "Char",
+        "TIMER" => "Timer",
+        "COUNTER" => "Counter",
+        _ => return None,
+    };
+    let fits = match width {
+        TagWidth::Bit => matches!(upper.as_str(), "BOOL"),
+        TagWidth::Byte => matches!(upper.as_str(), "BYTE" | "CHAR"),
+        TagWidth::Word => matches!(upper.as_str(), "WORD" | "INT" | "S5TIME" | "DATE"),
+        TagWidth::Dword => matches!(
+            upper.as_str(),
+            "DWORD" | "DINT" | "REAL" | "TIME" | "TOD" | "TIME_OF_DAY"
+        ),
+        TagWidth::Number => {
+            (area == "T" && upper == "TIMER") || (area == "C" && upper == "COUNTER")
+        }
+    };
+    Some((tia, fits))
+}
+
+fn tia_address(canonical: &str) -> String {
+    let (area, rest) = canonical.split_once(' ').unwrap_or((canonical, ""));
+    format!("%{area}{rest}")
+}
+
+fn clean_tag_comment(comment: &str) -> String {
+    comment.replace(['\t', '\r', '\n'], " ").trim().to_owned()
+}
+
+/// Build the tags from the same rows `Symbols.sdf` holds.
+fn tia_tags_table(plc: &str, rows: &[TableRow]) -> TiaTagTable {
+    let mut out = TiaTagTable::default();
+    if rows.is_empty() {
+        return out;
+    }
+    let mut seen_name: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen_address: BTreeMap<String, String> = BTreeMap::new();
+    let mut non_tag: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut peripheral = 0usize;
+    let mut left_out_non_tag = 0usize;
+    for row in rows {
+        let name = row.name.trim();
+        let raw_address = row.address.trim();
+        if name.is_empty() {
+            let shown = raw_address.split_whitespace().collect::<Vec<_>>().join(" ");
+            out.notes.push((
+                "tia-tags".to_owned(),
+                format!("symbol with an empty name at {shown} left out"),
+            ));
+            continue;
+        }
+        if name.contains('"') {
+            out.notes.push((
+                name.to_owned(),
+                format!("tia-tags: tag name {name} contains a double quote; left out"),
+            ));
+            continue;
+        }
+        let (key, area, width) = match parse_tag_address(raw_address) {
+            ParsedTagAddress::Block(kind) => {
+                *non_tag.entry(kind).or_default() += 1;
+                left_out_non_tag += 1;
+                continue;
+            }
+            ParsedTagAddress::Peripheral { key } => {
+                peripheral += 1;
+                out.notes.push((
+                    name.to_owned(),
+                    format!(
+                        "tia-tags: peripheral symbol {name} at {key} left out: TIA tags have no :P"
+                    ),
+                ));
+                continue;
+            }
+            ParsedTagAddress::Unknown => {
+                out.notes.push((
+                    name.to_owned(),
+                    format!("tia-tags: address {raw_address} is not a tag address"),
+                ));
+                continue;
+            }
+            ParsedTagAddress::Tag { key, area, width } => (key, area, width),
+        };
+        let Some((tia_type, fits)) = tia_type(row.data_type.trim(), width, area) else {
+            out.notes.push((
+                name.to_owned(),
+                format!(
+                    "tia-tags: type {} is not a TIA tag type for {key}",
+                    row.data_type.trim()
+                ),
+            ));
+            continue;
+        };
+        if !fits {
+            out.notes.push((
+                name.to_owned(),
+                format!(
+                    "tia-tags: type {} is not taken at {key}",
+                    row.data_type.trim()
+                ),
+            ));
+            continue;
+        }
+        let address = tia_address(&key);
+        let name_key = name.to_ascii_lowercase();
+        if let Some(first) = seen_name.get(&name_key) {
+            out.notes.push((
+                name.to_owned(),
+                format!("tia-tags: duplicate tag name {name} at {address} (also {first})"),
+            ));
+            continue;
+        }
+        if let Some(first) = seen_address.get(&address) {
+            out.notes.push((
+                name.to_owned(),
+                format!("tia-tags: duplicate tag address {address} (also {first})"),
+            ));
+            continue;
+        }
+        seen_name.insert(name_key, format!("{name} at {address}"));
+        seen_address.insert(address.clone(), name.to_owned());
+        out.tags.push(TiaTag {
+            name: name.to_owned(),
+            data_type: tia_type.to_owned(),
+            address,
+            comment: clean_tag_comment(&row.comment),
+        });
+    }
+    if peripheral > 0 {
+        out.notes.push((
+            "tia-tags".to_owned(),
+            format!("{peripheral} peripheral symbols left out: TIA tags have no :P"),
+        ));
+    }
+    if left_out_non_tag > 0 {
+        let mut parts = Vec::new();
+        for kind in ["FB", "FC", "DB", "UDT", "SFC", "SFB", "OB", "VAT"] {
+            if let Some(count) = non_tag.get(kind) {
+                parts.push(format!("{kind} {count}"));
+            }
+        }
+        out.notes.push((
+            "tia-tags".to_owned(),
+            format!(
+                "{left_out_non_tag} non-tag symbols left out: {}",
+                parts.join(", ")
+            ),
+        ));
+    }
+    out.report = Some(format!(
+        "tia-tags\t{plc}\t{} tags, {left_out_non_tag} non-tag symbols left out, {peripheral} peripheral symbols left out",
+        out.tags.len()
+    ));
+    out
 }
 
 #[cfg(test)]

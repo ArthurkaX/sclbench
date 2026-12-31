@@ -369,6 +369,77 @@ fn project_sources_diff_uses_the_chosen_programs_db_layout() {
     assert!(b.out.contains("line(s) apart"), "{}{}", b.out, b.err);
 }
 
+/// `build --target tia` writes one file per block and TIA's order and notes,
+/// while the default target still writes its STEP 7 order and symbols.
+#[test]
+fn build_target_tia_writes_block_files_and_refuses_patch() {
+    let dir = scratch("build-target-tia");
+    let root = dir.join("plant");
+    named_project(&root);
+    let store = dir.join("plant.sclb");
+    import(&root, &store);
+    let p = store.to_str().unwrap();
+
+    let default_out = dir.join("default");
+    let def = sclbench(&["build", p, default_out.to_str().unwrap()]);
+    assert_eq!(def.code, 0, "{}{}", def.out, def.err);
+    assert!(
+        fs::read_dir(&default_out)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_dir())
+            .any(|d| d.join("order.txt").is_file() && d.join("Symbols.sdf").is_file()),
+        "{}",
+        def.out
+    );
+
+    let out = dir.join("tia");
+    let built = sclbench(&["build", p, out.to_str().unwrap(), "--target", "tia"]);
+    assert_eq!(built.code, 0, "{}{}", built.out, built.err);
+    let folder = fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_dir())
+        .expect("program folder");
+    let files: Vec<String> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(files.iter().any(|f| f == "FC7.scl"), "{files:?}");
+    assert!(files.iter().any(|f| f == "FC8.awl"), "{files:?}");
+    assert!(files.iter().any(|f| f == "tia-order.txt"), "{files:?}");
+    assert!(files.iter().any(|f| f == "tia-notes.txt"), "{files:?}");
+    assert!(!files.iter().any(|f| f == "order.txt"), "{files:?}");
+    assert!(!files.iter().any(|f| f == "Symbols.sdf"), "{files:?}");
+
+    let scl = fs::read_to_string(folder.join("FC7.scl")).unwrap();
+    assert!(!scl.contains("{Scl_"), "{scl}");
+    assert!(scl.starts_with("FUNCTION FC7"), "{scl}");
+    let awl = fs::read_to_string(folder.join("FC8.awl")).unwrap();
+    assert!(awl.starts_with("FUNCTION FC8"), "{awl}");
+    assert!(awl.contains("END_FUNCTION"), "{awl}");
+    let order = fs::read_to_string(folder.join("tia-order.txt")).unwrap();
+    assert!(order.lines().any(|l| l == "FC7\tFC7.scl"), "{order}");
+    assert!(order.lines().any(|l| l == "FC8\tFC8.awl"), "{order}");
+
+    let refused = sclbench(&[
+        "build",
+        p,
+        dir.join("refused").to_str().unwrap(),
+        "--target",
+        "tia",
+        "--patch",
+        default_out.to_str().unwrap(),
+    ]);
+    assert_ne!(refused.code, 0, "{}{}", refused.out, refused.err);
+    assert!(
+        refused.err.contains("--target tia") && refused.err.contains("--patch"),
+        "{}{}",
+        refused.out,
+        refused.err
+    );
+}
+
 /// The help names where `merged-db` is allowed and that `vm import --folder`
 /// is the build's program directory name, not the block folder id.
 #[test]

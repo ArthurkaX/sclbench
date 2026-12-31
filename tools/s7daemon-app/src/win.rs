@@ -215,6 +215,20 @@ pub fn pick_upload(
     )
 }
 
+pub fn pick_tia_order(
+    owner: usize,
+    initial_dir: Option<&std::path::Path>,
+) -> Result<Vec<PathBuf>, String> {
+    pick_files(
+        owner,
+        "New TIA project: choose tia-order.txt",
+        "TIA order file (tia-order.txt)",
+        "tia-order.txt",
+        false,
+        initial_dir,
+    )
+}
+
 /// How long ago the key message being handled was posted (`GetMessageTime`, 16 ms steps).
 pub fn key_age_ms() -> Option<u32> {
     Some(tray::message_age_ms())
@@ -329,6 +343,15 @@ impl Host for WinHost {
         log(&format!(
             "window: {what}; key handled {} ms after it was posted",
             key_ms.map_or("?".into(), |k| k.to_string())
+        ));
+    }
+
+    fn tia_build(&self, path: &std::path::Path) {
+        let text = path.to_string_lossy();
+        let ok = tray::choose_upload(Command::TiaNewProject, &text);
+        log(&format!(
+            "window: tia build {text} -> {}",
+            if ok { "handed to tray" } else { "not handed" }
         ));
     }
 
@@ -525,10 +548,32 @@ async fn show(
     host: &WinHost,
     mut shown: Shown,
 ) {
+    if shown.hide {
+        let _ = handle.update(cx, |_, window, _| {
+            if s7daemon::desktop::front::hide_on_foreign_front(
+                host.visible.get(),
+                window.is_window_active(),
+                host.dialog.get(),
+                false,
+                false,
+            ) {
+                host.hide(window);
+                log("window: foreground moved to another program, hidden");
+            }
+        });
+        return;
+    }
     if shown.refresh {
         if host.visible.get() {
             let _ = handle.update(cx, |_, window, cx| refill(window, view, &mut shown, cx));
         }
+        return;
+    }
+    // During a TIA run the popup may stay open without focus while TIA flickers helper forms;
+    // pressing the hotkey again toggles it closed instead of re-presenting it.
+    if shown.hotkey && host.visible.get() && tray::foreground_is_active_tia_run() {
+        let _ = handle.update(cx, |_, window, _| host.hide(window));
+        log("window: hotkey toggled closed during TIA run");
         return;
     }
     let Ok(Some(prepared)) = handle.update(cx, |_, window, cx| fill(window, view, &mut shown, cx))
@@ -640,7 +685,11 @@ fn launch(cx: &mut App) -> Result<(), String> {
         view.update(cx, |_, cx| {
             cx.observe_window_activation(window, move |_, window, _| {
                 if !window.is_window_active()
-                    && popup::hide_on_focus_lost(h.visible.get(), h.dialog.get())
+                    && popup::hide_on_focus_lost(
+                        h.visible.get(),
+                        h.dialog.get(),
+                        tray::foreground_is_active_tia_run(),
+                    )
                 {
                     h.hide(window);
                     log("window: focus lost, hidden");

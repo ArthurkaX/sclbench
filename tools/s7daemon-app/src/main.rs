@@ -25,7 +25,7 @@ mod win;
 #[cfg(windows)]
 use win::{
     focus_back, key_age_ms, pick_documents, pick_io, pick_offline, pick_owner, pick_panels,
-    pick_upload, resize,
+    pick_tia_order, pick_upload, resize,
 };
 
 #[cfg(not(windows))]
@@ -68,6 +68,14 @@ fn pick_upload(
     initial: Option<&std::path::Path>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
     demo::pick_upload(owner, initial)
+}
+
+#[cfg(not(windows))]
+fn pick_tia_order(
+    owner: usize,
+    initial: Option<&std::path::Path>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    demo::pick_tia_order(owner, initial)
 }
 
 #[cfg(windows)]

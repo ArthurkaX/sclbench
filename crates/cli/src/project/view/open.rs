@@ -41,6 +41,7 @@ impl ProjectView {
                 symbols: symbols.clone(),
                 names: names.remove(&folder.id).unwrap_or_default(),
                 synthesis: Default::default(),
+                added_symbols: Default::default(),
             });
         }
         Ok(ProjectView {
@@ -117,6 +118,7 @@ impl ProgramView {
             symbols: SymbolTable::default(),
             names,
             synthesis: Default::default(),
+            added_symbols: Default::default(),
         }
     }
 

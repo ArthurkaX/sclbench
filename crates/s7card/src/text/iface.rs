@@ -1,0 +1,505 @@
+//! Render block headers, declarations, interfaces, and member lists.
+
+use super::deflit::composite_default_literal;
+use super::systype::builtin_rid;
+use super::{
+    BlockTextInput, TextError, direct_child, direct_children, direct_members, parse_xml,
+    quote_if_needed,
+};
+use crate::block::BlockKind;
+use roxmltree::{Document, Node};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) fn section_label(kind: &str) -> Option<&'static str> {
+    match kind {
+        "InputSection" => Some("VAR_INPUT"),
+        "OutputSection" => Some("VAR_OUTPUT"),
+        "InOutSection" => Some("VAR_IN_OUT"),
+        "StaticSection" => Some("VAR"),
+        "TempSection" => Some("VAR_TEMP"),
+        "ReturnSection" => Some("VAR_RETURN"),
+        _ => None,
+    }
+}
+
+pub(crate) fn build_external_rid_map<'a, 'input>(
+    bi_root: Node<'a, 'input>,
+) -> BTreeMap<&'a str, String> {
+    let mut map = BTreeMap::new();
+    for node in bi_root.descendants() {
+        if node.is_element()
+            && node.tag_name().name() == "External"
+            && let (Some(rid), Some(name)) = (node.attribute("RID"), node.attribute("Name"))
+        {
+            map.insert(rid, format!("\"{name}\""));
+        }
+    }
+    map
+}
+
+#[derive(Default)]
+pub(crate) struct LineComments {
+    texts: BTreeMap<String, String>,
+    duplicates: BTreeSet<String>,
+    pub(crate) multilingual: usize,
+}
+
+impl LineComments {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.texts.get(key).map(String::as_str)
+    }
+
+    fn is_duplicate(&self, key: &str) -> bool {
+        self.duplicates.contains(key)
+    }
+}
+
+pub(crate) fn collect_line_comments(
+    block_label: &str,
+    comments_xml: &[&[u8]],
+) -> Result<LineComments, TextError> {
+    let mut out = LineComments::default();
+    for bytes in comments_xml {
+        if bytes.is_empty() {
+            continue;
+        }
+        let doc = parse_xml(block_label, "InterfaceLineComments", bytes)?;
+        for node in doc.root_element().descendants() {
+            if !node.is_element() || node.tag_name().name() != "Comment" {
+                continue;
+            }
+            let path = node.attribute("Path").unwrap_or("");
+            if path.is_empty() {
+                continue;
+            }
+            let texts: Vec<&str> = direct_children(node, "DictEntry")
+                .into_iter()
+                .filter_map(|child| child.text().filter(|text| !text.is_empty()))
+                .collect();
+            if texts.len() > 1 {
+                out.multilingual += 1;
+            }
+            if let Some(text) = texts.first() {
+                if out.texts.contains_key(path) {
+                    out.duplicates.insert(path.to_owned());
+                } else {
+                    out.texts.insert(path.to_owned(), (*text).to_owned());
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) enum FcReturn {
+    Named(String),
+    Unknown(String),
+}
+
+pub(crate) fn extract_fc_return(
+    input: &BlockTextInput<'_>,
+    bi_doc: Option<&Document<'_>>,
+) -> Option<FcReturn> {
+    if input.kind != BlockKind::Fc {
+        return None;
+    }
+    let Some(doc) = bi_doc else {
+        return Some(FcReturn::Unknown("??FC:no_interface??".to_owned()));
+    };
+    let root = doc.root_element();
+    for node in root.descendants() {
+        if node.is_element()
+            && node.tag_name().name() == "Part"
+            && node.attribute("Kind") == Some("ReturnSection")
+        {
+            let Some(member) = direct_members(node).first().copied() else {
+                return Some(FcReturn::Unknown("??FC:empty_ReturnSection??".to_owned()));
+            };
+            if let Some(t) = member.attribute("Type").filter(|t| !t.is_empty()) {
+                return Some(FcReturn::Named(t.trim_matches('"').to_owned()));
+            }
+            if let Some(t) = member.attribute("RID").and_then(builtin_rid) {
+                return Some(FcReturn::Named(t.to_owned()));
+            }
+            let rid = member.attribute("RID").unwrap_or("");
+            return Some(FcReturn::Unknown(format!("??FC:Return_RID:{rid}??")));
+        }
+    }
+    if let Some(main) = direct_child(root, "Part")
+        && let Some(payload) = direct_child(main, "Payload")
+    {
+        for member in payload.descendants() {
+            if member.is_element()
+                && member.tag_name().name() == "Member"
+                && member.attribute("Name") == Some("Return")
+            {
+                let Some(ret) = direct_child(member, "Member") else {
+                    return Some(FcReturn::Unknown("??FC:empty_Return??".to_owned()));
+                };
+                if let Some(t) = ret.attribute("Type").filter(|t| !t.is_empty()) {
+                    return Some(FcReturn::Named(t.trim_matches('"').to_owned()));
+                }
+                if let Some(t) = ret.attribute("RID").and_then(builtin_rid) {
+                    return Some(FcReturn::Named(t.to_owned()));
+                }
+                let rid = ret.attribute("RID").unwrap_or("");
+                return Some(FcReturn::Unknown(format!("??FC:Return_RID:{rid}??")));
+            }
+        }
+    }
+    Some(FcReturn::Unknown("??FC:no_ReturnSection??".to_owned()))
+}
+
+pub(crate) fn render_header(
+    input: &BlockTextInput<'_>,
+    ident_doc: Option<&Document<'_>>,
+    bi_doc: Option<&Document<'_>>,
+    unknowns: &mut usize,
+) -> Vec<String> {
+    let kw = match input.kind {
+        BlockKind::Db => "DATA_BLOCK",
+        BlockKind::Udt => "TYPE",
+        BlockKind::Fb => "FUNCTION_BLOCK",
+        BlockKind::Fc => "FUNCTION",
+        BlockKind::Ob => "ORGANIZATION_BLOCK",
+    };
+    let head = match extract_fc_return(input, bi_doc) {
+        Some(FcReturn::Named(ret)) => format!("{kw} \"{}\" : {ret}", input.name),
+        Some(FcReturn::Unknown(marker)) => {
+            *unknowns += 1;
+            format!("{kw} \"{}\" : {marker}", input.name)
+        }
+        None => format!("{kw} \"{}\"", input.name),
+    };
+    let mut lines = vec![head];
+    if let Some(title) = input.title {
+        lines.push(format!("TITLE = {title}"));
+    }
+    if let Some(doc) = ident_doc {
+        let root = doc.root_element();
+        if let Some(osa) = direct_child(root, "OnlySymbolicAccess") {
+            let text = osa.text().map(str::trim).unwrap_or("");
+            let val = match text.to_ascii_lowercase().as_str() {
+                "true" => Some("TRUE"),
+                "false" => Some("FALSE"),
+                _ => None,
+            };
+            if let Some(val) = val {
+                lines.push(format!("{{ S7_Optimized_Access := '{val}' }}"));
+            } else {
+                *unknowns += 1;
+                let shown = if text.is_empty() { "empty" } else { text };
+                lines.push(format!("{{ S7_Optimized_Access := '??flag:{shown}??' }}"));
+            }
+        }
+        if let Some(hd) = direct_child(root, "HeaderData") {
+            for key in ["Author", "Family", "Name", "Version"] {
+                if let Some(v) = hd.attribute(key).filter(|s| !s.is_empty()) {
+                    lines.push(format!("{} : {v}", key.to_ascii_uppercase()));
+                }
+            }
+        }
+        if let Some(dbt) = direct_child(root, "DatablockType")
+            && matches!(dbt.attribute("type"), Some("IDBofFB" | "DBOfType"))
+            && let Some(ofname) = dbt.attribute("ofname").filter(|s| !s.is_empty())
+        {
+            lines.push(format!("\"{ofname}\""));
+        }
+    }
+    lines
+}
+
+const MAX_MEMBER_DEPTH: usize = 64;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_member_list(
+    members: &[Node<'_, '_>],
+    subparts: &[Node<'_, '_>],
+    ext_map: &BTreeMap<&str, String>,
+    comments: &LineComments,
+    prefix_path: &str,
+    indent: &str,
+    lines: &mut Vec<String>,
+    unknowns: &mut usize,
+    db_vals: Option<&BTreeMap<String, String>>,
+    id_prefix: &str,
+    emitted_v_keys: &mut BTreeSet<String>,
+    lookup: &BTreeMap<&str, BlockTextInput<'_>>,
+) {
+    let mut active = Vec::new();
+    render_member_list_inner(
+        members,
+        subparts,
+        ext_map,
+        comments,
+        prefix_path,
+        indent,
+        lines,
+        unknowns,
+        db_vals,
+        id_prefix,
+        emitted_v_keys,
+        lookup,
+        0,
+        &mut active,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_member_list_inner(
+    members: &[Node<'_, '_>],
+    subparts: &[Node<'_, '_>],
+    ext_map: &BTreeMap<&str, String>,
+    comments: &LineComments,
+    prefix_path: &str,
+    indent: &str,
+    lines: &mut Vec<String>,
+    unknowns: &mut usize,
+    db_vals: Option<&BTreeMap<String, String>>,
+    id_prefix: &str,
+    emitted_v_keys: &mut BTreeSet<String>,
+    lookup: &BTreeMap<&str, BlockTextInput<'_>>,
+    depth: usize,
+    active: &mut Vec<usize>,
+) {
+    for member in members {
+        let mid = member.attribute("ID").unwrap_or("");
+        let rid = member.attribute("RID").unwrap_or("");
+        let name = match member.attribute("Name").filter(|s| !s.trim().is_empty()) {
+            Some(name) => name,
+            None => {
+                *unknowns += 1;
+                lines.push(format!("{indent}??Member:no_Name ID={mid} RID={rid}??;"));
+                continue;
+            }
+        };
+        let t_attr = member.attribute("Type");
+        let spi = member.attribute("SubPartIndex");
+        let rem = member.attribute("Remanence");
+        let acc = member.attribute("Accessibility");
+        let at_id = member.attribute("AtMemberID");
+        let id_path = if !id_prefix.is_empty() && !mid.is_empty() {
+            format!("{id_prefix}:{mid}")
+        } else if !mid.is_empty() {
+            mid.to_owned()
+        } else {
+            id_prefix.to_owned()
+        };
+        let path = if prefix_path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix_path}.{name}")
+        };
+
+        let mut inline_struct_part = None;
+        let mut inline_struct_idx = None;
+        let typ_str = if let Some(t) = t_attr.filter(|s| !s.is_empty()) {
+            t.to_owned()
+        } else if let Some(builtin) = builtin_rid(rid) {
+            builtin.to_owned()
+        } else if let Some(ext) = ext_map.get(rid) {
+            ext.clone()
+        } else if let Some(spi_s) = spi
+            && let Ok(idx) = spi_s.parse::<usize>()
+            && let Some(sp) = subparts.get(idx)
+            && sp.attribute("Kind") == Some("Structure")
+        {
+            inline_struct_part = Some(*sp);
+            inline_struct_idx = Some(idx);
+            "Struct".to_owned()
+        } else {
+            *unknowns += 1;
+            if rid.is_empty() {
+                format!("??Member:{}:no_Type??", quote_if_needed(name))
+            } else {
+                format!("??RID:{rid}??")
+            }
+        };
+
+        let mut val_str = None;
+        if let Some(vals) = db_vals {
+            if let Some(v) = vals.get(&id_path) {
+                val_str = Some(v.as_str());
+                emitted_v_keys.insert(id_path.clone());
+            } else if id_prefix.is_empty()
+                && !mid.is_empty()
+                && let Some(v) = vals.get(mid)
+            {
+                val_str = Some(v.as_str());
+                emitted_v_keys.insert(mid.to_owned());
+            }
+        }
+
+        let mut mods = Vec::new();
+        if let Some(r) = rem.filter(|s| !s.is_empty()) {
+            mods.push(format!("{{Remanence={r}}}"));
+        }
+        if let Some(a) = acc.filter(|s| !s.is_empty()) {
+            mods.push(format!("{{Access={a}}}"));
+        }
+        if let Some(at) = at_id.filter(|s| !s.is_empty()) {
+            mods.push(format!("AT %{at}"));
+        }
+        let mod_s = if mods.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", mods.join(" "))
+        };
+
+        let mut cmt = "";
+        let mut duplicate_comment = false;
+        for key in [id_path.as_str(), path.as_str(), name] {
+            if let Some(text) = comments.get(key) {
+                cmt = text;
+                duplicate_comment = comments.is_duplicate(key);
+                break;
+            }
+        }
+        let cmt_s = if cmt.is_empty() {
+            String::new()
+        } else if duplicate_comment {
+            *unknowns += 1;
+            format!(" // {cmt} ??duplicate comment path??")
+        } else {
+            format!(" // {cmt}")
+        };
+
+        if let Some(sp) = inline_struct_part {
+            lines.push(format!(
+                "{indent}{}{mod_s} : Struct{cmt_s}",
+                quote_if_needed(name)
+            ));
+            if depth >= MAX_MEMBER_DEPTH {
+                *unknowns += 1;
+                lines.push(format!("{indent}  ??Struct:depth_limit??"));
+            } else if let Some(idx) = inline_struct_idx
+                && active.contains(&idx)
+            {
+                *unknowns += 1;
+                lines.push(format!("{indent}  ??Struct:recursive_SubPartIndex:{idx}??"));
+            } else if let Some(payload) = direct_child(sp, "Payload") {
+                if let Some(inner) = direct_child(payload, "Member") {
+                    let sub_members = direct_children(inner, "Member");
+                    let next_indent = format!("{indent}  ");
+                    if let Some(idx) = inline_struct_idx {
+                        active.push(idx);
+                    }
+                    render_member_list_inner(
+                        &sub_members,
+                        subparts,
+                        ext_map,
+                        comments,
+                        &path,
+                        &next_indent,
+                        lines,
+                        unknowns,
+                        db_vals,
+                        &id_path,
+                        emitted_v_keys,
+                        lookup,
+                        depth + 1,
+                        active,
+                    );
+                    if inline_struct_idx.is_some() {
+                        active.pop();
+                    }
+                } else {
+                    *unknowns += 1;
+                    lines.push(format!("{indent}  ??Struct:no_Member??"));
+                }
+            } else {
+                *unknowns += 1;
+                lines.push(format!("{indent}  ??Struct:no_Payload??"));
+            }
+            lines.push(format!("{indent}END_STRUCT;"));
+        } else {
+            let mut init_val = val_str.map(str::to_owned);
+            if let Some(vals) = db_vals
+                && let Some(literal) =
+                    composite_default_literal(*member, subparts, ext_map, lookup, &id_path, vals)
+            {
+                for key in literal.used_keys {
+                    emitted_v_keys.insert(key);
+                }
+                *unknowns += literal.unknowns;
+                init_val = Some(literal.text);
+            }
+            let init_s = match init_val {
+                Some(v) => format!(" := {v}"),
+                None => String::new(),
+            };
+            lines.push(format!(
+                "{indent}{}{mod_s} : {typ_str}{init_s};{cmt_s}",
+                quote_if_needed(name)
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_retain_runs(
+    members: &[Node<'_, '_>],
+    subparts: &[Node<'_, '_>],
+    ext_map: &BTreeMap<&str, String>,
+    comments: &LineComments,
+    lines: &mut Vec<String>,
+    unknowns: &mut usize,
+    db_vals: Option<&BTreeMap<String, String>>,
+    emitted_v_keys: &mut BTreeSet<String>,
+    lookup: &BTreeMap<&str, BlockTextInput<'_>>,
+) {
+    let mut run = Vec::new();
+    let mut run_ret: Option<bool> = None;
+    for member in members {
+        let is_ret = member.attribute("Remanence") == Some("Retain");
+        if let Some(prev) = run_ret
+            && prev != is_ret
+        {
+            lines.push(if prev {
+                "VAR RETAIN".to_owned()
+            } else {
+                "VAR".to_owned()
+            });
+            render_member_list(
+                &run,
+                subparts,
+                ext_map,
+                comments,
+                "",
+                "  ",
+                lines,
+                unknowns,
+                db_vals,
+                "",
+                emitted_v_keys,
+                lookup,
+            );
+            lines.push("END_VAR".to_owned());
+            run.clear();
+        }
+        run_ret = Some(is_ret);
+        run.push(*member);
+    }
+    if !run.is_empty() {
+        lines.push(if run_ret == Some(true) {
+            "VAR RETAIN".to_owned()
+        } else {
+            "VAR".to_owned()
+        });
+        render_member_list(
+            &run,
+            subparts,
+            ext_map,
+            comments,
+            "",
+            "  ",
+            lines,
+            unknowns,
+            db_vals,
+            "",
+            emitted_v_keys,
+            lookup,
+        );
+        lines.push("END_VAR".to_owned());
+    }
+}

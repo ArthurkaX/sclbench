@@ -20,6 +20,15 @@ pub(super) struct Done {
     pub(super) online_restore: Option<OnlineRestoreDone>,
     /// Row 3 Compare's finished state for the shared comparison window.
     pub(super) compare: Option<CompareDone>,
+    /// TIA export cleanup carried back to the tray thread (never mutate `STATE` on a worker).
+    pub(super) tia: Option<TiaDone>,
+}
+
+/// Data carried back from a finished TIA export or create worker thread.
+pub(super) struct TiaDone {
+    pub(super) pid: u32,
+    pub(super) sync_dir: Option<PathBuf>,
+    pub(super) note: Option<String>,
 }
 
 /// What a finished comparison hands to the online-diff window.

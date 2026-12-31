@@ -1,5 +1,7 @@
 use clap::Subcommand;
-use sclbench_cli::{compare, evidence, exit::Failure, import, inspect, project, report, status};
+use sclbench_cli::{
+    compare, evidence, exit::Failure, import, inspect, io::card, project, report, status,
+};
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
@@ -225,6 +227,83 @@ impl Runs {
                 let kind = kind.and_then(|k| sclbench_db::RunKind::from_code(&k));
                 project::runs::add(&store, kind, &from, &note)
             }
+        }
+    }
+}
+
+#[derive(clap::Args)]
+/// Read an S7-1500 / PLCSIM Advanced memory card (OMSSTORE): list its blocks, write them as text, read its tags
+pub struct Card {
+    #[command(subcommand)]
+    action: CardCommand,
+}
+
+#[derive(Subcommand)]
+enum CardCommand {
+    /// List one line per block (kind, number, name, language, networks), then totals
+    List {
+        /// Card root, SIMATIC.S7S or OMSSTORE folder, or MBR/FAT32 card image file
+        folder: PathBuf,
+        /// Folder with the XML dictionaries (default: card-dicts in the cache folder, beside sysif.txt)
+        #[arg(long)]
+        dicts: Option<PathBuf>,
+        /// Print JSON instead of lines
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write each block's documents as OUT/<kind>/<number>_<safe name>/<document>.xml
+    Xml {
+        /// Card root, SIMATIC.S7S or OMSSTORE folder, or MBR/FAT32 card image file
+        folder: PathBuf,
+        /// New or empty output folder (the card is never written)
+        out: PathBuf,
+        /// Folder with the XML dictionaries (default: card-dicts in the cache folder, beside sysif.txt)
+        #[arg(long)]
+        dicts: Option<PathBuf>,
+    },
+    /// Write the blocks as text: OUT/{OB,FB,FC}/*.scl|*.awl, OUT/DB/*.db, OUT/UDT/*.udt (LAD and FBD networks are named, not drawn)
+    Text {
+        /// Card root, SIMATIC.S7S or OMSSTORE folder, or MBR/FAT32 card image file
+        folder: PathBuf,
+        /// New or empty output folder (the card is never written)
+        out: PathBuf,
+        /// Folder with the XML dictionaries (default: card-dicts in the cache folder, beside sysif.txt)
+        #[arg(long)]
+        dicts: Option<PathBuf>,
+    },
+    /// Read PLC tag tables (name, address, type, width, comment) from class 00000003
+    Tags {
+        /// Card root, SIMATIC.S7S, OMSSTORE folder or .img file
+        folder: PathBuf,
+        /// Optional CSV output path (Address;Tag;Type;Description;Device;Sheet; rows io import cannot hold are omitted and counted)
+        out: Option<PathBuf>,
+        /// Print JSON with all comment languages instead of a table
+        #[arg(long)]
+        json: bool,
+        /// Folder with the XML dictionaries (default: card-dicts in the cache folder, beside sysif.txt)
+        #[arg(long)]
+        dicts: Option<PathBuf>,
+    },
+}
+
+impl Card {
+    pub fn run(self) -> Result<(), Failure> {
+        match self.action {
+            CardCommand::List {
+                folder,
+                dicts,
+                json,
+            } => card::list(&folder, dicts.as_deref(), json),
+            CardCommand::Xml { folder, out, dicts } => card::xml(&folder, &out, dicts.as_deref()),
+            CardCommand::Text { folder, out, dicts } => {
+                sclbench_cli::io::card_text::text(&folder, &out, dicts.as_deref())
+            }
+            CardCommand::Tags {
+                folder,
+                out,
+                json,
+                dicts,
+            } => sclbench_cli::io::card_tags::tags(&folder, out.as_deref(), json, dicts.as_deref()),
         }
     }
 }

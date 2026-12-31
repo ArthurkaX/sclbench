@@ -91,6 +91,18 @@ pub enum Command {
     CreateSclb(usize),
     /// U Compare with upload: the quick window's row, choosing an upload project first.
     CompareUpload(usize),
+    /// TIA Portal row 1: export all blocks and UDTs into the sync folder.
+    TiaExport,
+    /// TIA Portal row 9: open the sync folder.
+    TiaOpenSync,
+    /// TIA Portal row N: create a new TIA project from a sclbench build (opens file dialog).
+    TiaNewProject,
+    /// TIA Portal create confirmation: run `TiaClient::create`.
+    TiaCreateStart,
+    /// TIA Portal create confirmation: copy `tia-device.txt` path when CPU is missing.
+    TiaCreateCopyDevicePath,
+    /// TIA Portal create confirmation: return to the normal TIA page.
+    TiaCreateBack,
 }
 
 const QUIT: u32 = 1;
@@ -109,6 +121,12 @@ const EXTRA_BRANCH: u32 = 0;
 const EXTRA_EVIDENCE: u32 = 1;
 const EXTRA_CREATE_SCLB: u32 = 2;
 const EXTRA_COMPARE_UPLOAD: u32 = 3;
+const EXTRA_TIA_EXPORT: u32 = 4;
+const EXTRA_TIA_OPEN_SYNC: u32 = 5;
+const EXTRA_TIA_NEW_PROJECT: u32 = 6;
+const EXTRA_TIA_CREATE_START: u32 = 7;
+const EXTRA_TIA_CREATE_COPY_DEVICE: u32 = 8;
+const EXTRA_TIA_CREATE_BACK: u32 = 9;
 
 impl Command {
     /// The command in a few words, as `choose --dry-run` names it.
@@ -124,6 +142,12 @@ impl Command {
             Command::Evidence(_) => "Project evidence",
             Command::CreateSclb(_) => "Create .sclb for this project",
             Command::CompareUpload(_) => "Compare with upload",
+            Command::TiaExport => "Export to disk",
+            Command::TiaOpenSync => "Open sync folder",
+            Command::TiaNewProject => "New project from a sclbench build...",
+            Command::TiaCreateStart => "Create TIA project",
+            Command::TiaCreateCopyDevicePath => "Copy tia-device.txt path",
+            Command::TiaCreateBack => "Back",
         }
     }
 
@@ -141,6 +165,12 @@ impl Command {
             Command::Evidence(i) => extra_id(i, EXTRA_EVIDENCE),
             Command::CreateSclb(i) => extra_id(i, EXTRA_CREATE_SCLB),
             Command::CompareUpload(i) => extra_id(i, EXTRA_COMPARE_UPLOAD),
+            Command::TiaExport => extra_id(0, EXTRA_TIA_EXPORT),
+            Command::TiaOpenSync => extra_id(0, EXTRA_TIA_OPEN_SYNC),
+            Command::TiaNewProject => extra_id(0, EXTRA_TIA_NEW_PROJECT),
+            Command::TiaCreateStart => extra_id(0, EXTRA_TIA_CREATE_START),
+            Command::TiaCreateCopyDevicePath => extra_id(0, EXTRA_TIA_CREATE_COPY_DEVICE),
+            Command::TiaCreateBack => extra_id(0, EXTRA_TIA_CREATE_BACK),
         }
     }
     pub fn from_id(id: u32) -> Option<Command> {
@@ -160,6 +190,12 @@ impl Command {
                 EXTRA_EVIDENCE => Some(Command::Evidence(i)),
                 EXTRA_CREATE_SCLB => Some(Command::CreateSclb(i)),
                 EXTRA_COMPARE_UPLOAD => Some(Command::CompareUpload(i)),
+                EXTRA_TIA_EXPORT => Some(Command::TiaExport),
+                EXTRA_TIA_OPEN_SYNC => Some(Command::TiaOpenSync),
+                EXTRA_TIA_NEW_PROJECT => Some(Command::TiaNewProject),
+                EXTRA_TIA_CREATE_START => Some(Command::TiaCreateStart),
+                EXTRA_TIA_CREATE_COPY_DEVICE => Some(Command::TiaCreateCopyDevicePath),
+                EXTRA_TIA_CREATE_BACK => Some(Command::TiaCreateBack),
                 _ => None,
             };
         }
@@ -883,6 +919,31 @@ pub fn preview(
                 .into());
         }
         Command::Quit => None,
+        Command::TiaExport => {
+            checks.push("read-only export from TIA Portal into sync folder".into());
+            None
+        }
+        Command::TiaOpenSync => {
+            checks.push("open TIA sync folder".into());
+            None
+        }
+        Command::TiaNewProject => {
+            return Err(
+                "needs the window: open Alt+Q over TIA Portal to pick tia-order.txt".into(),
+            );
+        }
+        Command::TiaCreateStart => {
+            checks.push("create a new TIA Portal project from the chosen build".into());
+            None
+        }
+        Command::TiaCreateCopyDevicePath => {
+            checks.push("copy tia-device.txt path".into());
+            None
+        }
+        Command::TiaCreateBack => {
+            checks.push("return to the TIA Portal page".into());
+            None
+        }
     };
     Ok(sclbench_link::Chosen {
         command: command.title().into(),
@@ -891,6 +952,349 @@ pub fn preview(
         dry_run: true,
         ..sclbench_link::Chosen::default()
     })
+}
+
+/// State shown by the TIA Portal quick window and Win32 fallback menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TiaMenuState {
+    Reading,
+    Ready {
+        project: String,
+        project_path: String,
+        sync_dir: String,
+        sync_exists: bool,
+        pid: u32,
+        note: Option<String>,
+    },
+    Disabled {
+        project: Option<String>,
+        reason: String,
+        pid: Option<u32>,
+    },
+    Create {
+        pid: u32,
+        build_dir: String,
+        block_count: usize,
+        device: Option<String>,
+        device_file: String,
+        target_dir: String,
+        note: Option<String>,
+    },
+}
+
+/// Which menu scene the quick window is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SceneKind {
+    #[default]
+    Manager,
+    Tia,
+}
+
+/// Pure rule deciding which scene to open or refresh:
+/// - On `show` (`shown == None`), follow the window in front right now.
+/// - On `refresh` (`shown == Some(prev)`), keep `prev` because our own window is in front.
+pub fn choose_scene(front: crate::desktop::front::Front, shown: Option<SceneKind>) -> SceneKind {
+    if let Some(prev) = shown {
+        return prev;
+    }
+    match front {
+        crate::desktop::front::Front::Tia => SceneKind::Tia,
+        _ => SceneKind::Manager,
+    }
+}
+
+/// Pure cleanup at the end of a TIA export or create run: releases guards and updates note.
+pub fn apply_tia_done(
+    cache: &mut TiaCache,
+    pid: u32,
+    sync_dir: Option<&std::path::Path>,
+    note: Option<String>,
+) {
+    if let Some(dir) = sync_dir {
+        cache.finish_sync(dir);
+    } else {
+        cache.pending_create = None;
+    }
+    cache.set_note(pid, note);
+}
+
+/// Pure per-PID cache and guard for TIA Portal menu state (tested on Linux without Win32/TIA).
+#[derive(Debug, Default)]
+pub struct TiaCache {
+    pub active_pid: Option<u32>,
+    pub in_flight: Option<u32>,
+    pub entries: std::collections::BTreeMap<u32, TiaMenuState>,
+    pub sync_dir_running: Option<std::path::PathBuf>,
+    pub pending_create: Option<TiaMenuState>,
+}
+
+impl TiaCache {
+    /// Mark `pid` as the shown TIA window. Returns `true` if a background `processes()` read
+    /// should be started (kept cached if already known, `Reading` only the first time).
+    pub fn begin_query(&mut self, pid: u32) -> bool {
+        self.active_pid = Some(pid);
+        self.entries.entry(pid).or_insert(TiaMenuState::Reading);
+        if self.in_flight == Some(pid) {
+            return false;
+        }
+        self.in_flight = Some(pid);
+        true
+    }
+
+    /// Apply a completed lookup result for `for_pid`.
+    /// When `alive` is `Some`, drops entries for closed TIA processes.
+    /// Returns `true` only if `for_pid` is still the active (shown) PID.
+    pub fn apply_state(
+        &mut self,
+        for_pid: u32,
+        mut state: TiaMenuState,
+        alive: Option<&[u32]>,
+    ) -> bool {
+        if self.in_flight == Some(for_pid) {
+            self.in_flight = None;
+        }
+        // Pid 0 asks for the only TIA running: from here on it is known by its own pid.
+        let for_pid = match &state {
+            TiaMenuState::Ready { pid, .. } if for_pid == 0 => {
+                self.entries.remove(&0);
+                if self.active_pid == Some(0) {
+                    self.active_pid = Some(*pid);
+                }
+                *pid
+            }
+            TiaMenuState::Disabled { pid: Some(pid), .. } if for_pid == 0 => {
+                self.entries.remove(&0);
+                if self.active_pid == Some(0) {
+                    self.active_pid = Some(*pid);
+                }
+                *pid
+            }
+            _ => for_pid,
+        };
+        if let Some(pids) = alive {
+            let set: std::collections::BTreeSet<u32> = pids.iter().copied().collect();
+            self.entries.retain(|k, _| set.contains(k));
+        }
+        if let (
+            TiaMenuState::Ready {
+                note, project_path, ..
+            },
+            Some(TiaMenuState::Ready {
+                note: prev_note,
+                project_path: prev_path,
+                ..
+            }),
+        ) = (&mut state, self.entries.get(&for_pid))
+            // another project may be open in the same TIA since
+            && project_path == prev_path
+        {
+            *note = prev_note.clone();
+        }
+        if !matches!(state, TiaMenuState::Disabled { .. }) || self.active_pid == Some(for_pid) {
+            self.entries.insert(for_pid, state);
+        }
+        self.active_pid == Some(for_pid)
+    }
+
+    pub fn current(&self, pid: u32) -> TiaMenuState {
+        if let Some(create) = &self.pending_create
+            && matches!(create, TiaMenuState::Create { pid: cpid, .. } if *cpid == pid || pid == 0)
+        {
+            return create.clone();
+        }
+        self.entries
+            .get(&pid)
+            .cloned()
+            .unwrap_or(TiaMenuState::Reading)
+    }
+
+    pub fn set_note(&mut self, pid: u32, note: Option<String>) {
+        if let Some(TiaMenuState::Ready { note: n, .. }) = self.entries.get_mut(&pid) {
+            *n = note;
+        }
+    }
+
+    /// Prevent two syncs of the same folder at once without taking `s7daemon-write`.
+    pub fn try_start_sync(&mut self, dir: &std::path::Path) -> bool {
+        if self.sync_dir_running.as_deref() == Some(dir) {
+            return false;
+        }
+        self.sync_dir_running = Some(dir.to_path_buf());
+        true
+    }
+
+    pub fn finish_sync(&mut self, dir: &std::path::Path) {
+        if self.sync_dir_running.as_deref() == Some(dir) {
+            self.sync_dir_running = None;
+        }
+    }
+}
+
+/// Whether `Disabled` represents a running TIA Portal with no project open.
+pub fn is_free_tia(reason: &str) -> bool {
+    reason.to_ascii_lowercase().contains("no project is open")
+}
+
+/// One `Item` tree for TIA Portal, shared by the Win32 menu, `menu --for tia`, and the quick window.
+pub fn tia_menu(state: &TiaMenuState, running: bool) -> Vec<Item> {
+    match state {
+        TiaMenuState::Reading => vec![
+            Item::Note("reading... · TIA Portal".into()),
+            Item::Separator,
+            Item::Entry {
+                text: "&1  Export to disk".into(),
+                command: Command::TiaExport,
+                enabled: false,
+                reason: Some("reading TIA Portal processes...".into()),
+                project: None,
+            },
+            Item::Entry {
+                text: "&9  Open sync folder".into(),
+                command: Command::TiaOpenSync,
+                enabled: false,
+                reason: Some("no sync folder yet".into()),
+                project: None,
+            },
+            Item::Entry {
+                text: "&N  New project from a sclbench build...".into(),
+                command: Command::TiaNewProject,
+                enabled: false,
+                reason: Some("reading TIA Portal processes...".into()),
+                project: None,
+            },
+        ],
+        TiaMenuState::Disabled {
+            project,
+            reason,
+            pid,
+        } => {
+            let header = match project {
+                Some(p) if !p.is_empty() => format!("{p} · TIA Portal"),
+                _ => "TIA Portal".into(),
+            };
+            let can_create = !running && pid.is_some() && is_free_tia(reason);
+            let create_reason = if running {
+                Some("running...".into())
+            } else if can_create {
+                None
+            } else {
+                Some(reason.clone())
+            };
+            vec![
+                Item::Note(header),
+                Item::Separator,
+                Item::Entry {
+                    text: "&1  Export to disk".into(),
+                    command: Command::TiaExport,
+                    enabled: false,
+                    reason: Some(reason.clone()),
+                    project: project.clone(),
+                },
+                Item::Entry {
+                    text: "&9  Open sync folder".into(),
+                    command: Command::TiaOpenSync,
+                    enabled: false,
+                    reason: Some("no sync folder yet".into()),
+                    project: project.clone(),
+                },
+                Item::Entry {
+                    text: "&N  New project from a sclbench build...".into(),
+                    command: Command::TiaNewProject,
+                    enabled: can_create,
+                    reason: create_reason,
+                    project: project.clone(),
+                },
+            ]
+        }
+        TiaMenuState::Ready {
+            project,
+            sync_exists,
+            note,
+            ..
+        } => {
+            let mut items = vec![Item::Note(format!("{project} · TIA Portal"))];
+            if let Some(n) = note {
+                items.push(Item::Note(n.clone()));
+            }
+            items.push(Item::Separator);
+            items.push(Item::Entry {
+                text: "&1  Export to disk".into(),
+                command: Command::TiaExport,
+                enabled: !running,
+                reason: running.then(|| "running...".into()),
+                project: Some(project.clone()),
+            });
+            items.push(Item::Entry {
+                text: "&9  Open sync folder".into(),
+                command: Command::TiaOpenSync,
+                enabled: *sync_exists,
+                reason: (!*sync_exists).then(|| "sync folder does not exist yet".into()),
+                project: Some(project.clone()),
+            });
+            items.push(Item::Entry {
+                text: "&N  New project from a sclbench build...".into(),
+                command: Command::TiaNewProject,
+                enabled: false,
+                reason: Some("close the project in TIA first".into()),
+                project: Some(project.clone()),
+            });
+            items
+        }
+        TiaMenuState::Create {
+            build_dir,
+            block_count,
+            device,
+            device_file,
+            target_dir,
+            note,
+            ..
+        } => {
+            let mut items = vec![
+                Item::Note("New project from a sclbench build · TIA Portal".into()),
+                Item::Note(format!("build: {build_dir} ({block_count} blocks)")),
+                Item::Note(match device {
+                    Some(d) => format!("CPU: {d}"),
+                    None => "CPU: no CPU known: put it into tia-device.txt".into(),
+                }),
+                Item::Note(format!("place: {target_dir}")),
+            ];
+            if let Some(n) = note {
+                items.push(Item::Note(n.clone()));
+            }
+            items.push(Item::Separator);
+            let can_start = !running && device.is_some();
+            items.push(Item::Entry {
+                text: "Enter  Create project".into(),
+                command: Command::TiaCreateStart,
+                enabled: can_start,
+                reason: if running {
+                    Some("running...".into())
+                } else if device.is_none() {
+                    Some("no CPU known: put it into tia-device.txt".into())
+                } else {
+                    None
+                },
+                project: None,
+            });
+            if device.is_none() {
+                items.push(Item::Entry {
+                    text: "&C  Copy tia-device.txt path".into(),
+                    command: Command::TiaCreateCopyDevicePath,
+                    enabled: true,
+                    reason: Some(device_file.clone()),
+                    project: None,
+                });
+            }
+            items.push(Item::Entry {
+                text: "Esc  Back".into(),
+                command: Command::TiaCreateBack,
+                enabled: !running,
+                reason: running.then(|| "running...".into()),
+                project: None,
+            });
+            items
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1354,5 +1758,230 @@ mod tests {
             .find(|l| l.kind == MenuKind::Submenu && l.text.contains("More"))
             .unwrap();
         assert_eq!(other.text, "&0  More");
+    }
+
+    #[test]
+    fn tia_menu_rows_and_states() {
+        assert_eq!(
+            Command::from_id(Command::TiaExport.id()),
+            Some(Command::TiaExport)
+        );
+        assert_eq!(
+            Command::from_id(Command::TiaOpenSync.id()),
+            Some(Command::TiaOpenSync)
+        );
+        let ready = TiaMenuState::Ready {
+            project: "Demo".into(),
+            project_path: r"C:\Proj\Demo\Demo.ap18".into(),
+            sync_dir: r"C:\Proj\Demo-s7sync".into(),
+            sync_exists: false,
+            pid: 4242,
+            note: None,
+        };
+        let lines = wire(&tia_menu(&ready, false));
+        let keys: Vec<&str> = lines.iter().filter_map(|l| l.key.as_deref()).collect();
+        assert_eq!(keys, vec!["1", "9", "N"]);
+        assert_eq!(lines[2].enabled, Some(true));
+        assert_eq!(lines[3].enabled, Some(false));
+        assert_eq!(lines[4].enabled, Some(false));
+        assert_eq!(
+            lines[4].reason.as_deref(),
+            Some("close the project in TIA first")
+        );
+        let busy_lines = wire(&tia_menu(&ready, true));
+        assert_eq!(busy_lines[3].enabled, Some(false));
+        let dis = TiaMenuState::Disabled {
+            project: None,
+            reason: "no project is open in TIA Portal".into(),
+            pid: Some(42),
+        };
+        let dis_lines = wire(&tia_menu(&dis, false));
+        assert_eq!(dis_lines[2].enabled, Some(false));
+        assert_eq!(
+            dis_lines[2].reason.as_deref(),
+            Some("no project is open in TIA Portal")
+        );
+        assert_eq!(dis_lines[4].enabled, Some(true));
+
+        let create_with_cpu = TiaMenuState::Create {
+            pid: 42,
+            build_dir: "/b".into(),
+            block_count: 136,
+            device: Some("6ES7 315-2EH14-0AB0/V3.2".into()),
+            device_file: "/b/tia-device.txt".into(),
+            target_dir: "/b-tia".into(),
+            note: None,
+        };
+        let c_items = tia_menu(&create_with_cpu, false);
+        assert!(c_items.iter().any(|it| matches!(
+            it,
+            Item::Entry {
+                command: Command::TiaCreateStart,
+                enabled: true,
+                ..
+            }
+        )));
+        let create_no_cpu = TiaMenuState::Create {
+            pid: 42,
+            build_dir: "/b".into(),
+            block_count: 136,
+            device: None,
+            device_file: "/b/tia-device.txt".into(),
+            target_dir: "/b-tia".into(),
+            note: None,
+        };
+        let nc_items = tia_menu(&create_no_cpu, false);
+        assert!(nc_items.iter().any(|it| matches!(
+            it,
+            Item::Entry {
+                command: Command::TiaCreateStart,
+                enabled: false,
+                ..
+            }
+        )));
+        assert!(nc_items.iter().any(|it| matches!(
+            it,
+            Item::Entry {
+                command: Command::TiaCreateCopyDevicePath,
+                enabled: true,
+                ..
+            }
+        )));
+        for cmd in [
+            Command::TiaNewProject,
+            Command::TiaCreateStart,
+            Command::TiaCreateCopyDevicePath,
+            Command::TiaCreateBack,
+        ] {
+            assert_eq!(Command::from_id(cmd.id()), Some(cmd));
+        }
+    }
+
+    #[test]
+    fn tia_cache_rules_and_summary_words() {
+        let mut cache = TiaCache::default();
+        assert!(cache.begin_query(100));
+        assert!(!cache.begin_query(100), "duplicate in-flight suppressed");
+        assert!(matches!(cache.current(100), TiaMenuState::Reading));
+
+        let ready = |pid: u32, name: &str| TiaMenuState::Ready {
+            project: name.into(),
+            project_path: format!(r"C:\Tia\{name}\{name}.ap18"),
+            sync_dir: format!(r"C:\Tia\{name}-s7sync"),
+            sync_exists: false,
+            pid,
+            note: None,
+        };
+
+        // Switch active PID to 200 before 100 answers: late answer for 100 is NOT drawn
+        assert!(cache.begin_query(200));
+        assert!(!cache.apply_state(100, ready(100, "One"), Some(&[100, 200])));
+        assert!(cache.apply_state(200, ready(200, "Two"), Some(&[100, 200])));
+        assert!(matches!(
+            cache.current(200),
+            TiaMenuState::Ready { pid: 200, .. }
+        ));
+
+        // Closed TIA pid 100 is dropped when next process list omits it
+        assert!(cache.apply_state(200, ready(200, "Two"), Some(&[200])));
+        assert!(!cache.entries.contains_key(&100));
+
+        // Missing s7tia.exe yields clear Disabled reason
+        let dis = TiaMenuState::Disabled {
+            project: None,
+            reason: "s7tia.exe is missing".into(),
+            pid: None,
+        };
+        assert!(cache.apply_state(200, dis, None));
+        assert!(matches!(
+            cache.current(200),
+            TiaMenuState::Disabled { ref reason, .. } if reason == "s7tia.exe is missing"
+        ));
+
+        // The last result stays with its project, not with another one opened in the same TIA
+        let mut same = TiaCache::default();
+        same.begin_query(7);
+        same.apply_state(7, ready(7, "One"), Some(&[7]));
+        same.set_note(7, Some("130 added".into()));
+        let noted = |cache: &TiaCache| match cache.current(7) {
+            TiaMenuState::Ready { note, .. } => note,
+            _ => None,
+        };
+        same.apply_state(7, ready(7, "One"), Some(&[7]));
+        assert_eq!(noted(&same).as_deref(), Some("130 added"));
+        same.apply_state(7, ready(7, "Two"), Some(&[7]));
+        assert_eq!(noted(&same), None);
+
+        // Asked without a pid: the only TIA found is kept under its own pid
+        let mut only = TiaCache::default();
+        assert!(only.begin_query(0));
+        assert!(only.apply_state(0, ready(300, "Three"), Some(&[300])));
+        assert_eq!(only.active_pid, Some(300));
+        assert!(!only.entries.contains_key(&0));
+        assert!(matches!(
+            only.current(300),
+            TiaMenuState::Ready { pid: 300, .. }
+        ));
+
+        // Concurrent sync guard for the same folder
+        let d = std::path::Path::new(r"C:\Tia\Two-s7sync");
+        assert!(cache.try_start_sync(d));
+        assert!(!cache.try_start_sync(d));
+        cache.finish_sync(d);
+        assert!(cache.try_start_sync(d));
+    }
+
+    #[test]
+    fn choose_scene_keeps_shown_on_refresh() {
+        use crate::desktop::front::Front;
+        // On show (shown == None): follow foreground
+        assert_eq!(choose_scene(Front::Manager, None), SceneKind::Manager);
+        assert_eq!(choose_scene(Front::Tia, None), SceneKind::Tia);
+        assert_eq!(choose_scene(Front::Other, None), SceneKind::Manager);
+        // On refresh (shown == Some): keep what is already shown even when our window is in front
+        assert_eq!(
+            choose_scene(Front::Ours, Some(SceneKind::Tia)),
+            SceneKind::Tia
+        );
+        assert_eq!(
+            choose_scene(Front::Manager, Some(SceneKind::Tia)),
+            SceneKind::Tia
+        );
+        assert_eq!(
+            choose_scene(Front::Tia, Some(SceneKind::Manager)),
+            SceneKind::Manager
+        );
+    }
+
+    #[test]
+    fn apply_tia_done_releases_guard_on_all_outcomes() {
+        let dir = std::path::Path::new(r"C:\Tia\Demo-s7sync");
+        for note in [
+            Some("3 added, 1 changed, 126 unchanged".into()),
+            Some("not exported: TIA Portal refused the access".into()),
+            Some("connection lost".into()),
+            Some("TIA export panicked".into()),
+            None,
+        ] {
+            let mut cache = TiaCache::default();
+            cache.entries.insert(
+                42,
+                TiaMenuState::Ready {
+                    project: "Demo".into(),
+                    project_path: r"C:\Tia\Demo\Demo.ap18".into(),
+                    sync_dir: dir.to_string_lossy().into_owned(),
+                    sync_exists: false,
+                    pid: 42,
+                    note: None,
+                },
+            );
+            assert!(cache.try_start_sync(dir));
+            apply_tia_done(&mut cache, 42, Some(dir), note.clone());
+            assert!(cache.sync_dir_running.is_none());
+            assert!(matches!(
+                cache.current(42),
+                TiaMenuState::Ready { note: ref n, .. } if n == &note
+            ));
+        }
     }
 }

@@ -283,6 +283,7 @@ pub(super) fn start(hwnd: HWND, w: &link::WriteBuild) -> Result<Reply, String> {
             online_diff: None,
             online_restore: None,
             compare: None,
+            tia: None,
         });
         unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
         drop(attached);
@@ -504,6 +505,7 @@ pub(super) fn start_keep(hwnd: HWND, k: &link::KeepOriginal) -> Result<Reply, St
             online_diff: None,
             online_restore: None,
             compare: None,
+            tia: None,
         });
         unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
         drop(attached);

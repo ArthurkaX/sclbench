@@ -16,6 +16,7 @@ sclbench-decl.workspace = true
 sclbench-hmi.workspace = true
 sclbench-db.workspace = true
 sclbench-s7p.workspace = true
+sclbench-s7card.workspace = true
 sclbench-stamps.workspace = true
 sclbench-mc7.workspace = true
 sclbench-lift.workspace = true
@@ -52,6 +53,10 @@ path = "tests/io/evidence.rs"
 [[test]]
 name = "io"
 path = "tests/io/list.rs"
+
+[[test]]
+name = "card"
+path = "tests/io/card.rs"
 
 [[test]]
 name = "io_roundtrip"

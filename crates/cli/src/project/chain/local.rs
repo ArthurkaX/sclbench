@@ -46,6 +46,7 @@ impl LocalSide for Here {
             ask.store,
             &build::Ask {
                 out: Some(ask.out),
+                target: build::Target::Step7,
                 folder: ask.folder,
                 proposed: ask.proposed,
                 patch: None,

@@ -58,7 +58,9 @@ Exit code 0: done; 1: done with errors, conflicts, refusals, or failed; 2: usage
        [--allow-callers] [--dry-run] [--json]
          (names and comments a taken block's backup kept: listed, or written with --expect)
        s7daemon-cli keep-original --sclb PLANT.sclb --block FC100 [--reason T] [--plc ID] [--dry-run] [--text]
-         (put the stored original into the written copy, cut its source unit, record the keep)";
+         (put the stored original into the written copy, cut its source unit, record the keep)
+       s7daemon-cli tia list | blocks [--pid N] [--program ID] | export --into NEW_DIR [--pid N] [--program ID] [NAME...] [--json]
+         (read-only TIA Portal Openness helper over s7tia.exe)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
@@ -461,6 +463,9 @@ pub fn main_with(
     use std::io::Write as _;
     if args.first().is_some_and(|a| a == "menu") {
         return crate::desktop::menu_cli::main(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "tia") {
+        return crate::step7::tia::cli::main(&args[1..]);
     }
     if args.first().is_some_and(|a| a == "import-build") {
         return import_build(&args[1..], setup, lock);

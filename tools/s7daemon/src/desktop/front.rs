@@ -9,6 +9,9 @@
 /// SIMATIC Manager's executable, lowercase.
 pub const MANAGER_EXE: &str = "s7tgtopx.exe";
 
+/// TIA Portal's executable, lowercase.
+pub const TIA_EXE: &str = "siemens.automation.portal.exe";
+
 /// The window Windows shows in place of a top-level window that does not answer for 5 s.
 pub const GHOST_CLASS: &str = "Ghost";
 
@@ -34,6 +37,8 @@ pub struct Seen {
 pub enum Front {
     /// SIMATIC Manager, a dialog of it, or the ghost of its window while it does not answer.
     Manager,
+    /// TIA Portal, a dialog of it, or the ghost of its window while it does not answer.
+    Tia,
     /// A process this daemon started: a COM helper.
     Child,
     /// A STEP 7 program (other than the Manager) started since the run began.
@@ -49,8 +54,11 @@ impl Front {
     pub fn of(seen: &Seen) -> Front {
         let exe = seen.exe.as_deref().unwrap_or("");
         let ghost = seen.class == GHOST_CLASS && seen.ghost_of.as_deref() == Some(MANAGER_EXE);
+        let tia_ghost = seen.class == GHOST_CLASS && seen.ghost_of.as_deref() == Some(TIA_EXE);
         if exe == MANAGER_EXE || ghost {
             Front::Manager
+        } else if exe == TIA_EXE || tia_ghost {
+            Front::Tia
         } else if seen.ours {
             Front::Ours
         } else if seen.child {
@@ -69,7 +77,7 @@ impl Front {
     /// The hotkey is registered with this in front (`running`: a run goes).
     pub fn hotkey(self, running: bool) -> bool {
         match self {
-            Front::Manager => true,
+            Front::Manager | Front::Tia => true,
             Front::Child | Front::Step7OfRun => running,
             Front::Step7 | Front::Ours | Front::Other => false,
         }
@@ -79,6 +87,7 @@ impl Front {
     pub fn label(self) -> &'static str {
         match self {
             Front::Manager => "the Manager",
+            Front::Tia => "TIA Portal",
             Front::Child => "a process of ours",
             Front::Step7OfRun => "STEP 7, started by the run",
             Front::Step7 => "STEP 7",
@@ -86,6 +95,58 @@ impl Front {
             Front::Other => "another program",
         }
     }
+}
+
+/// Poll interval for the permanent foreground timer: TIA Portal V18 can be restored from the
+/// taskbar without emitting `EVENT_SYSTEM_FOREGROUND`, so we check `GetForegroundWindow` twice
+/// a second in addition to listening for the event.
+pub const FRONT_POLL_MS: u32 = 500;
+
+/// What a foreground poll tick should do given the previous remembered root window (`0` = none)
+/// and the current root window from `GetForegroundWindow` (`0` = null).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrontTick {
+    /// Foreground is null; keep the last known state and do no process lookups.
+    Null,
+    /// Same root window as the last `follow_foreground` call; do no process lookups.
+    Same,
+    /// Root window changed; call `follow_foreground(None)`.
+    Changed,
+}
+
+pub fn front_tick_action(last_root: isize, current_root: isize) -> FrontTick {
+    if current_root == 0 {
+        FrontTick::Null
+    } else if current_root == last_root {
+        FrontTick::Same
+    } else {
+        FrontTick::Changed
+    }
+}
+
+/// What `front during the run:` logged last: another window of the same process with the same
+/// `Front` kind and hotkey decision is not logged again (TIA Portal flickers helper forms in front).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoggedFront {
+    pub pid: u32,
+    pub front: Front,
+    pub hotkey: bool,
+}
+
+pub fn should_log_front(last: Option<LoggedFront>, next: LoggedFront) -> bool {
+    last != Some(next)
+}
+
+/// Whether a popup left open without focus (e.g. after TIA's helper forms flickered it inactive)
+/// should hide because the foreground moved to another program.
+pub fn hide_on_foreign_front(
+    shown: bool,
+    active: bool,
+    dialog_open: bool,
+    is_ours: bool,
+    is_tia: bool,
+) -> bool {
+    shown && !active && !dialog_open && !is_ours && !is_tia
 }
 
 #[cfg(test)]
@@ -275,6 +336,26 @@ mod tests {
                 false,
                 false,
             ),
+            // TIA Portal, its dialogs, and its ghost window: hotkey on
+            c(
+                TIA_EXE,
+                "HwndWrapper[Siemens.Automation.Portal.exe]",
+                none,
+                None,
+                Front::Tia,
+                true,
+                true,
+            ),
+            c(TIA_EXE, "#32770", none, None, Front::Tia, true, true),
+            c(
+                "dwm.exe",
+                "Ghost",
+                none,
+                Some(TIA_EXE),
+                Front::Tia,
+                true,
+                true,
+            ),
         ]
     }
 
@@ -298,5 +379,47 @@ mod tests {
             assert_eq!(front.hotkey(false), k.idle, "case {i} idle");
             assert_eq!(front.hotkey(true), k.running, "case {i} running");
         }
+    }
+
+    #[test]
+    fn front_tick_distinguishes_null_same_and_changed() {
+        assert_eq!(front_tick_action(0, 0), FrontTick::Null);
+        assert_eq!(front_tick_action(100, 0), FrontTick::Null);
+        assert_eq!(front_tick_action(100, 100), FrontTick::Same);
+        assert_eq!(front_tick_action(0, 100), FrontTick::Changed);
+        assert_eq!(front_tick_action(100, 200), FrontTick::Changed);
+    }
+
+    #[test]
+    fn front_log_only_on_pid_kind_or_hotkey_change() {
+        let a = LoggedFront {
+            pid: 100,
+            front: Front::Tia,
+            hotkey: true,
+        };
+        assert!(should_log_front(None, a));
+        assert!(!should_log_front(Some(a), a));
+        assert!(should_log_front(Some(a), LoggedFront { pid: 200, ..a }));
+        assert!(should_log_front(
+            Some(a),
+            LoggedFront {
+                front: Front::Other,
+                ..a
+            }
+        ));
+        assert!(should_log_front(
+            Some(a),
+            LoggedFront { hotkey: false, ..a }
+        ));
+    }
+
+    #[test]
+    fn foreign_front_hides_only_shown_inactive_popup_without_dialog() {
+        assert!(hide_on_foreign_front(true, false, false, false, false));
+        assert!(!hide_on_foreign_front(false, false, false, false, false));
+        assert!(!hide_on_foreign_front(true, true, false, false, false));
+        assert!(!hide_on_foreign_front(true, false, true, false, false));
+        assert!(!hide_on_foreign_front(true, false, false, true, false));
+        assert!(!hide_on_foreign_front(true, false, false, false, true));
     }
 }

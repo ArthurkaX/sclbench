@@ -7,12 +7,14 @@ use std::{
 
 mod codes;
 mod dbf;
+mod device;
 mod files;
 mod hierarchy;
 mod symlist;
 mod timestamp;
 pub use codes::{Language, SubblockKind};
 pub use dbf::{Dbf, DbfError, Dbt, Field, FieldType, Record, Value};
+pub use device::{CpuDevice, NoCpuDevice};
 pub use files::{Files, read_tree};
 pub use hierarchy::{Placement, S7Program, Source, program_links};
 pub use symlist::{SymbolRow, field_bytes, program_symbol_list, symbol_lists, symbol_rows};

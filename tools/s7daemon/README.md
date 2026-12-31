@@ -138,7 +138,7 @@ stands beside `online`.
 | 0 | More | the second page: |
 | 4 | Switch branch | a page of the sync folder's local branches (most recent first, the one on disk marked ●); 1–9 or a click checks one out on disk with git. Refused while files are uncommitted (`N uncommitted on disk: 5 Commit first`). After a switch the header and row 1 show what the disk now holds against STEP 7 as at the last sync: 1 writes it into STEP 7 |
 | 7 | Open in git program | the sync folder in the configured git program (else in Explorer) |
-| 8 | Settings | a page with the hotkey (and why it does not work, if so), the diff and git programs, git, the way to STEP 7, the menu's kind (`quick window` or the Win32 menu), and the `ignore_time`, `ignore_label_names` and `ignore_comments` values in use (`T`, `L`, `C`); Enter on a row (or its own key) opens `s7daemon.ini` in Notepad (made with every setting commented out when there is none), 8 reads it again without a restart: the hotkey is registered anew, the page stays and its line says what was read (`read again: hotkey Alt+Q, over SIMATIC Manager`), the menu's kind changes at the next start |
+| 8 | Settings | a page with the hotkey (and why it does not work, if so), the diff and git programs, git, the way to STEP 7, the menu's kind (`quick window` or the Win32 menu), and the `ignore_time`, `ignore_label_names` and `ignore_comments` values in use (`T`, `L`, `C`); Enter on a row (or its own key) opens `s7daemon.ini` in Notepad (made with every setting commented out when there is none), 8 reads it again without a restart: the hotkey is registered anew, the page stays and its line says what was read (`read again: hotkey Alt+Q, over SIMATIC Manager or TIA Portal`), the menu's kind changes at the next start |
 | E | Project evidence | the plant's evidence kept in the `.sclb`: HMI panel backups and `.hmi` project databases (`A`, `*.psb;*.fwx;*.hmi`, several), IO lists (`I`, `*.xlsx;*.csv;*.sdf;*.asc`, `sclbench io import --json` one file at a time, a refusal showing the first errors and count), text documents (`D`, `sclbench docs … add --json` one file at a time), an offline project to propose names from (`O`, `sclbench names-from --json` on a `.sclb` or a `.s7p`'s folder; proposals only), the first line counts panels, IO lists and documents, kept panels (`name · device · date`, from `sclbench hmi list --json`), IO lists (`name · bytes · date`) and documents (`name · encoding · lines · bytes`, both from `sclbench status --json`) are listed, after any change `sclbench export` refreshes the export beside the `.sclb` (a failure is said, what was kept stays kept), panel adds say once that the whole panel file or `.hmi` project database is kept, its user administration included (which may hold passwords); `C Copy the line for an agent` puts the `.sclb` path, its export folder, `sclbench export`, `context … --only hmi`, `hmi propose --dry-run` and that names are proposed, not accepted, into the clipboard; without a `.sclb`, `A`, `I`, `D`, `O` and `C` are greyed `no .sclb linked` and `N Create .sclb for this project` runs `sclbench import --step7 PROJECT <parent>\<project>.sclb` after a confirmation (Enter/Esc) that names the file and says changed blocks are kept in it as edits too, never over an existing file (an existing `.sclb` of this project is offered to link after `sclbench status --json --paths` checks it; one of another project is refused), writes `sclb =` through the Settings code, and leaves neither a half-made `.sclb` nor a link on failure; without a sync folder `N` is greyed `2 creates it` |
 | O | Open sync folder | the sync folder in Explorer |
 | S | STEP 7 → Disk, only the selected | the blocks or sources selected in the Manager's list, or the symbol table when `Symbols` is selected in the program's list (shown when something is selected) |
@@ -732,3 +732,26 @@ plant-s7sync/
 - The error pane's text is read from owner-drawn list boxes through an undocumented layout (item
   data `+4` → an ANSI string), confirmed on STEP 7 V5.x; elsewhere unreadable data is dropped,
   and an import keeps at most 20 compiler messages per failed source (the rest is counted).
+
+## TIA Portal
+
+`s7daemon-cli tia` reads a project open in TIA Portal through Openness; it changes nothing there. It needs
+`s7tia.exe` and `s7tia.exe.config` beside it (`tools/s7tia`), TIA Portal with Openness installed and the
+Windows user in the group `Siemens TIA Openness`. Tried with V18 and an S7-300 program.
+
+```sh
+s7daemon-cli tia list                                    # running TIA Portals and their projects; asks no permission
+s7daemon-cli tia blocks [--pid N] [--program ID]         # blocks of the open project
+s7daemon-cli tia export --into NEW_DIR [NAME...]         # texts: .scl, .awl, .db, .udt; LAD and FBD as .xml
+s7daemon-cli tia sync [--pid N] [--program ID]           # all texts into <project>-s7sync, committed there with git
+```
+
+`blocks`, `export` and `sync` make TIA Portal ask whether `s7tia.exe` may connect: `Yes` allows this one run. A refusal ends
+the command with exit 1. Know-how protected blocks are listed and not exported.
+
+`sync` writes `view/<plc>/Blocks` of the sync folder beside the project folder and commits only what it wrote. A file
+edited on disk since the last commit is kept and named (exit 1); a protected block or one that failed keeps its old file.
+
+With TIA Portal in front, the same hotkey opens the quick window for that TIA window (`1 Export to disk`, `9 Open sync folder`).
+Project state is read in the background via `TiaClient::processes()` (no permission prompt) and cached per PID. Choosing `1`
+hides the window and returns focus to TIA Portal so its Openness permission dialog stays unobstructed.

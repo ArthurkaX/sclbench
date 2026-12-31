@@ -905,6 +905,17 @@ pub fn pick_upload(
     Ok(vec![s7p])
 }
 
+pub fn pick_tia_order(
+    _owner: usize,
+    _initial: Option<&std::path::Path>,
+) -> Result<Vec<PathBuf>, String> {
+    let dir = std::env::temp_dir().join("s7daemon-demo-tia-build");
+    let _ = std::fs::create_dir_all(&dir);
+    let order = dir.join("tia-order.txt");
+    let _ = std::fs::write(&order, b"FC1\tFC1.scl\n");
+    Ok(vec![order])
+}
+
 /// A run of 2 on 446 blocks, about ten seconds.
 fn made_up_run() -> Live {
     let live = Live::new("STEP 7 → Disk of plant");
@@ -923,10 +934,158 @@ fn made_up_run() -> Live {
     live
 }
 
+fn run_tia() -> Result<(), String> {
+    use s7daemon::desktop::menu::TiaMenuState;
+    let mode = std::env::var("S7DAEMON_DEMO_TIA").unwrap_or_else(|_| "ready".into());
+    let (state, busy, live) = match mode.as_str() {
+        "running" => (
+            TiaMenuState::Ready {
+                project: "DemoPlant".into(),
+                project_path: r"C:\TiaProj\DemoPlant\DemoPlant.ap18".into(),
+                sync_dir: r"C:\TiaProj\DemoPlant-s7sync".into(),
+                sync_exists: true,
+                pid: 4242,
+                note: Some("TIA Portal asks for permission: answer Yes there".into()),
+            },
+            Busy {
+                running: Some("Export to disk: DemoPlant".into()),
+                ..Busy::default()
+            },
+            None,
+        ),
+        "result" => (
+            TiaMenuState::Ready {
+                project: "DemoPlant".into(),
+                project_path: r"C:\TiaProj\DemoPlant\DemoPlant.ap18".into(),
+                sync_dir: r"C:\TiaProj\DemoPlant-s7sync".into(),
+                sync_exists: true,
+                pid: 4242,
+                note: Some("+3 ~1 -0, 126 unchanged, 2 restored; protected: FB9".into()),
+            },
+            Busy::default(),
+            None::<Live>,
+        ),
+        "disabled" | "no-project" => (
+            TiaMenuState::Disabled {
+                project: None,
+                reason: "no project is open in TIA Portal".into(),
+                pid: Some(4242),
+            },
+            Busy::default(),
+            None,
+        ),
+        "confirm" => (
+            TiaMenuState::Create {
+                pid: 4242,
+                build_dir: r"C:\Builds\line1\00000001".into(),
+                block_count: 136,
+                device: Some("6ES7 315-2EH14-0AB0/V3.2".into()),
+                device_file: r"C:\Builds\line1\00000001\tia-device.txt".into(),
+                target_dir: r"C:\Builds\line1\line1-tia".into(),
+                note: None,
+            },
+            Busy::default(),
+            None,
+        ),
+        "confirm-long" => (
+            TiaMenuState::Create {
+                pid: 4242,
+                build_dir: r"C:\S7Proj\sclb\builds\plant_north\line1\00000001".into(),
+                block_count: 550,
+                device: Some("6ES7 315-2EH14-0AB0/V3.2".into()),
+                device_file: r"C:\S7Proj\sclb\builds\plant_north\line1\00000001\tia-device.txt".into(),
+                target_dir: r"C:\S7Proj\sclb\projects\production_archive\plant_north\packaging_line1\packaging_line1-tia-2".into(),
+                note: None,
+            },
+            Busy::default(),
+            None,
+        ),
+        "no-cpu" => (
+            TiaMenuState::Create {
+                pid: 4242,
+                build_dir: r"C:\Builds\line1\00000001".into(),
+                block_count: 136,
+                device: None,
+                device_file: r"C:\Builds\line1\00000001\tia-device.txt".into(),
+                target_dir: r"C:\Builds\line1\line1-tia".into(),
+                note: None,
+            },
+            Busy::default(),
+            None,
+        ),
+        "create-running" => (
+            TiaMenuState::Create {
+                pid: 4242,
+                build_dir: r"C:\Builds\line1\00000001".into(),
+                block_count: 136,
+                device: Some("6ES7 315-2EH14-0AB0/V3.2".into()),
+                device_file: r"C:\Builds\line1\00000001\tia-device.txt".into(),
+                target_dir: r"C:\Builds\line1\line1-tia".into(),
+                note: Some("TIA Portal asks for permission: answer Yes there".into()),
+            },
+            Busy {
+                running: Some("import 42/136: FB205".into()),
+                ..Busy::default()
+            },
+            None,
+        ),
+        _ => (
+            TiaMenuState::Ready {
+                project: "DemoPlant".into(),
+                project_path: r"C:\TiaProj\DemoPlant\DemoPlant.ap18".into(),
+                sync_dir: r"C:\TiaProj\DemoPlant-s7sync".into(),
+                sync_exists: false,
+                pid: 4242,
+                note: None,
+            },
+            Busy::default(),
+            None,
+        ),
+    };
+    let failed = Rc::new(RefCell::new(None));
+    let failed_in = failed.clone();
+    application().run(move |cx| {
+        gpui_kit::init(cx);
+        let (pages, first) = quick::tia_pages(&state, &busy);
+        let settings = quick::Settings {
+            ini: r"C:\S7Proj\bin\s7daemon.ini".into(),
+            config: Default::default(),
+            hotkey_problem: None,
+            reloaded: None,
+            sclbench: Ok(PathBuf::from("sclbench")),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(size(px(popup::WIDTH), px(340.)), cx)),
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, move |window, cx| {
+            let view = cx.new(|cx| {
+                let mut p = Popup::new(Rc::new(Print), cx);
+                p.fill(pages, first, &settings);
+                if let Some(live) = live {
+                    p.follow(Some(live), cx);
+                }
+                p
+            });
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+            let height = view.read(cx).height();
+            crate::resize(window, height, cx);
+            view
+        });
+        if let Err(e) = opened {
+            *failed_in.borrow_mut() = Some(format!("window not made: {e:#}"));
+            cx.quit();
+        }
+    });
+    failed.take().map_or(Ok(()), Err)
+}
+
 pub fn run() -> Result<(), String> {
     match std::env::args().nth(1).as_deref() {
         Some("conflicts") => return run_conflicts(),
         Some("online") => return run_online(),
+        Some("tia") => return run_tia(),
         _ => {}
     }
     let failed = Rc::new(RefCell::new(None));

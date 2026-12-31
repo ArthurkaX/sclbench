@@ -28,7 +28,7 @@ pub(super) fn begin_run(hwnd: HWND, live: &Live, what: &str, dir: &str, quiet: b
         s.run = Some(live.clone());
         s.run_dir = Some(PathBuf::from(dir));
         s.run_started = Some(now_filetime());
-        s.front_logged = 0;
+        s.front_logged = None;
         s.stray_events = 0;
         s.last_result = None;
     });
@@ -327,6 +327,7 @@ fn post_result(
         online_diff: None,
         online_restore: None,
         compare,
+        tia: None,
     });
     unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
 }

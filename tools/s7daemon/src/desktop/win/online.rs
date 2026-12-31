@@ -228,6 +228,7 @@ fn post_online_compare(
         online_diff: None,
         online_restore: None,
         compare: None,
+        tia: None,
     });
     unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
 }
@@ -781,6 +782,7 @@ fn post_online_diff(
         }),
         online_restore: None,
         compare: None,
+        tia: None,
     });
     unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
 }
@@ -1138,6 +1140,7 @@ fn post_online_restore(
             scratch: None,
         }),
         compare: None,
+        tia: None,
     });
     unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
 }
@@ -1433,6 +1436,7 @@ fn post_online_preview(
             scratch: (ok && scratch.is_dir()).then_some(scratch),
         }),
         compare: None,
+        tia: None,
     });
     unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
 }
@@ -1799,6 +1803,7 @@ fn post_online_name(target: usize, project: String, block: String, end: RestoreE
             scratch: None,
         }),
         compare: None,
+        tia: None,
     });
     unsafe { PostMessageW(target as HWND, WM_DONE, 0, Box::into_raw(done) as LPARAM) };
 }

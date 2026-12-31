@@ -1803,6 +1803,7 @@ fn edit_from_and_check_refuse_a_kept_block_and_name_withdraw() {
 
 fn build_ask(out: &Path) -> crate::project::build::Ask<'_> {
     crate::project::build::Ask {
+        target: crate::project::build::Target::Step7,
         out: Some(out),
         folder: None,
         proposed: false,

@@ -51,8 +51,19 @@ pub(super) const RECORD: &str = ".sclbench/build.toml";
 pub const ORDER: &str = "order.txt";
 pub(super) const SDF: &str = "Symbols.sdf";
 
+/// What a build writes: STEP 7 import sources (the default) or TIA Portal
+/// external sources.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    #[default]
+    Step7,
+    Tia,
+}
+
 /// What `sclbench build` is asked.
 pub struct Ask<'a> {
+    /// The target language: STEP 7 by default, or TIA Portal.
+    pub target: Target,
     /// The build folder; `build/` beside the `.sclb` when none.
     pub out: Option<&'a Path>,
     /// Only this block folder.
@@ -165,6 +176,11 @@ fn feedback_for(path: &Path, retry: bool) -> Result<Feedback, Failure> {
 
 /// Writes the build `ask` asks for and says what went into it; records nothing.
 pub fn build(path: &Path, ask: &Ask<'_>) -> Result<Done, Failure> {
+    if ask.target == Target::Tia && ask.patch.is_some() {
+        return Err(Failure::input(
+            "build refused: --target tia cannot be combined with --patch",
+        ));
+    }
     let dir = match ask.out {
         Some(dir) => dir.to_owned(),
         None => default_dir(path),
@@ -194,21 +210,47 @@ pub fn build(path: &Path, ask: &Ask<'_>) -> Result<Done, Failure> {
     let mut call_refusals = Vec::new();
     let no_edits = Edits::new();
     let mut kept_paths = BTreeSet::new();
+    // the CPU stands in the station's files, which the view does not keep
+    let tia_project = (ask.target == Target::Tia)
+        .then(|| crate::project::open_project(path).map_err(Failure::input))
+        .transpose()?;
     for (plc, program) in chosen(&project, ask.folder)? {
         let program_keeps: BTreeSet<String> = keeps
             .get(program.id())
             .map(|decisions| decisions.keys().cloned().collect())
             .unwrap_or_default();
         kept_paths.extend(program_keeps.iter().map(|block| format!("{plc}/{block}")));
+        let prepared = lifted.remove(program.id());
+        let tia_lifted = (ask.target == Target::Tia).then(|| {
+            let mut map = prepared
+                .as_ref()
+                .map(|prepared| prepared.lifted.clone())
+                .unwrap_or_default();
+            for (key, block) in &mut map {
+                program.retype_block(key, block);
+            }
+            map
+        });
         let built = build_with_feedback_lifted(
             program,
             edits.get(program.id()).unwrap_or(&no_edits),
             ask.stl_sources,
             &feedback,
-            lifted.remove(program.id()),
+            prepared,
             None,
             &program_keeps,
         );
+        if let Some(lifted) = tia_lifted {
+            let tia = generated::tia_build(&plc, tia_project.as_ref(), program, &built, &lifted)?;
+            files.extend(tia.files);
+            report.extend(tia.report);
+            items.extend(built.items(&plc));
+            summaries.push(format!(
+                "{plc}: {} written, {} not written, {} noted",
+                tia.written, tia.not_written, tia.noted
+            ));
+            continue;
+        }
         for (block, count) in dropped.get(program.id()).into_iter().flatten() {
             report.push(format!(
                 "names\t{plc}\t{block}\t{count} names left out: the block does not lift \
@@ -427,6 +469,9 @@ fn run_args(ask: &Ask<'_>, dir: &Path) -> String {
     };
     let mut args = vec![patch, format!("out = {}", dir.display())];
     args.extend(ask.folder.map(|f| format!("folder = {f}")));
+    if ask.target == Target::Tia {
+        args.push("target = tia".to_owned());
+    }
     args.extend(ask.proposed.then(|| "proposed".to_owned()));
     args.extend(ask.stl_sources.then(|| "stl-sources".to_owned()));
     args.extend(
@@ -701,6 +746,11 @@ struct Built {
 }
 
 impl Built {
+    /// The program's input blocks in the build's order, for `--target tia`.
+    fn tia_order_names(&self) -> Vec<String> {
+        self.order.iter().map(|input| input.block.clone()).collect()
+    }
+
     /// The stale callers, taken out of the build.
     fn into_stale(self) -> Vec<declared::Stale> {
         self.stale

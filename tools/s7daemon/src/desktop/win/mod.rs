@@ -87,6 +87,8 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_DONE: u32 = WM_APP + 2;
 /// A sync folder's state read in the background (`read_later`): lparam is a `Read`.
 const WM_STATE: u32 = WM_APP + 5;
+/// A TIA Portal `processes()` read finished in the background (`read_tia_later`).
+const WM_TIA_STATE: u32 = WM_APP + 20;
 const EVENT_SYSTEM_MENUPOPUPSTART: u32 = 6;
 const HOTKEY_ID: i32 = 1;
 const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
@@ -96,6 +98,9 @@ const WINEVENT_OUTOFCONTEXT: u32 = 0;
 const SYMBOL_EDITOR_EXE: &str = "s7symapx.exe";
 /// The icon's tip follows a run's progress, once a second.
 const TIP_TIMER: usize = 1;
+/// Permanent 500 ms foreground poll (`front::FRONT_POLL_MS`): catches TIA Portal V18 restored
+/// from the taskbar when Windows sends no `EVENT_SYSTEM_FOREGROUND`.
+const FRONT_TIMER: usize = 3;
 
 struct State {
     hwnd: HWND,
@@ -105,6 +110,8 @@ struct State {
     hotkey_error_shown: bool,
     /// Why the hotkey does not work, for 8 Settings: not understood, or taken.
     hotkey_problem: Option<String>,
+    /// Last foreground root window whose owner process was named (`0` = none or unnamed).
+    front_root: isize,
     setup: ComSetup,
     /// What is running, since when and how far, shown in the menu, the window and the icon's tip.
     run: Option<Live>,
@@ -112,8 +119,8 @@ struct State {
     run_dir: Option<PathBuf>,
     /// When the run began (FILETIME): a STEP 7 program started since is one it brought up.
     run_started: Option<u64>,
-    /// The window in front last logged during a run.
-    front_logged: isize,
+    /// What `front during the run:` logged last during a run.
+    front_logged: Option<front::LoggedFront>,
     /// EVENT_SYSTEM_FOREGROUND during the run for a window not in front, and the last one's
     /// class and program: logged at the run's end.
     stray_events: u32,
@@ -158,6 +165,12 @@ struct State {
     online_cleanup: bool,
     /// The projects the last popup showed: its commands' indices point into them.
     shown: Vec<ProjectInfo>,
+    /// Per-PID cache and active-sync guard for TIA Portal.
+    tia: menu::TiaCache,
+    /// Last foreground TIA Portal root window handle (for restoring focus to its dialog).
+    tia_hwnd: isize,
+    /// Which scene the currently shown quick window displays (`Manager` or `Tia`).
+    shown_kind: menu::SceneKind,
     /// When the Win32 menu's hotkey or click came, for the time its menu takes to show.
     menu_asked: Option<Instant>,
 }

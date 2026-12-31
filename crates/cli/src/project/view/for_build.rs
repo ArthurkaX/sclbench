@@ -113,6 +113,12 @@ impl ProgramView {
         self.synthesis.retype_udt(number, text)
     }
 
+    /// Symbols a build added to type untyped words, by the name it gave
+    /// them and the address key (`MW 270`).
+    pub(in crate::project) fn added_symbols(&self) -> &BTreeMap<String, String> {
+        &self.added_symbols
+    }
+
     /// Why a DB's declaration cannot be rendered (an SSBPART record or
     /// stored declaration that did not decode), else `None`.
     pub(in crate::project) fn db_declaration_error(&self, name: &str) -> Option<String> {
@@ -199,6 +205,18 @@ impl ProgramView {
         let block = crate::project::find_block(&self.blocks, name)
             .ok_or_else(|| format!("{name}: block not found"))?;
         crate::project::stl::source::source(block, selection).map(|source| source.text)
+    }
+    /// The STL source of `name` for `build --target tia`: decoded like
+    /// [`Self::stl_source_in`], with notes for constructs TIA refuses or
+    /// whose spelling this slice does not know.
+    pub(in crate::project) fn tia_stl_source_in(
+        &self,
+        selection: &crate::project::stl::Selection<'_>,
+        name: &str,
+    ) -> Result<crate::project::stl::source::Source, String> {
+        let block = crate::project::find_block(&self.blocks, name)
+            .ok_or_else(|| format!("{name}: block not found"))?;
+        crate::project::stl::source::tia_source(block, selection)
     }
 
     /// The program as a merge build compiles it into a copy of the offline
@@ -335,6 +353,7 @@ impl ProgramView {
             if let Some(name) = &t.name {
                 self.names
                     .name_derived(crate::project::globals::SYMBOLS, &t.key, name);
+                self.added_symbols.insert(name.clone(), t.key.clone());
             }
             self.names.type_derived(&t.key, t.ty);
             let added = t

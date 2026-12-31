@@ -74,7 +74,7 @@ pub(super) fn reload_settings(hwnd: HWND) {
     follow_foreground(None);
     let mut said = match &problem {
         Some(p) => format!("hotkey {text}: {p}"),
-        None => format!("hotkey {text}, over SIMATIC Manager"),
+        None => format!("hotkey {text}, over SIMATIC Manager or TIA Portal"),
     };
     if menu_changed {
         said += "; the menu's kind changes at the next start";

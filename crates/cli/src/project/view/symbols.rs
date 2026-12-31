@@ -92,6 +92,13 @@ impl ProgramView {
             self.instance_fb(db)
         })
     }
+
+    /// The rows of [`Self::sdf`], for the TIA tag table.
+    pub(in crate::project) fn sdf_rows(&self) -> Vec<crate::symbols::TableRow> {
+        crate::project::names::symbol_sdf::rows(&self.symbols, &self.names, |db| {
+            self.instance_fb(db)
+        })
+    }
 }
 
 /// The blocks lifted so far for the uses of several symbols, by name.

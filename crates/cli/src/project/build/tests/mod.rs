@@ -8,6 +8,7 @@ use super::regenerate::{
 use super::*;
 
 mod keep;
+mod tia;
 use crate::project::globals::SYMBOLS;
 use crate::project::names::Names;
 use crate::project::view::{FcReturn, Language, PreparedLifted, Status};
@@ -1412,6 +1413,7 @@ fn the_ledger_args_give_the_build_folder_back() {
         (None, true, None, true, true),
     ] {
         let ask = Ask {
+            target: Target::Step7,
             out: Some(dir),
             folder,
             proposed,

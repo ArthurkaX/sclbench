@@ -7,6 +7,9 @@
 //! writes the strict table the user fills at intake.
 
 mod address;
+pub mod card;
+pub mod card_tags;
+pub mod card_text;
 mod check;
 pub(crate) mod given;
 mod import;

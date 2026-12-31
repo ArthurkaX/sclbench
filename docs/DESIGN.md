@@ -19,8 +19,10 @@ from. Three jobs, on one project store:
    intended blocks changed (`edit`).
 
 Scope: S7-SCL blocks (the block header's language flag 4). LAD, FBD, STL
-blocks, SFC and SFB are carried over as the project holds them. Classic to TIA
-migration is out of scope. What was planned and not built is collected in "Not
+blocks, SFC and SFB are carried over as the project holds them. A classic program
+goes to TIA Portal as external sources (`build --target tia`), and a project
+open there can be read (`s7daemon-cli tia`, "TIA Portal" in
+`tools/s7daemon/README.md`). Of an S7-1500 only the memory card is read. What was planned and not built is collected in "Not
 built" at the end; nothing outside that section describes a plan.
 
 `docs/WORKFLOW.md` is the walk-through of the whole way; `sclbench --help`
@@ -1879,6 +1881,53 @@ its own in a single-threaded COM apartment; one with no program gets Windows' "O
 with", else it is shown selected in its folder, and the card says so.
 `tools/win_pack.py` cross-builds both exes and the 32-bit COM helpers and packs
 them with a README.
+
+## S7-1500 memory cards
+
+An S7-1500 / PLCSIM Advanced memory card holds a `SIMATIC.S7S/OMSSTORE` store. `crates/s7card` reads an OMSSTORE
+file as `&[u8]` (typed errors, no I/O): concatenated objects (`0xA6`, four-byte id, flags, `0xA3` attributes,
+`0xA4` seven-byte link records, paired `0xA1 ... 0xA2` sub-objects, 34-byte `0xAF 0x20` footer). Values are framed
+by type: bool and small fixed values, u16, 4/8/16-byte integers, 5/9-byte big-endian VLQ (04/05), subtype+VLQ blobs,
+UTF-8 strings, keyed/fixed arrays, and `0x17` nested structs (`00 00 <class:2>` with tagged fields ended by `00`).
+An unknown type is a typed error naming offset, id, flags and type; the parser never searches for the next header.
+Block kind comes from class folders `000009FA` UDT, `00000A0E` DB, `00000A12` FB, `00000A13` FC, `00000A32` OB;
+metadata `0x8169` gives the name, `0x9359` the number (RID low 16 bits when absent, as for UDTs), `0x935B` the
+language (1 STL, 2 LAD_CLASSIC, 4 SCL, 5 DB, 201 Motion_DB; missing gives UDT). Metadata and body objects join by
+their four-byte id, never by order.
+
+Documents are recognized by the wrapped zlib prefix `98 00 00 02 78 7D <Adler-32 dictionary id>`. Decompression uses
+pure Rust zlib (zlib-rs in `flate2`), selects the preset dictionary by that id, verifies the output Adler-32 trailer,
+and limits output size. The dictionaries are LGPL-3.0-or-later and stay outside the repository: `sclbench card`
+looks in `--dicts DIR`, else `card-dicts` in the cache folder beside `sysif.txt`; a file's form (whole, or one trailing
+newline removed) is chosen so its Adler-32 matches the hex prefix of its name.
+
+`sclbench card list FOLDER|IMAGE [--dicts DIR] [--json]` lists blocks (kind, number, name, language, networks) and
+totals, or names the missing dictionary folder. A folder or a card image file (`.img`, MBR + FAT32 with VFAT long
+names) is accepted. The image reader is pure Rust and read-only: it seeks and reads the FAT table and directory
+clusters, then reads file data cluster by cluster, never copying the whole image into memory. Cluster loops,
+out-of-range clusters, directory loops and truncated files are typed errors. A document that fails to decompress is
+counted in `failed`, named with its block and reason, and does not stop the listing (exit 1); an unparsable file in a
+non-block class is likewise counted and named. `sclbench card xml FOLDER|IMAGE OUT [--dicts DIR]` writes the
+remaining documents to a new or empty `OUT`, at `OUT/<kind>/<number>_<safe name>/<document>.xml` with Windows-safe
+names that cannot leave `OUT`, names the failed ones and exits 1 if any failed; the card is never written. Encrypted
+or know-how-protected content is not opened and is only reported as such.
+
+`sclbench card text FOLDER|IMAGE OUT [--dicts DIR]` renders DB, UDT, FB, FC and OB blocks from the decompressed XML documents
+(`crates/s7card/src/text`, `roxmltree`, no I/O) into `OUT/DB/<number>_<safe name>.db`, `OUT/UDT/<number>_<safe name>.udt`,
+and `OUT/{FB,FC,OB}/<number>_<safe name>.awl|.scl` (UTF-8, `\n`). ID paths that do not resolve, nested defaults without a
+literal form, and unrendered networks (`LAD_CLASSIC`, `Motion_DB`, etc.) stay visible as `??ID:...??`, `??VALUE ...??`,
+and `// ?? network N: <LANG> not rendered` and are counted. A bad document is named on stderr without stopping the export
+and makes the command exit 1.
+
+`sclbench card tags FOLDER|IMAGE [OUT.csv] [--json] [--dicts DIR]` reads PLC tag tables from class `00000003`
+(attribute `0x9370` tag-table `<IdentContainer>` and attribute `0x9372` `<TagLineComments>` dictionary, different from
+the block documents under the same ids), reading `<SimpleType>` element text as the data type (falling back to the
+width word when absent) and keeping `<SimpleAccess/@Width>` separately. It prints a table, JSON with all comment
+languages, or writes a CSV (`Address;Tag;Type;Description;Device;Sheet`) readable by `sclbench io import`; rows the
+importer cannot hold (such as `LREAL`) are omitted from the CSV only and counted in the total. `io import` accepts
+`TIMER` on `T` addresses and `COUNTER` on `C` addresses. Rows are sorted by area, byte, and bit; absent
+`ByteNumber`/`BitNumber` default to `0`; malformed rows stay visible as `??...??`, and comments without `RefID`, orphan
+comments, duplicate LIDs, and duplicate names are counted.
 
 ## Not built
 

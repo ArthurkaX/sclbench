@@ -17,9 +17,21 @@ use std::collections::BTreeSet;
 /// symbols (`M 10.3` → name); `instance_fb` gives the FB of an instance
 /// DB, the type its row has.
 pub fn sdf(table: &SymbolTable, layer: &Names, instance_fb: impl Fn(u16) -> Option<u16>) -> String {
+    rows(table, layer, instance_fb)
+        .into_iter()
+        .map(|row| line(&row))
+        .collect()
+}
+
+/// The rows [`sdf`] writes, in the same order.
+pub(in crate::project) fn rows(
+    table: &SymbolTable,
+    layer: &Names,
+    instance_fb: impl Fn(u16) -> Option<u16>,
+) -> Vec<TableRow> {
     let names = layer.globals();
     let comment = |key: &str| Some(layer.comment(SYMBOLS, key)).filter(|c| !c.is_empty());
-    let mut text = String::new();
+    let mut rows = Vec::new();
     let mut listed = BTreeSet::new();
     for row in table.each_row() {
         let key = symbol_key(&row.address);
@@ -28,7 +40,7 @@ pub fn sdf(table: &SymbolTable, layer: &Names, instance_fb: impl Fn(u16) -> Opti
             .as_deref()
             .filter(|key| !matches!(symbol_type(key), "FB" | "FC" | "DB"))
             .and_then(|key| layer.symbol_type(key));
-        text += &line(&TableRow {
+        rows.push(TableRow {
             name: name.unwrap_or(&row.name).clone(),
             comment: key
                 .as_deref()
@@ -47,14 +59,14 @@ pub fn sdf(table: &SymbolTable, layer: &Names, instance_fb: impl Fn(u16) -> Opti
                 .flatten()
                 .unwrap_or(&row.data_type)
                 .to_owned();
-            text += &line(&TableRow {
+            rows.push(TableRow {
                 comment: comment(key).unwrap_or_default().to_owned(),
                 data_type,
                 ..row
             });
         }
     }
-    text
+    rows
 }
 
 /// The row of a symbol the table does not have, typed as STEP 7 types it

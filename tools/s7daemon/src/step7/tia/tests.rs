@@ -17,7 +17,9 @@ fn fake_script(name: &str, body: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let p = dir.join("fake-s7tia.sh");
-    fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    // dash's own `echo` reads `\\` as an escape and would break the JSON lines.
+    let echo = r#"echo() { printf '%s\n' "$*"; }"#;
+    fs::write(&p, format!("#!/bin/sh\n{echo}\n{body}\n")).unwrap();
     let mut perms = fs::metadata(&p).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&p, perms).unwrap();

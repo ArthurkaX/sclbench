@@ -1,8 +1,9 @@
 //! Spawns `s7tia.exe` and exchanges JSON lines with per-request timeouts.
 
 use crate::step7::tia::protocol::{
-    BlockEntry, CreateFileInput, CreateResult, ExportOutcome, HELPER_EXE, Hello, PROTOCOL,
-    ProcessInfo, ProgramInfo, Progress, Reply, TagInput, TiaError,
+    BlockEntry, BlockRename, CreateFileInput, CreateResult, ExportOutcome, HELPER_EXE, Hello,
+    ObAttributeInput, PROTOCOL, ProcessInfo, ProgramInfo, Progress, Reply, TagInput,
+    TechObjectInput, TechParamInput, TiaError,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -156,9 +157,10 @@ impl TiaClient {
         files: &[CreateFileInput],
         on_progress: &mut dyn FnMut(&Progress),
     ) -> Result<CreateResult, TiaError> {
-        self.create_with_tags(dir, name, device, files, &[], on_progress)
+        self.create_with_tags(dir, name, device, files, &[], &[], on_progress)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_with_tags(
         &mut self,
         dir: &str,
@@ -166,20 +168,97 @@ impl TiaClient {
         device: &str,
         files: &[CreateFileInput],
         tags: &[TagInput],
+        renames: &[BlockRename],
         on_progress: &mut dyn FnMut(&Progress),
     ) -> Result<CreateResult, TiaError> {
-        self.call(
-            json!({
-                "op": "create",
-                "dir": dir,
-                "name": name,
-                "device": device,
-                "files": files,
-                "tags": tags,
-            }),
-            Some(CREATE_TIMEOUT),
+        self.create_with_objects(dir, name, device, files, tags, renames, &[], on_progress)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_objects(
+        &mut self,
+        dir: &str,
+        name: &str,
+        device: &str,
+        files: &[CreateFileInput],
+        tags: &[TagInput],
+        renames: &[BlockRename],
+        tech_objects: &[TechObjectInput],
+        on_progress: &mut dyn FnMut(&Progress),
+    ) -> Result<CreateResult, TiaError> {
+        self.create_with_ob_attributes(
+            dir,
+            name,
+            device,
+            files,
+            tags,
+            renames,
+            tech_objects,
+            &[],
             on_progress,
         )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_ob_attributes(
+        &mut self,
+        dir: &str,
+        name: &str,
+        device: &str,
+        files: &[CreateFileInput],
+        tags: &[TagInput],
+        renames: &[BlockRename],
+        tech_objects: &[TechObjectInput],
+        ob_attributes: &[ObAttributeInput],
+        on_progress: &mut dyn FnMut(&Progress),
+    ) -> Result<CreateResult, TiaError> {
+        self.create_with_tech_params(
+            dir,
+            name,
+            device,
+            files,
+            tags,
+            renames,
+            tech_objects,
+            ob_attributes,
+            &[],
+            on_progress,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_tech_params(
+        &mut self,
+        dir: &str,
+        name: &str,
+        device: &str,
+        files: &[CreateFileInput],
+        tags: &[TagInput],
+        renames: &[BlockRename],
+        tech_objects: &[TechObjectInput],
+        ob_attributes: &[ObAttributeInput],
+        tech_params: &[TechParamInput],
+        on_progress: &mut dyn FnMut(&Progress),
+    ) -> Result<CreateResult, TiaError> {
+        let mut req = json!({
+            "op": "create",
+            "dir": dir,
+            "name": name,
+            "device": device,
+            "files": files,
+            "tags": tags,
+            "renames": renames,
+        });
+        if !tech_objects.is_empty() {
+            req["tech_objects"] = json!(tech_objects);
+        }
+        if !ob_attributes.is_empty() {
+            req["ob_attributes"] = json!(ob_attributes);
+        }
+        if !tech_params.is_empty() {
+            req["tech_params"] = json!(tech_params);
+        }
+        self.call(req, Some(CREATE_TIMEOUT), on_progress)
     }
 
     pub fn quit(&mut self) {

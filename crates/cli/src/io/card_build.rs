@@ -11,7 +11,14 @@ use crate::io::card_text::{DecompressedBlock, decompress_block_docs, extension_f
 use crate::project::build::order::{Input, compile_order, named_blocks};
 use crate::project::build::{tia_file_bytes, tia_tags_table};
 use crate::symbols::TableRow;
-use sclbench_s7card::{BlockKind, BlockTextInput, RenderedBlock, decode_xml_name, render_block};
+use sclbench_s7card::text::is_simple_ident;
+use sclbench_s7card::{
+    BlockKind, BlockTextInput, LadBlockInput, LadTrigger, LadXmlError, Language,
+    OB_EVENT_CLASS_FOLDER, ObAttributes, RenderedBlock, TechObjectList, TechObjectStatus,
+    TechParamRow, ToStructIndex, decode_xml_name, extract_tech_parameters,
+    format_ob_attributes_table, format_tech_parameters_table, parse_event_objects,
+    read_ob_attributes, render_block, render_lad_xml,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -112,12 +119,105 @@ fn markdown_xml_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// `major.minor` from `_BIVE:<name>/<major>.<minor>.../<guid>` in a `Values` part.
+fn values_lib_version(block_interface: Option<&[u8]>) -> Option<String> {
+    let text = std::str::from_utf8(block_interface?).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let doc = roxmltree::Document::parse(text).ok()?;
+    let source = doc
+        .descendants()
+        .find(|n| {
+            n.is_element() && n.tag_name().name() == "Part" && n.attribute("Kind") == Some("Values")
+        })?
+        .attribute("Source")?;
+    let mut numbers = source.split('/').nth(1)?.split('.');
+    let (major, minor) = (numbers.next()?, numbers.next()?);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(major) && digits(minor)).then(|| format!("{major}.{minor}"))
+}
+
+/// A user's instance DB of a system data type (`IDBofSDT`, such as `IEC_TIMER` or
+/// `IEC_COUNTER`), returning `(type_name, lib_version)`.
+fn user_system_type_db(d: &DecompressedBlock) -> Option<(String, Option<String>)> {
+    if d.kind != BlockKind::Db {
+        return None;
+    }
+    let text = std::str::from_utf8(d.ident_es.as_deref()?).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let doc = roxmltree::Document::parse(text).ok()?;
+    let dbt = doc
+        .root_element()
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "DatablockType")?;
+    if dbt.attribute("type") != Some("IDBofSDT") {
+        return None;
+    }
+    let ofname = dbt.attribute("ofname").map(str::trim)?;
+    if !is_simple_ident(ofname) {
+        return None;
+    }
+    let version = values_lib_version(d.block_interface.as_deref());
+    Some((ofname.to_owned(), version))
+}
+
+fn with_system_type_header(text: &str, type_name: &str, version: Option<&str>) -> String {
+    let mut out = Vec::new();
+    let mut added_type = false;
+    for line in text.lines() {
+        if let Some(v) = version
+            && line.starts_with("{ ")
+            && line.contains("S7_Optimized_Access")
+            && !line.contains("InstructionName")
+        {
+            out.push(format!(
+                "{{ InstructionName := '{type_name}'; LibVersion := '{v}'; {}",
+                &line[2..]
+            ));
+            continue;
+        }
+        if !added_type && line == "BEGIN" {
+            if out.last().map(String::as_str) != Some(type_name) {
+                out.push(type_name.to_owned());
+            }
+            added_type = true;
+        }
+        out.push(line.to_owned());
+    }
+    out.join("\n")
+}
+
 fn is_siemens_library(d: &DecompressedBlock) -> bool {
     let Some(xml) = d.ident_es.as_deref() else {
         return false;
     };
     let text = markdown_xml_text(xml);
-    text.contains("<IsSystemLibraryElement") || text.contains("<IsSystem>True</IsSystem>")
+    if text.contains("<IsSystemLibraryElement") {
+        return true;
+    }
+    if text.contains("<IsSystem>True</IsSystem>") {
+        return user_system_type_db(d).is_none();
+    }
+    false
+}
+
+fn motion_technology_object(d: &DecompressedBlock) -> Option<Option<String>> {
+    let xml = d.ident_es.as_deref()?;
+    let text = std::str::from_utf8(xml).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let doc = roxmltree::Document::parse(text).ok()?;
+    let dbt = doc
+        .root_element()
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "DatablockType")?;
+    if dbt.attribute("type") != Some("IDBofFBT") {
+        return None;
+    }
+    let ofname = dbt
+        .attribute("ofname")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(ofname)
 }
 
 fn left_out_reason(d: &DecompressedBlock, rendered: &RenderedBlock) -> Option<(String, String)> {
@@ -129,6 +229,13 @@ fn left_out_reason(d: &DecompressedBlock, rendered: &RenderedBlock) -> Option<(S
     }
     if rendered.protected {
         return Some(("protected".to_owned(), "know-how protected".to_owned()));
+    }
+    if let Some(ofname) = motion_technology_object(d) {
+        let detail = match ofname {
+            Some(name) => format!("motion technology object ({name}): cannot be imported as text"),
+            None => "motion technology object: cannot be imported as text".to_owned(),
+        };
+        return Some(("technology_object".to_owned(), detail));
     }
     if !rendered.unrendered_networks.is_empty() {
         let parts: Vec<String> = rendered
@@ -145,6 +252,55 @@ fn left_out_reason(d: &DecompressedBlock, rendered: &RenderedBlock) -> Option<(S
         return Some(("unknown".to_owned(), "text has ??".to_owned()));
     }
     None
+}
+
+fn has_lad_networks(d: &DecompressedBlock, rendered: &RenderedBlock) -> bool {
+    d.language == Language::LadClassic || rendered.unrendered_networks.contains_key("LAD_CLASSIC")
+}
+
+fn lad_triggers(blocks: &[DecompressedBlock]) -> Vec<LadTrigger<'_>> {
+    blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Fb)
+        .filter_map(|b| {
+            b.block_interface.as_deref().map(|interface| LadTrigger {
+                number: b.number,
+                interface,
+            })
+        })
+        .collect()
+}
+
+fn is_cyclic_interrupt(ident_es: Option<&[u8]>) -> bool {
+    let Some(bytes) = ident_es else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(doc) = roxmltree::Document::parse(text) else {
+        return false;
+    };
+    doc.root_element().children().any(|child| {
+        child.is_element()
+            && child.tag_name().name() == "OB_Constant"
+            && child.attribute("Name") == Some("OB_Cyclic interrupt")
+    })
+}
+
+fn lad_xml(d: &DecompressedBlock, triggers: &[LadTrigger<'_>]) -> Result<String, LadXmlError> {
+    let input = LadBlockInput {
+        kind: d.kind,
+        number: d.number,
+        name: &d.name,
+        ident_es: d.ident_es.as_deref().unwrap_or(&[]),
+        block_interface: d.block_interface.as_deref().unwrap_or(&[]),
+        ident_container: d.ident_container.as_deref().unwrap_or(&[]),
+        titles: d.nw_titles.iter().map(|(_, doc)| doc.as_slice()).collect(),
+        networks: d.networks.iter().map(|(_, doc)| doc.as_slice()).collect(),
+    };
+    render_lad_xml(&input, triggers)
 }
 
 /// Parse a block's CompilerSettings document for its Mlfb/FwVersion target
@@ -263,7 +419,22 @@ fn device_from_blocks(blocks: &[DecompressedBlock], plain: &BTreeSet<String>) ->
 
 /// `sclbench card build FOLDER OUT [--dicts DIR]`
 pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result<(), Failure> {
-    let mut source = CardSource::open(folder)?;
+    write_build(CardSource::open(folder)?, out, explicit_dicts)
+}
+
+pub fn build_project(
+    store: sclbench_db::card::CardStore,
+    out: &Path,
+    dicts: Option<&Path>,
+) -> Result<(), Failure> {
+    write_build(super::card::project::stored(store)?, out, dicts)
+}
+
+fn write_build(
+    mut source: CardSource,
+    out: &Path,
+    explicit_dicts: Option<&Path>,
+) -> Result<(), Failure> {
     let card = load_card(&mut source)?;
     let loaded = load_dictionaries(explicit_dicts)?;
     if loaded.dictionaries.is_empty() {
@@ -327,6 +498,12 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
             Ok(mut rendered) => {
                 if b.kind == BlockKind::Db {
                     rendered.text = without_timer_state(&rendered.text);
+                    if !is_siemens_library(b)
+                        && let Some((type_name, version)) = user_system_type_db(b)
+                    {
+                        rendered.text =
+                            with_system_type_header(&rendered.text, &type_name, version.as_deref());
+                    }
                 }
                 let left_out = left_out_reason(b, &rendered);
                 rendered_by_key.insert(key, TextResult { rendered, left_out });
@@ -350,9 +527,15 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
     let mut category_counts: BTreeMap<String, usize> = BTreeMap::new();
     // label, TIA source name, file name, text
     let mut included: Vec<(String, String, String, String)> = Vec::new();
+    // TIA source name, XML file name
+    let mut lad_included: Vec<(String, String)> = Vec::new();
+    let mut ob_order_names: BTreeMap<String, String> = BTreeMap::new();
+    let mut cyclic_obs: BTreeSet<String> = BTreeSet::new();
+    let triggers = lad_triggers(&decompressed);
     let mut used_names: BTreeSet<String> = BTreeSet::new();
     let mut written = 0usize;
     let mut notes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut tech_objects = TechObjectList::default();
     for block in &card.blocks {
         let key = block_key(block.meta.kind, block.meta.number);
         if let Some(reason) = failed_decompress.get(&key) {
@@ -368,13 +551,54 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
         let result = rendered_by_key
             .get(&key)
             .expect("rendered result for decompressed block");
+        let d = &decompressed[index];
         if let Some((category, detail)) = &result.left_out {
+            if category == "technology_object"
+                && let Some(status) = tech_objects.try_add(&d.name, d.number, d.ident_es.as_deref())
+            {
+                match status {
+                    TechObjectStatus::Include(obj) => {
+                        push_note(&mut notes, &obj.name, TechObjectList::note_for(&obj));
+                    }
+                    TechObjectStatus::LeaveOut(reason) => {
+                        *category_counts.entry(category.clone()).or_default() += 1;
+                        left_out_reason.insert(key.clone(), reason.clone());
+                        left_out.push((key, reason));
+                    }
+                }
+                continue;
+            }
+            if category == "networks" && has_lad_networks(d, &result.rendered) {
+                match lad_xml(d, &triggers) {
+                    Ok(xml) => {
+                        let source_name = unique_source_name(&d.name, &key, &mut used_names);
+                        let file_name = format!("{source_name}.xml");
+                        fs::write(out.join(&file_name), xml.as_bytes()).map_err(|error| {
+                            Failure::input(format!("{}: {error}", out.join(&file_name).display()))
+                        })?;
+                        written += 1;
+                        if d.kind == BlockKind::Ob {
+                            ob_order_names.insert(key.clone(), source_name.clone());
+                            if is_cyclic_interrupt(d.ident_es.as_deref()) {
+                                cyclic_obs.insert(source_name.clone());
+                            }
+                        }
+                        lad_included.push((source_name, file_name));
+                    }
+                    Err(error) => {
+                        let detail = error.to_string();
+                        *category_counts.entry("lad_xml".to_owned()).or_default() += 1;
+                        left_out_reason.insert(key.clone(), detail.clone());
+                        left_out.push((key, detail));
+                    }
+                }
+                continue;
+            }
             *category_counts.entry(category.clone()).or_default() += 1;
             left_out_reason.insert(key.clone(), detail.clone());
             left_out.push((key, detail.clone()));
             continue;
         }
-        let d = &decompressed[index];
         let (_sub_dir, ext) = extension_for(d.kind, d.language, result.rendered.scl);
         let source_name = unique_source_name(&d.name, &key, &mut used_names);
         let file_name = format!("{source_name}.{ext}");
@@ -390,6 +614,9 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
             Failure::input(format!("{}: {error}", out.join(&file_name).display()))
         })?;
         written += 1;
+        if d.kind == BlockKind::Ob {
+            ob_order_names.insert(key.clone(), source_name.clone());
+        }
         included.push((key, source_name, file_name, result.rendered.text.clone()));
     }
 
@@ -467,6 +694,9 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
             input.file.as_deref().unwrap_or_default()
         ));
     }
+    for (source, file) in &lad_included {
+        order_text.push_str(&format!("{source}\t{file}\n"));
+    }
     let (order_bytes, _) = tia_file_bytes(&order_text);
     fs::write(out.join("tia-order.txt"), order_bytes).map_err(|error| {
         Failure::input(format!("{}: {error}", out.join("tia-order.txt").display()))
@@ -482,6 +712,77 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
             Failure::input(format!(
                 "{}: {error}",
                 out.join("tia-left-out.txt").display()
+            ))
+        })?;
+    }
+
+    if let Some(text) = tech_objects.text() {
+        fs::write(out.join("tia-tech-objects.txt"), text.as_bytes()).map_err(|error| {
+            Failure::input(format!(
+                "{}: {error}",
+                out.join("tia-tech-objects.txt").display()
+            ))
+        })?;
+    }
+    let tech_param_count = write_tech_parameters(
+        out,
+        &tech_objects,
+        &decompressed,
+        &label_to_index,
+        &mut notes,
+    )?;
+
+    let order_name_set: BTreeSet<String> = ordered_names
+        .iter()
+        .chain(lad_included.iter().map(|(name, _)| name))
+        .cloned()
+        .collect();
+    let ob_attr_rows: Vec<(String, ObAttributes)> = if ob_order_names.is_empty() {
+        Vec::new()
+    } else {
+        let event_files = source.read_class_files(OB_EVENT_CLASS_FOLDER, "0")?;
+        let event_objects = parse_event_objects(&event_files);
+        let mut rows = Vec::new();
+        for block in &card.blocks {
+            if block.meta.kind != BlockKind::Ob {
+                continue;
+            }
+            let key = block_key(block.meta.kind, block.meta.number);
+            let Some(order_name) = ob_order_names.get(&key) else {
+                continue;
+            };
+            if !order_name_set.contains(order_name) {
+                continue;
+            }
+            if let Some(attrs) = read_ob_attributes(&block.meta, &event_objects) {
+                for note in &attrs.notes {
+                    push_note(&mut notes, order_name, note.clone());
+                }
+                if attrs.has_values() {
+                    rows.push((order_name.clone(), attrs));
+                }
+            }
+        }
+        rows
+    };
+    for name in &cyclic_obs {
+        if !ob_attr_rows
+            .iter()
+            .any(|(row, attrs)| row == name && attrs.cycle_us.is_some())
+        {
+            push_note(
+                &mut notes,
+                name,
+                "the card gives no cycle time for this cyclic interrupt OB: TIA creates it with its default (100 ms); check it"
+                    .to_owned(),
+            );
+        }
+    }
+    if let Some(text) = format_ob_attributes_table(&ob_attr_rows) {
+        fs::write(out.join("tia-ob-attributes.txt"), text.as_bytes()).map_err(|error| {
+            Failure::input(format!(
+                "{}: {error}",
+                out.join("tia-ob-attributes.txt").display()
             ))
         })?;
     }
@@ -575,6 +876,15 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
     if category_counts.is_empty() {
         outln!("left out by reason: none")?;
     }
+    if !tech_objects.is_empty() {
+        outln!("tia-tech-objects: {} objects", tech_objects.len())?;
+    }
+    if tech_param_count > 0 {
+        outln!("tia-tech-parameters: {tech_param_count} parameters")?;
+    }
+    if !ob_attr_rows.is_empty() {
+        outln!("tia-ob-attributes: {} blocks", ob_attr_rows.len())?;
+    }
     outln!(
         "tia-tags: {tag_count} tags{}",
         if tag_table.user_constants > 0 {
@@ -594,6 +904,45 @@ pub fn build(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result
         )?,
     }
     Ok(())
+}
+
+fn write_tech_parameters(
+    out: &Path,
+    tech_objects: &TechObjectList,
+    decompressed: &[DecompressedBlock],
+    label_to_index: &BTreeMap<String, usize>,
+    notes: &mut BTreeMap<String, Vec<String>>,
+) -> Result<usize, Failure> {
+    if tech_objects.is_empty() {
+        return Ok(0);
+    }
+    let index = ToStructIndex::from_xml_docs(
+        decompressed
+            .iter()
+            .filter(|d| d.kind == BlockKind::Udt)
+            .filter_map(|d| d.block_interface.as_deref()),
+    );
+    let mut rows: Vec<TechParamRow> = Vec::new();
+    for obj in tech_objects.iter() {
+        let key = block_key(BlockKind::Db, obj.number);
+        let iface = label_to_index
+            .get(&key)
+            .and_then(|&i| decompressed[i].block_interface.as_deref());
+        let extracted = extract_tech_parameters(obj, iface, &index);
+        for note in extracted.notes {
+            push_note(notes, &obj.name, note);
+        }
+        rows.extend(extracted.rows);
+    }
+    if let Some(text) = format_tech_parameters_table(&rows) {
+        fs::write(out.join("tia-tech-parameters.txt"), text.as_bytes()).map_err(|error| {
+            Failure::input(format!(
+                "{}: {error}",
+                out.join("tia-tech-parameters.txt").display()
+            ))
+        })?;
+    }
+    Ok(rows.len())
 }
 
 /// The members of an IEC timer, and whether a DB's source may give one a start value: TIA V18
@@ -736,6 +1085,73 @@ mod tests {
     }
 
     #[test]
+    fn motion_technology_object_gets_clear_left_out_reason() {
+        let mut d = decompressed_with_settings(None);
+        d.ident_es = Some(
+            br#"<IdentES><DatablockType type="IDBofFBT" oftype="FBT" ofnumber="54" ofname="TO_PositioningAxis" /></IdentES>"#
+                .to_vec(),
+        );
+        let rendered = RenderedBlock {
+            text: "DATA_BLOCK \"Axis\"\nBEGIN\n  ??ID:49:51?? := 1.0;\nEND_DATA_BLOCK".to_owned(),
+            scl: false,
+            unknowns: 1,
+            unrendered_networks: BTreeMap::new(),
+            protected: false,
+            multilingual_comments: 0,
+        };
+        let reason = left_out_reason(&d, &rendered).unwrap();
+        assert_eq!(reason.0, "technology_object");
+        assert_eq!(
+            reason.1,
+            "motion technology object (TO_PositioningAxis): cannot be imported as text"
+        );
+    }
+
+    #[test]
+    fn user_idb_of_sdt_is_written_while_real_library_blocks_stay_left_out() {
+        let mut timer_db = decompressed_with_settings(None);
+        timer_db.kind = BlockKind::Db;
+        timer_db.number = 2;
+        timer_db.name = "DelayTimer".to_owned();
+        timer_db.ident_es = Some(
+            br#"<IdentES><DatablockType type="IDBofSDT" oftype="SDT" ofnumber="31" ofname="IEC_TIMER" /><OnlySymbolicAccess>True</OnlySymbolicAccess><HeaderData Author="Simatic" Family="IEC" Version="1.0" /><IsSystem>True</IsSystem></IdentES>"#
+                .to_vec(),
+        );
+        timer_db.block_interface = Some(
+            br#"<BlockInterface><Part Kind="Values" Source="_BIVE:IEC_TIMER/1.0.6/00000000-0000-0000-0000-000000000001"><Payload><Values /></Payload></Part></BlockInterface>"#
+                .to_vec(),
+        );
+        assert!(!is_siemens_library(&timer_db));
+        let (type_name, version) = user_system_type_db(&timer_db).unwrap();
+        assert_eq!(type_name, "IEC_TIMER");
+        assert_eq!(version.as_deref(), Some("1.0"));
+        let raw = "DATA_BLOCK \"DelayTimer\"\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 1.0\nNON_RETAIN\nBEGIN\n  ST := T#1S;\n  PT := T#5S;\n  RU := TRUE;\n  IN := TRUE;\nEND_DATA_BLOCK";
+        let out =
+            with_system_type_header(&without_timer_state(raw), &type_name, version.as_deref());
+        assert_eq!(
+            out,
+            "DATA_BLOCK \"DelayTimer\"\n{ InstructionName := 'IEC_TIMER'; LibVersion := '1.0'; S7_Optimized_Access := 'TRUE' }\nVERSION : 1.0\nNON_RETAIN\nIEC_TIMER\nBEGIN\n  // not taken by TIA Portal: ST := T#1S;\n  PT := T#5S;\n  // not taken by TIA Portal: RU := TRUE;\n  IN := TRUE;\nEND_DATA_BLOCK"
+        );
+
+        let mut lib_udt = decompressed_with_settings(None);
+        lib_udt.kind = BlockKind::Udt;
+        lib_udt.ident_es = Some(br#"<IdentES><IsSystemLibraryElement /></IdentES>"#.to_vec());
+        assert!(is_siemens_library(&lib_udt));
+
+        let mut sys_fb = decompressed_with_settings(None);
+        sys_fb.kind = BlockKind::Fb;
+        sys_fb.ident_es = Some(br#"<IdentES><IsSystem>True</IsSystem></IdentES>"#.to_vec());
+        assert!(is_siemens_library(&sys_fb));
+
+        let mut lib_sdt = timer_db;
+        lib_sdt.ident_es = Some(
+            br#"<IdentES><DatablockType type="IDBofSDT" ofname="IEC_TIMER" /><IsSystemLibraryElement /></IdentES>"#
+                .to_vec(),
+        );
+        assert!(is_siemens_library(&lib_sdt));
+    }
+
+    #[test]
     fn windows_reserved_source_name_segments_are_rewritten() {
         assert_eq!(tia_source_name("mem.aux"), "mem_aux");
         assert_eq!(tia_source_name("mem.AUX"), "mem_AUX");
@@ -744,5 +1160,39 @@ mod tests {
         assert_eq!(tia_source_name("a.com1.b"), "a_com1.b");
         assert_eq!(tia_source_name("LPT9"), "LPT9_");
         assert_eq!(tia_source_name("normal.name"), "normal.name");
+    }
+
+    #[test]
+    fn ob_attributes_rows_only_name_blocks_in_order_file() {
+        let order_names: BTreeSet<String> =
+            ["Cyc".to_owned(), "Diag".to_owned()].into_iter().collect();
+        let rows = vec![
+            (
+                "Cyc".to_owned(),
+                ObAttributes {
+                    cycle_us: Some(100_000),
+                    phase_us: Some(0),
+                    priority: Some(13),
+                    notes: Vec::new(),
+                },
+            ),
+            (
+                "Diag".to_owned(),
+                ObAttributes {
+                    cycle_us: None,
+                    phase_us: None,
+                    priority: Some(5),
+                    notes: Vec::new(),
+                },
+            ),
+        ];
+        let text = format_ob_attributes_table(&rows).expect("rows written");
+        for line in text.lines() {
+            let name = line.split('\t').next().expect("block name");
+            assert!(
+                order_names.contains(name),
+                "OB attribute row {name:?} missing from tia-order.txt"
+            );
+        }
     }
 }

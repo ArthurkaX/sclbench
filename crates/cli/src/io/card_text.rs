@@ -184,8 +184,41 @@ pub(crate) fn extension_for(
 
 /// `sclbench card text FOLDER|IMAGE OUT [--dicts DIR]`
 pub fn text(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result<(), Failure> {
-    let mut source = CardSource::open(folder)?;
+    write_text(CardSource::open(folder)?, out, explicit_dicts, false, &[])
+}
+
+pub fn export(
+    store: sclbench_db::card::CardStore,
+    project: &Path,
+    dir: Option<std::path::PathBuf>,
+    dicts: Option<&Path>,
+) -> Result<(), Failure> {
+    let out = dir.unwrap_or_else(|| project.with_file_name("export"));
+    let docs = store
+        .documents()
+        .map_err(|e| Failure::input(e.to_string()))?;
+    write_text(
+        crate::io::card::project::stored(store)?,
+        &out,
+        dicts,
+        true,
+        &docs,
+    )
+}
+
+fn write_text(
+    mut source: CardSource,
+    out: &Path,
+    explicit_dicts: Option<&Path>,
+    index: bool,
+    docs: &[sclbench_db::Document],
+) -> Result<(), Failure> {
     let card = load_card(&mut source)?;
+    if index && card.blocks.is_empty() {
+        return Err(Failure::input(
+            "S7-1500 card project: no supported blocks found",
+        ));
+    }
     let loaded = load_dictionaries(explicit_dicts)?;
     if loaded.dictionaries.is_empty() {
         return Err(Failure::input(format!(
@@ -244,6 +277,9 @@ pub fn text(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result<
     let mut total_protected = 0usize;
     let mut total_multilingual = 0usize;
     let mut unrendered: BTreeMap<String, usize> = BTreeMap::new();
+    let mut listing = String::from(
+        "# S7-1500 card\n\nRecovered text for review. Protected content is unavailable. Check ?? markers and unrendered networks before use.\n\n",
+    );
     let mut used_paths = BTreeSet::new();
 
     for (block, input) in decompressed.iter().zip(inputs.iter()) {
@@ -275,12 +311,45 @@ pub fn text(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result<
             file_name = format!("{base}_{suffix}.{ext}");
             suffix += 1;
         }
+        if index {
+            listing.push_str(&format!(
+                "- {} {} {:?} ({}) — `{sub_dir}/{file_name}`{}\n",
+                input.kind,
+                input.number,
+                input.name,
+                block.language,
+                if rendered.protected {
+                    " (protected)"
+                } else {
+                    ""
+                }
+            ));
+        }
         let path = dir.join(file_name);
         fs::write(&path, rendered.text.as_bytes())
             .map_err(|error| Failure::input(format!("{}: {error}", path.display())))?;
         *by_kind.entry(sub_dir).or_default() += 1;
     }
 
+    if index {
+        listing.push_str(&format!(
+            "\n{total_unknowns} unknown lines, {total_protected} protected, {failed} failed.\n"
+        ));
+        if !docs.is_empty() {
+            let placed = crate::project::export::place_documents(docs.to_vec());
+            let docs_dir = out.join("docs");
+            fs::create_dir_all(&docs_dir)
+                .map_err(|error| Failure::input(format!("{}: {error}", docs_dir.display())))?;
+            for item in &placed {
+                let path = docs_dir.join(&item.document.file);
+                fs::write(&path, item.text.as_bytes())
+                    .map_err(|error| Failure::input(format!("{}: {error}", path.display())))?;
+            }
+            let doc_entries: Vec<_> = placed.into_iter().map(|p| p.document).collect();
+            listing.push_str(&crate::project::export::documents_md(&doc_entries));
+        }
+        fs::write(out.join("INDEX.md"), listing).map_err(|e| Failure::input(e.to_string()))?;
+    }
     outln!(
         "wrote {} blocks (OB {}, FB {}, FC {}, DB {}, UDT {}) to {} ({} unknown lines, {} comments with more languages, {} protected, {} failed)",
         by_kind.values().sum::<usize>(),

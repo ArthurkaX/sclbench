@@ -876,6 +876,18 @@ const DOC_IDENT_LIB: &[u8] = &[
     0x00, 0x64, 0x8b, 0x1a, 0x65,
 ];
 const DOC_NW_LAD: &[u8] = &[
+    0x98, 0x00, 0x00, 0x02, 0x78, 0x7d, 0xbe, 0x97, 0x11, 0xd3, 0x45, 0x8e, 0xc1, 0x0a, 0xc3, 0x20,
+    0x10, 0x44, 0x7f, 0x45, 0xf6, 0x07, 0x24, 0x39, 0xaf, 0x0b, 0xc1, 0x52, 0x08, 0x04, 0x11, 0x42,
+    0xe9, 0xb1, 0x48, 0x2b, 0x41, 0x9a, 0x2a, 0xe8, 0x42, 0x7e, 0xbf, 0x18, 0x2d, 0x3d, 0xbd, 0xc3,
+    0xcc, 0x3c, 0x06, 0x8d, 0xe7, 0x23, 0xe5, 0xb7, 0x58, 0x5c, 0xdc, 0x14, 0x2c, 0xd3, 0xe5, 0xa1,
+    0x97, 0x69, 0x5d, 0x67, 0x0d, 0xc2, 0x78, 0xb6, 0xa9, 0x28, 0x18, 0x80, 0xf0, 0xba, 0x6f, 0xc6,
+    0x33, 0xa1, 0x75, 0x99, 0x4b, 0x83, 0x30, 0xee, 0xe3, 0x15, 0xe8, 0x14, 0xd9, 0x3d, 0x19, 0xc4,
+    0x6d, 0x7e, 0x29, 0x18, 0x07, 0x10, 0x92, 0x50, 0xf6, 0xde, 0x3d, 0x64, 0x5f, 0xe8, 0x44, 0xcf,
+    0x47, 0x20, 0xb4, 0xe9, 0xf0, 0x39, 0xbb, 0xb0, 0xd7, 0x6a, 0xb5, 0xe8, 0x14, 0xff, 0xf3, 0xa6,
+    0x0d, 0xb1, 0x89, 0xaa, 0x81, 0xf0, 0x44, 0x21, 0x94, 0xbf, 0x1f, 0xb2, 0xff, 0xa6, 0x2f, 0xc8,
+    0xb6, 0x3c, 0x1c,
+];
+const DOC_NW_LAD_EMPTY: &[u8] = &[
     0x98, 0x00, 0x00, 0x02, 0x78, 0x7d, 0xbe, 0x97, 0x11, 0xd3, 0xb3, 0xf1, 0x4b, 0x2d, 0x29, 0xcf,
     0x2f, 0xca, 0x56, 0xf0, 0x49, 0xcc, 0x4b, 0xb7, 0x55, 0xf2, 0x71, 0x74, 0x89, 0x77, 0xf6, 0x71,
     0x0c, 0x0e, 0xf6, 0x74, 0x56, 0x52, 0x00, 0x4a, 0x05, 0xe4, 0x17, 0xdb, 0x2a, 0x19, 0x2a, 0x29,
@@ -996,11 +1008,8 @@ fn add_card_block(
     fs::write(store.join("1").join(&file), build_body(number, attrs)).unwrap();
 }
 
-#[test]
-fn card_build_writes_flat_tia_sources_order_tags_device_notes_and_left_outs() {
-    let dir = common::scratch("card-build-invented");
+fn build_fixture(dir: &Path) -> PathBuf {
     let card = dir.join("Card");
-    let dicts = dict_dir(&dir);
     let cs = || doc_attr(0x9371, DOC_CS);
     let ident = || doc_attr(0x9311, DOC_IDENT);
 
@@ -1115,6 +1124,14 @@ fn card_build_writes_flat_tia_sources_order_tags_device_notes_and_left_outs() {
     )
     .unwrap();
 
+    card
+}
+
+#[test]
+fn card_build_writes_flat_tia_sources_order_tags_device_notes_and_left_outs() {
+    let dir = common::scratch("card-build-invented");
+    let card = build_fixture(&dir);
+    let dicts = dict_dir(&dir);
     let out = dir.join("out");
     let result = run(&[
         "card",
@@ -1127,7 +1144,7 @@ fn card_build_writes_flat_tia_sources_order_tags_device_notes_and_left_outs() {
     assert_eq!(result.code, 0, "{}{}", result.out, result.err);
     for text in [
         "blocks: 8 in card list, 4 written, 4 left out",
-        "left out by reason: networks: 1",
+        "left out by reason: lad_xml: 1",
         "left out by reason: protected: 1",
         "left out by reason: siemens_library: 1",
         "left out by reason: unknown: 1",
@@ -1153,7 +1170,7 @@ fn card_build_writes_flat_tia_sources_order_tags_device_notes_and_left_outs() {
     let left = fs::read_to_string(out.join("tia-left-out.txt")).unwrap();
     for text in [
         "FB3\tknow-how protected",
-        "FC4\tLAD/FBD/Motion networks not rendered: LAD_CLASSIC 1",
+        "FC4\texpected FB or OB directory",
         "FC5\ttext has ??",
         "FB6\tSiemens library block which TIA has itself",
     ] {
@@ -1169,4 +1186,380 @@ fn card_build_writes_flat_tia_sources_order_tags_device_notes_and_left_outs() {
     assert_eq!(plan.files.len(), 4, "{:?}", plan.files);
     assert_eq!(plan.tags.len(), 1, "{:?}", plan.tags);
     assert_eq!(plan.device.as_deref(), Some("6ES7 510-1DJ01-0AB0/V2.8"));
+}
+
+#[test]
+fn card_projects_survive_removal_of_folder_or_image_and_refuse_classic_commands() {
+    for image in [false, true] {
+        let (card, dir) = card_root();
+        let dicts = dict_dir(&dir);
+        let source = if image {
+            let mut disk = TestImage::build(&image_files());
+            // Preserve even unused sectors across a chunk boundary.
+            disk.bytes.extend(vec![0x5a; 1_100_000]);
+            disk.write(&dir, "input.img")
+        } else {
+            fs::write(card.join("extra.bin"), vec![9; 1_100_000]).unwrap();
+            card
+        };
+        let project = dir.join("saved.sclb");
+        let p = project.to_str().unwrap();
+        let args = ["import", "--card", source.to_str().unwrap(), p];
+        let result = run(&args);
+        assert_eq!(result.code, 0, "{}", result.err);
+        assert_eq!(run(&args).code, 1);
+        let store = sclbench_db::card::CardStore::open(&project)
+            .unwrap()
+            .unwrap();
+        if image {
+            use std::io::Read;
+            let mut data = Vec::new();
+            store.image().unwrap().read_to_end(&mut data).unwrap();
+            assert_eq!(data, fs::read(&source).unwrap());
+        } else {
+            assert_eq!(
+                store.file("extra.bin", 1_100_000).unwrap(),
+                vec![9; 1_100_000]
+            );
+        }
+        fs::rename(&source, dir.join("moved")).unwrap();
+        let text = run(&["status", p, "--paths"]);
+        assert_eq!(text.code, 0, "{}", text.err);
+        assert!(text.out.contains("Demo") && text.out.contains(source.to_str().unwrap()));
+        let status = run(&["status", p, "--json"]);
+        assert_eq!(status.code, 0, "{}", status.err);
+        let value: serde_json::Value = serde_json::from_str(&status.out).unwrap();
+        assert_eq!(value["blocks"][0]["name"], "Demo");
+        assert_eq!(value["totals"]["blocks"], 1);
+        assert!(value.get("imported_from").is_none());
+        let out = dir.join("texts");
+        let result = run(&[
+            "export",
+            p,
+            out.to_str().unwrap(),
+            "--dicts",
+            dicts.to_str().unwrap(),
+        ]);
+        assert_eq!(result.code, 0, "{}{}", result.err, result.out);
+        assert!(
+            fs::read_to_string(out.join("INDEX.md"))
+                .unwrap()
+                .contains("Demo")
+        );
+        assert!(out.join("FC/7_Demo.awl").is_file());
+        let before = fs::read(&project).unwrap();
+        assert!(matches!(
+            sclbench_db::Store::open_read_only(&project),
+            Err(sclbench_db::Error::CardProject(_))
+        ));
+        assert!(matches!(
+            sclbench_db::Store::open(&project),
+            Err(sclbench_db::Error::CardProject(_))
+        ));
+        for args in [
+            vec!["compare", p, p],
+            vec!["card", "list", p],
+            vec!["verify", p, p],
+            vec!["evidence", p],
+            vec!["build", p, dir.join("built").to_str().unwrap()],
+            vec!["names", p],
+        ] {
+            let result = run(&args);
+            assert_eq!(result.code, 1, "{args:?}: {}{}", result.err, result.out);
+            assert!(
+                result.err.contains("S7-1500 card project"),
+                "{args:?}: {}",
+                result.err
+            );
+        }
+        assert_eq!(fs::read(&project).unwrap(), before);
+    }
+}
+
+#[test]
+fn broken_card_does_not_publish_a_project() {
+    let (card, dir) = card_root();
+    fs::write(card.join(&image_files()[0].0), b"broken").unwrap();
+    let project = dir.join("broken.sclb");
+    let result = run(&[
+        "import",
+        "--card",
+        card.to_str().unwrap(),
+        project.to_str().unwrap(),
+    ]);
+    assert_eq!(result.code, 1, "{}", result.err);
+    assert!(!project.exists());
+}
+
+#[test]
+fn tia_build_from_kept_folder_and_image_matches_every_direct_output_byte() {
+    use sclbench_s7p::read_tree;
+    let dir = common::scratch("card-project-tia");
+    let dicts = dict_dir(&dir);
+    let card = build_fixture(&dir);
+    let files: Vec<_> = read_tree(&card).unwrap().into_iter().collect();
+    let image = TestImage::build(&files).write(&dir, "input.img");
+    for (kind, source) in [("folder", card), ("image", image)] {
+        let project = dir.join(format!("{kind}.sclb"));
+        let direct = dir.join(format!("{kind}-direct"));
+        let built = dir.join(format!("{kind}-built"));
+        let src = source.to_str().unwrap();
+        let dicts = dicts.to_str().unwrap();
+        let p = project.to_str().unwrap();
+        let result = run(&[
+            "card",
+            "build",
+            src,
+            direct.to_str().unwrap(),
+            "--dicts",
+            dicts,
+        ]);
+        assert_eq!(result.code, 0, "{}", result.err);
+        let result = run(&["import", "--card", src, p]);
+        assert_eq!(result.code, 0, "{}", result.err);
+        fs::rename(&source, dir.join(format!("{kind}-moved"))).unwrap();
+        let before = fs::read(&project).unwrap();
+        let result = run(&[
+            "build",
+            p,
+            built.to_str().unwrap(),
+            "--target",
+            "tia",
+            "--dicts",
+            dicts,
+        ]);
+        assert_eq!(result.code, 0, "{}", result.err);
+        assert!(result.out.contains("4 written, 4 left out"));
+        let expected = read_tree(&direct).unwrap();
+        assert!(expected.contains_key("tia-left-out.txt"));
+        assert_eq!(expected, read_tree(&built).unwrap(), "{kind}");
+        assert_eq!(before, fs::read(&project).unwrap());
+    }
+}
+
+#[test]
+fn card_build_writes_block_with_empty_lad_network() {
+    let dir = common::scratch("card-build-empty-lad");
+    let card = build_fixture(&dir);
+    let cs = || doc_attr(0x937e, DOC_CS);
+    add_card_block(
+        &card,
+        "00000A13",
+        7,
+        "EmptyLadder",
+        Some(2),
+        &[
+            doc_attr(0x9311, DOC_IDENT),
+            doc_attr(0x9370, DOC_BI_FC),
+            doc_array_attr(0x9365, &[(1, DOC_NW_LAD_EMPTY)]),
+            cs(),
+        ],
+    );
+    let dicts = dict_dir(&dir);
+    let out = dir.join("out");
+    let result = run(&[
+        "card",
+        "build",
+        card.to_str().unwrap(),
+        out.to_str().unwrap(),
+        "--dicts",
+        dicts.to_str().unwrap(),
+    ]);
+    assert_eq!(result.code, 0, "{}{}", result.out, result.err);
+    assert!(
+        result
+            .out
+            .contains("blocks: 9 in card list, 5 written, 4 left out"),
+        "{}",
+        result.out
+    );
+    let text = fs::read_to_string(out.join("EmptyLadder.awl")).unwrap();
+    assert!(
+        text.contains("BEGIN\r\nNETWORK\r\nEND_FUNCTION")
+            || text.contains("BEGIN\nNETWORK\nEND_FUNCTION"),
+        "{text}"
+    );
+    let order = fs::read_to_string(out.join("tia-order.txt")).unwrap();
+    assert!(order.contains("EmptyLadder\tEmptyLadder.awl"), "{order}");
+    let left = fs::read_to_string(out.join("tia-left-out.txt")).unwrap();
+    assert!(!left.contains("EmptyLadder"), "{left}");
+}
+
+#[test]
+fn card_project_docs_add_replace_export_and_keep_build_unchanged() {
+    use sclbench_s7p::read_tree;
+    let dir = common::scratch("card-project-docs");
+    let card = build_fixture(&dir);
+    let dicts = dict_dir(&dir);
+    let project = dir.join("card.sclb");
+    let p = project.to_str().unwrap();
+    let d = dicts.to_str().unwrap();
+    let result = run(&["import", "--card", card.to_str().unwrap(), p]);
+    assert_eq!(result.code, 0, "{}{}", result.out, result.err);
+
+    // Capture the kept card bytes before any docs command.
+    let card_files_before = {
+        let store = sclbench_db::card::CardStore::open(&project)
+            .unwrap()
+            .unwrap();
+        let list = store.files().unwrap();
+        list.into_iter()
+            .map(|(path, size)| {
+                let bytes = store.file(&path, size).unwrap();
+                (path, bytes)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Build before adding docs.
+    let build_before = dir.join("build-before");
+    let res = run(&[
+        "build",
+        p,
+        build_before.to_str().unwrap(),
+        "--target",
+        "tia",
+        "--dicts",
+        d,
+    ]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+
+    // Empty docs list works.
+    let res = run(&["docs", p]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+    assert!(res.out.contains("no documents;"), "{}", res.out);
+
+    // Refused non-text file (PDF).
+    let pdf = dir.join("manual.pdf");
+    fs::write(&pdf, b"%PDF-1.4\n").unwrap();
+    let res = run(&["docs", p, "add", pdf.to_str().unwrap()]);
+    assert_eq!(res.code, 1, "{}{}", res.out, res.err);
+    assert!(res.out.contains("refused"), "{}", res.out);
+    assert!(res.out.contains("not a text file"), "{}", res.out);
+
+    // Add an invented text document and list it.
+    let doc_dir_a = dir.join("a");
+    let doc_dir_b = dir.join("b");
+    fs::create_dir_all(&doc_dir_a).unwrap();
+    fs::create_dir_all(&doc_dir_b).unwrap();
+    let notes_a = doc_dir_a.join("notes.txt");
+    let notes_b = doc_dir_b.join("notes.txt");
+    fs::write(&notes_a, "Line one\r\nPump A starts\r\n").unwrap();
+    fs::write(&notes_b, "Line one\nPump B stops\n").unwrap();
+
+    let res = run(&["docs", p, "add", notes_a.to_str().unwrap()]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+    assert!(res.out.contains("1 kept"), "{}", res.out);
+
+    let res = run(&["docs", p]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+    assert!(res.out.contains("notes.txt"), "{}", res.out);
+    assert!(res.out.contains("1 document"), "{}", res.out);
+
+    // Second add with same name and different bytes is refused without --replace.
+    let res = run(&["docs", p, "add", notes_b.to_str().unwrap()]);
+    assert_eq!(res.code, 1, "{}{}", res.out, res.err);
+    assert!(res.out.contains("refused"), "{}", res.out);
+    assert!(res.out.contains("--replace"), "{}", res.out);
+
+    // --replace replaces it.
+    let res = run(&["docs", p, "add", "--replace", notes_b.to_str().unwrap()]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+    assert!(res.out.contains("1 replaced"), "{}", res.out);
+
+    // JSON list reflects the single replaced document.
+    let res = run(&["docs", p, "--json"]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+    let parsed: serde_json::Value = serde_json::from_str(&res.out).unwrap();
+    assert_eq!(parsed["count"], 1);
+    assert_eq!(parsed["documents"][0]["name"], "notes.txt");
+
+    // Export writes docs/notes.txt (UTF-8 LF) and lists it in INDEX.md.
+    let exported = dir.join("export");
+    let res = run(&["export", p, exported.to_str().unwrap(), "--dicts", d]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+    let doc_text = fs::read_to_string(exported.join("docs/notes.txt")).unwrap();
+    assert_eq!(doc_text, "Line one\nPump B stops\n");
+    let index = fs::read_to_string(exported.join("INDEX.md")).unwrap();
+    assert!(index.contains("## Documents"), "{index}");
+    assert!(
+        index.contains("| `docs/notes.txt` | notes.txt | 2 |"),
+        "{index}"
+    );
+
+    // Build after docs add is byte for byte identical to build before.
+    let build_after = dir.join("build-after");
+    let res = run(&[
+        "build",
+        p,
+        build_after.to_str().unwrap(),
+        "--target",
+        "tia",
+        "--dicts",
+        d,
+    ]);
+    assert_eq!(res.code, 0, "{}{}", res.out, res.err);
+    assert_eq!(
+        read_tree(&build_before).unwrap(),
+        read_tree(&build_after).unwrap()
+    );
+
+    // Kept card bytes are unchanged.
+    let card_files_after = {
+        let store = sclbench_db::card::CardStore::open(&project)
+            .unwrap()
+            .unwrap();
+        let list = store.files().unwrap();
+        list.into_iter()
+            .map(|(path, size)| {
+                let bytes = store.file(&path, size).unwrap();
+                (path, bytes)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(card_files_before, card_files_after);
+
+    // Classic-only commands still refuse and name docs among supported ones.
+    let res = run(&["evidence", p]);
+    assert_eq!(res.code, 1);
+    assert!(
+        res.err.contains(
+            "S7-1500 card project: only status, export, docs and build --target tia are supported"
+        ),
+        "{}",
+        res.err
+    );
+}
+
+#[test]
+fn card_build_refuses_classic_options_before_writing() {
+    let (card, dir) = card_root();
+    let project = dir.join("card.sclb");
+    let p = project.to_str().unwrap();
+    let result = run(&["import", "--card", card.to_str().unwrap(), p]);
+    assert_eq!(result.code, 0, "{}", result.err);
+    let out = dir.join("refused");
+    for extra in [
+        &[][..],
+        &["--target", "step7"],
+        &["--target", "tia", "--folder", "1"],
+        &["--target", "tia", "--proposed"],
+        &["--target", "tia", "--stl-sources"],
+        &["--target", "tia", "--retry-stl-sources"],
+        &["--target", "tia", "--patch", "base"],
+        &["--target", "tia", "--allow-stale-callers"],
+    ] {
+        let mut args = vec!["build", p, out.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let result = run(&args);
+        assert_eq!(result.code, 1, "{args:?}: {}", result.err);
+        assert!(
+            result.err.contains(
+                "S7-1500 card project: use build PLANT.sclb OUT --target tia [--dicts DIR] only"
+            ),
+            "{}",
+            result.err
+        );
+        assert!(!out.exists());
+    }
 }

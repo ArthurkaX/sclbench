@@ -614,3 +614,93 @@ fn tia_omits_graphic_file_when_no_written_block_is_lad_or_fbd() {
     assert!(!tia.files.contains_key("p/tia-graphic.txt"));
     assert!(!tia.report.iter().any(|line| line.contains("tia-graphic")));
 }
+
+#[test]
+fn tia_block_names_rule_table() {
+    let declaration =
+        "VAR_INPUT\r\n  IN0 : INT;\r\nEND_VAR\r\nVAR_TEMP\r\n  TMP0 : INT;\r\nEND_VAR\r\n";
+    let mut blocks = vec![
+        source_block(BlockType::Ob, 1, 1, 0, Some("VAR_TEMP\r\nEND_VAR\r\n")),
+        source_block(BlockType::Fc, 10, 1, 0, Some(declaration)),
+        source_block(BlockType::Fb, 5, 1, 0, Some(declaration)),
+        source_block(BlockType::Fb, 205, 1, 0, Some(declaration)),
+    ];
+    let mut rows = vec![
+        table_row("Störung", "FC    10", "FC    10"),
+        table_row("Motor", "FB     5", "FB     5"),
+        table_row("Motor", "DB   221", "FB   205"),
+        table_row("fb205", "DB   222", "FB   205"),
+        table_row("Level", "DB   223", "FB   205"),
+        table_row("   ", "DB   224", "FB   205"),
+        table_row(&"x".repeat(126), "DB   225", "FB   205"),
+        table_row("Bad\"Name", "DB   226", "FB   205"),
+        table_row("Bad\tName", "DB   227", "FB   205"),
+        table_row("LEVEL", "MW    10", "INT"),
+        table_row("MyType", "UDT     1", "UDT     1"),
+    ];
+    for number in 221..=227 {
+        blocks.push(block(
+            BlockType::Db,
+            number,
+            1,
+            10,
+            vec![0x0a, 205, 0, 2, 0, 0, 0, 0x05, 0x01],
+            vec![0, 0],
+        ));
+    }
+    blocks.push(block(BlockType::Udt, 1, 1, 99, Vec::new(), Vec::new()));
+    rows.push(table_row("Other", "DB   228", "FB   205"));
+    let program =
+        ProgramView::of_blocks(blocks, Names::default()).with_symbols(SymbolTable::of_rows(rows));
+    let built = build_with(&program, &Edits::new(), true);
+    let tia =
+        crate::project::build::generated::tia_build("p", None, &program, &built, &BTreeMap::new())
+            .map_err(|e| e.message())
+            .unwrap();
+    let names = String::from_utf8(tia.files["p/tia-block-names.txt"].clone()).unwrap();
+    assert_eq!(names, "FC10\tStörung\n", "{names}");
+    assert!(!names.contains("UDT1"), "{names}");
+    assert!(!names.contains("MyType"), "{names}");
+    let notes = String::from_utf8(tia.files["p/tia-notes.txt"].clone()).unwrap();
+    for (block, reason) in [
+        ("DB221", "Motor is the name of another block"),
+        ("FB5", "Motor is the name of another block"),
+        ("DB222", "fb205 is a block number name of the build"),
+        ("DB223", "Level is a tag in tia-tags.txt"),
+        ("DB224", "empty name"),
+        ("DB225", "name is 126 characters (TIA limit 125)"),
+        ("DB226", "name has a control character or a quote"),
+        ("DB227", "name has a control character or a quote"),
+    ] {
+        assert!(
+            notes.contains(&format!("{block}\ttia-block-names: {reason}")),
+            "{block}: {notes}"
+        );
+    }
+    assert!(
+        tia.report
+            .iter()
+            .any(|line| line == "tia-block-names\tp\t1 named, 8 left out"),
+        "{:?}",
+        tia.report
+    );
+}
+
+#[test]
+fn tia_without_block_symbols_writes_no_block_names_file() {
+    let declaration =
+        "VAR_INPUT\r\n  IN0 : INT;\r\nEND_VAR\r\nVAR_TEMP\r\n  TMP0 : INT;\r\nEND_VAR\r\n";
+    let fc = source_block(BlockType::Fc, 10, 1, 0, Some(declaration));
+    let program = ProgramView::of_blocks(vec![fc], Names::default());
+    let built = build_with(&program, &Edits::new(), true);
+    let tia =
+        crate::project::build::generated::tia_build("p", None, &program, &built, &BTreeMap::new())
+            .map_err(|e| e.message())
+            .unwrap();
+    assert!(!tia.files.contains_key("p/tia-block-names.txt"));
+    assert!(
+        !tia.report
+            .iter()
+            .any(|line| line.contains("tia-block-names"))
+    );
+}

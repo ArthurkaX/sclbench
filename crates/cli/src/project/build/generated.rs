@@ -737,6 +737,7 @@ pub(super) fn tia_build(
     let db_names_note = super::declared::tia_names::rewrite(&mut texts)
         .map_err(|why| Failure::input(format!("TIA DB names: {why}")))?;
     push_note(&mut notes, "tia-db-names", db_names_note);
+    super::declared::tia_access::add(&mut texts);
     let inputs: Vec<Input> = texts
         .iter()
         .map(|(block, (file, _))| Input {
@@ -829,6 +830,11 @@ pub(super) fn tia_build(
     }
 
     let tag_table = tia_tags_table(plc, &program.sdf_rows());
+    let tag_names: BTreeSet<String> = tag_table
+        .tags
+        .iter()
+        .map(|tag| tag.name.to_ascii_uppercase())
+        .collect();
     if let Some(text) = tag_table.text() {
         files.insert(format!("{plc}/tia-tags.txt"), text.into_bytes());
     }
@@ -836,6 +842,18 @@ pub(super) fn tia_build(
         push_note(&mut notes, &name, reason);
     }
     if let Some(line) = tag_table.report {
+        report.push(line);
+    }
+
+    let block_names = tia_block_names(plc, program, &ordered_names, &tag_names);
+    if let Some(text) = block_names.text() {
+        // UTF-8 as tia-tags.txt: `tia create` reads both.
+        files.insert(format!("{plc}/tia-block-names.txt"), text.into_bytes());
+    }
+    for (name, reason) in block_names.notes {
+        push_note(&mut notes, &name, reason);
+    }
+    if let Some(line) = block_names.report {
         report.push(line);
     }
 
@@ -894,6 +912,112 @@ pub(super) fn tia_build(
         not_written,
         noted,
     })
+}
+
+/// The TIA block name limit: at most this many characters.
+const TIA_BLOCK_NAME_LIMIT: usize = 125;
+
+/// What one program's block symbols give for `tia-block-names.txt`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct TiaBlockNames {
+    entries: Vec<(String, String)>,
+    notes: Vec<(String, String)>,
+    report: Option<String>,
+    /// At least one block of the build has a symbol, so the file is written.
+    present: bool,
+}
+
+impl TiaBlockNames {
+    fn text(&self) -> Option<String> {
+        if !self.present {
+            return None;
+        }
+        let mut text = String::new();
+        for (block, name) in &self.entries {
+            text.push_str(&format!("{block}\t{name}\n"));
+        }
+        Some(text)
+    }
+}
+
+/// The symbol name of every written OB, FC, FB and DB that has one: the
+/// name `tia create` gives the block in TIA Portal. A name TIA would refuse
+/// or that would collide with another block or tag is left out with a note;
+/// the block keeps its number name then.
+fn tia_block_names(
+    plc: &str,
+    program: &ProgramView,
+    written: &[String],
+    tag_names: &BTreeSet<String>,
+) -> TiaBlockNames {
+    let mut out = TiaBlockNames::default();
+    let number_names: BTreeSet<String> = written
+        .iter()
+        .map(|name| name.to_ascii_uppercase())
+        .collect();
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    for block in written {
+        let kind = target_kind(block, program);
+        if !matches!(
+            kind,
+            Some(BlockType::Ob | BlockType::Fc | BlockType::Fb | BlockType::Db)
+        ) {
+            continue;
+        }
+        let Some(entry) = program.entry(block) else {
+            continue;
+        };
+        let Some(symbol) = program.block_symbol(entry) else {
+            continue;
+        };
+        out.present = true;
+        let name = symbol.trim();
+        let reason = if name.is_empty() {
+            Some("empty name".to_owned())
+        } else if name.chars().count() > TIA_BLOCK_NAME_LIMIT {
+            Some(format!(
+                "name is {} characters (TIA limit {TIA_BLOCK_NAME_LIMIT})",
+                name.chars().count()
+            ))
+        } else if name.chars().any(|c| c.is_control() || c == '"') {
+            Some("name has a control character or a quote".to_owned())
+        } else if number_names.contains(&name.to_ascii_uppercase()) {
+            Some(format!("{name} is a block number name of the build"))
+        } else if tag_names.contains(&name.to_ascii_uppercase()) {
+            Some(format!("{name} is a tag in tia-tags.txt"))
+        } else {
+            None
+        };
+        match reason {
+            Some(why) => out
+                .notes
+                .push((block.clone(), format!("tia-block-names: {why}"))),
+            None => candidates.push((block.clone(), name.to_owned())),
+        }
+    }
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, name) in &candidates {
+        *counts.entry(name.to_ascii_uppercase()).or_default() += 1;
+    }
+    let mut named = 0usize;
+    for (block, name) in candidates {
+        if counts[&name.to_ascii_uppercase()] > 1 {
+            out.notes.push((
+                block,
+                format!("tia-block-names: {name} is the name of another block"),
+            ));
+            continue;
+        }
+        out.entries.push((block, name));
+        named += 1;
+    }
+    if out.present {
+        let left_out = out.notes.len();
+        out.report = Some(format!(
+            "tia-block-names\t{plc}\t{named} named, {left_out} left out"
+        ));
+    }
+    out
 }
 
 fn target_kind(name: &str, program: &ProgramView) -> Option<BlockType> {

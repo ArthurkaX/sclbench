@@ -3,6 +3,7 @@
 //! without external requests.
 
 pub(crate) mod assets;
+pub mod card_diff;
 pub mod evidence;
 pub mod failsafe;
 pub mod highlight;

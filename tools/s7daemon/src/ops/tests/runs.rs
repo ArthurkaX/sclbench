@@ -142,6 +142,7 @@ fn a_run_reports_its_phases() {
 fn export_keeps_the_stamp_of_an_object_kept_on_disk() {
     let (_t, sync, project) = setup("keptstamp");
     let mut s7 = Fake::new(&[("FC1", "FUNCTION FC 1\nEND_FUNCTION\n")]);
+    s7.symbols.insert("FC1".into(), "Motor".into());
     s7.use_snapshot = true;
     let mut skip = Always(Resolution::Skip);
     export(&sync, &project, &mut s7, &mut skip, None).unwrap();

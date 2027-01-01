@@ -1,12 +1,83 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
+using System.Globalization;
 using System.Linq;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 
 namespace S7Tia
 {
+    /// <summary>Reflection access to TIA's object model by property name.</summary>
+    public static class TiaReflect
+    {
+        public static object GetProp(object obj, string name)
+        {
+            if (obj == null) return null;
+            var pi = obj.GetType().GetProperty(name);
+            return pi == null ? null : pi.GetValue(obj, null);
+        }
+
+        public static string GetStr(object obj, string name)
+        {
+            var v = GetProp(obj, name);
+            return v == null ? "" : Convert.ToString(v);
+        }
+
+        public static bool GetBool(object obj, string name)
+        {
+            var v = GetProp(obj, name);
+            return v is bool b && b;
+        }
+
+        public static int GetInt(object obj, string name)
+        {
+            var v = GetProp(obj, name);
+            return v == null ? 0 : Convert.ToInt32(v);
+        }
+
+        public static string GetIsoDate(object obj, string name)
+        {
+            var v = GetProp(obj, name);
+            if (v is DateTime dt) return dt.ToString("s");
+            return "";
+        }
+    }
+
+    /// <summary>
+    /// Matches a requested block name against the blocks of a program. A number
+    /// name (`FC10`, `DB20`) also finds a block renamed in TIA Portal through
+    /// its kind and number.
+    /// </summary>
+    public static class BlockLookup
+    {
+        public static List<BlockEntry> Match(IEnumerable<BlockEntry> all, string name)
+        {
+            var list = all.ToList();
+            var byName = list.Where(b => string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (byName.Count > 0) return byName;
+            string key = (name ?? "").Trim();
+            int split = 0;
+            while (split < key.Length && char.IsLetter(key[split])) split++;
+            if (split == 0 || split == key.Length) return byName;
+            int number;
+            if (!int.TryParse(key.Substring(split), out number)) return byName;
+            string prefix = key.Substring(0, split).ToUpperInvariant();
+            if (prefix == "DB")
+            {
+                return list.Where(b =>
+                    b.Number == number &&
+                    (string.Equals(b.Kind, "DB", StringComparison.OrdinalIgnoreCase) ||
+                     b.Kind != null && b.Kind.IndexOf("DB", StringComparison.OrdinalIgnoreCase) >= 0))
+                    .ToList();
+            }
+            return list.Where(b =>
+                b.Number == number &&
+                b.Kind != null && b.Kind.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+    }
+
     public static class ExportPaths
     {
         static readonly HashSet<string> ReservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -141,6 +212,26 @@ namespace S7Tia
     {
         public const int MaxPasses = 4;
         public const string ProjectClosedPrefix = "the project was closed in TIA Portal during the import";
+
+        public static bool IsXmlFile(string path) =>
+            string.Equals(Path.GetExtension(path), ".xml", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Name of the external source of a block. TIA Portal refuses a source name such as
+        /// "Valves[0..100].db" ("wrong format"); the block keeps its own name, which is in the text.
+        /// </summary>
+        public static string SourceName(string block, string path, ICollection<string> used)
+        {
+            var chars = (block ?? "").Select(c => char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == ' ' ? c : '_');
+            string stem = new string(chars.ToArray()).Trim();
+            if (stem.Length == 0) stem = "source";
+            string ext = Path.GetExtension(path);
+            string name = stem + ext;
+            for (int n = 2; used.Any(u => string.Equals(u, name, StringComparison.OrdinalIgnoreCase)); n++)
+                name = stem + "_" + n + ext;
+            used.Add(name);
+            return name;
+        }
 
         public static string ProjectClosedError(int done, int total) =>
             string.Format("{0} ({1} of {2} blocks done)", ProjectClosedPrefix, done, total);
@@ -406,6 +497,297 @@ namespace S7Tia
             if (!string.IsNullOrEmpty(own) && own != last) block = own;
             block = ShortBlock(block);
             return block.Length == 0 ? last : block + " " + last;
+        }
+    }
+
+    /// <summary>
+    /// Collects distinct culture names from SimaticML XML files (`&lt;Culture&gt;`)
+    /// using XmlReader with DTD processing prohibited. Malformed XML files are
+    /// skipped so the block import can report its own error.
+    /// </summary>
+    public static class ProjectCultures
+    {
+        public static List<string> CollectFromFiles(IEnumerable<CreateFileInput> files, Action<string> log = null)
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (files == null) return result;
+            foreach (var entry in files)
+            {
+                if (entry == null || string.IsNullOrEmpty(entry.Path) || !CreatePlan.IsXmlFile(entry.Path))
+                    continue;
+                CollectFromXmlFile(entry.Path, result, seen, log);
+            }
+            return result;
+        }
+
+        static void CollectFromXmlFile(string path, List<string> result, HashSet<string> seen, Action<string> log)
+        {
+            try
+            {
+                using (var textReader = new StreamReader(path))
+                using (var reader = new XmlTextReader(textReader)
+                {
+                    DtdProcessing = DtdProcessing.Prohibit,
+                    XmlResolver = null,
+                    WhitespaceHandling = WhitespaceHandling.None
+                })
+                {
+                    while (reader.Read())
+                    {
+                        if (reader.NodeType == XmlNodeType.Element &&
+                            string.Equals(reader.LocalName, "Culture", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string value = reader.ReadElementContentAsString().Trim();
+                            if (value.Length > 0 && seen.Add(value))
+                                result.Add(value);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is XmlException || ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
+            {
+                log?.Invoke("LANGUAGE   could not read cultures from " + Path.GetFileName(path) + ": " + CreatePlan.OneLine(ex.Message));
+            }
+        }
+
+        public static string CultureNameOf(object language)
+        {
+            if (language == null) return "";
+            object culture = TiaReflect.GetProp(language, "Culture");
+            if (culture is CultureInfo ci) return ci.Name;
+            if (culture != null)
+            {
+                string name = TiaReflect.GetStr(culture, "Name");
+                if (!string.IsNullOrEmpty(name)) return name;
+                return culture.ToString();
+            }
+            return "";
+        }
+    }
+
+    /// <summary>
+    /// Small conservative scan of a `.db` source file to tell whether it declares
+    /// its own top-level members (`STRUCT` or `VAR` section containing at least one
+    /// member declaration). Returns false when uncertain so instance DBs, UDT DBs,
+    /// and unusual formatting never trigger false failures.
+    /// </summary>
+    public static class DbSourceScan
+    {
+        public static bool IsDbFile(string path) =>
+            string.Equals(Path.GetExtension(path), ".db", StringComparison.OrdinalIgnoreCase);
+
+        public static bool HasOwnMembers(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !IsDbFile(path) || !File.Exists(path))
+                return false;
+            try
+            {
+                return HasOwnMembersText(File.ReadAllText(path));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool HasOwnMembersText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string cleaned = StripCommentsAndAttributes(text);
+            if (cleaned == null) return false;
+
+            int bodyStart = FindDbHeaderEnd(cleaned);
+            if (bodyStart < 0) return false;
+
+            return ScanDeclSection(cleaned, bodyStart);
+        }
+
+        static string StripCommentsAndAttributes(string text)
+        {
+            var sb = new StringBuilder(text.Length);
+            int i = 0;
+            while (i < text.Length)
+            {
+                char c = text[i];
+                if (c == '\'' || c == '"')
+                {
+                    char quote = c;
+                    sb.Append(c);
+                    i++;
+                    bool closed = false;
+                    while (i < text.Length)
+                    {
+                        char q = text[i];
+                        sb.Append(q);
+                        i++;
+                        if (q == quote) { closed = true; break; }
+                    }
+                    if (!closed) return null;
+                    continue;
+                }
+                if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
+                {
+                    while (i < text.Length && text[i] != '\n') i++;
+                    continue;
+                }
+                if (c == '(' && i + 1 < text.Length && text[i + 1] == '*')
+                {
+                    i += 2;
+                    bool closed = false;
+                    while (i + 1 < text.Length)
+                    {
+                        if (text[i] == '*' && text[i + 1] == ')') { i += 2; closed = true; break; }
+                        i++;
+                    }
+                    if (!closed) return null;
+                    sb.Append(' ');
+                    continue;
+                }
+                if (c == '{')
+                {
+                    i++;
+                    bool closed = false;
+                    while (i < text.Length)
+                    {
+                        if (text[i] == '}') { i++; closed = true; break; }
+                        i++;
+                    }
+                    if (!closed) return null;
+                    sb.Append(' ');
+                    continue;
+                }
+                sb.Append(c);
+                i++;
+            }
+            return sb.ToString();
+        }
+
+        static int FindDbHeaderEnd(string text)
+        {
+            string[] lines = text.Split('\n');
+            int offset = 0;
+            for (int li = 0; li < lines.Length; li++)
+            {
+                string line = lines[li].TrimEnd('\r');
+                string trimmed = line.Trim();
+                int nextOffset = offset + lines[li].Length + 1;
+                if (trimmed.Length == 0)
+                {
+                    offset = nextOffset;
+                    continue;
+                }
+                if (trimmed.StartsWith("DATA_BLOCK", StringComparison.OrdinalIgnoreCase) &&
+                    (trimmed.Length == 10 || char.IsWhiteSpace(trimmed[10])))
+                {
+                    return nextOffset;
+                }
+                offset = nextOffset;
+            }
+            return -1;
+        }
+
+        static bool ScanDeclSection(string text, int start)
+        {
+            if (start >= text.Length) return false;
+            string[] lines = text.Substring(start).Split('\n');
+            bool inSection = false;
+            bool isVar = false;
+            bool sawHeaderMeta = false;
+            int structDepth = 0;
+
+            foreach (string raw in lines)
+            {
+                string trimmed = raw.Trim();
+                if (trimmed.Length == 0) continue;
+
+                string first = FirstWord(trimmed);
+                if (!inSection)
+                {
+                    if (string.Equals(first, "BEGIN", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "END_DATA_BLOCK", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    if (string.Equals(first, "TITLE", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "AUTHOR", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "FAMILY", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "NAME", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "VERSION", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "NON_RETAIN", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "RETAIN", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "READ_ONLY", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "UNLINKED", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "KNOW_HOW_PROTECT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        sawHeaderMeta = true;
+                        continue;
+                    }
+                    if (string.Equals(first, "STRUCT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inSection = true;
+                        isVar = false;
+                        structDepth = 1;
+                        continue;
+                    }
+                    if (string.Equals(first, "VAR", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inSection = true;
+                        isVar = true;
+                        continue;
+                    }
+                    // Anything else before STRUCT/VAR is an instance DB or UDT DB type line.
+                    if (sawHeaderMeta || trimmed.Length > 0)
+                        return false;
+                }
+                else
+                {
+                    if (string.Equals(first, "END_STRUCT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!isVar)
+                        {
+                            structDepth--;
+                            if (structDepth == 0) inSection = false;
+                        }
+                        continue;
+                    }
+                    if (string.Equals(first, "END_VAR", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (isVar) inSection = false;
+                        continue;
+                    }
+                    if (string.Equals(first, "BEGIN", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(first, "END_DATA_BLOCK", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    if (HasColonOutsideQuotes(trimmed))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        static string FirstWord(string s)
+        {
+            int i = 0;
+            while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
+            return s.Substring(0, i);
+        }
+
+        static bool HasColonOutsideQuotes(string s)
+        {
+            bool inDouble = false;
+            bool inSingle = false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"' && !inSingle) inDouble = !inDouble;
+                else if (c == '\'' && !inDouble) inSingle = !inSingle;
+                else if (c == ':' && !inDouble && !inSingle)
+                {
+                    // Ignore ':=' assignment.
+                    if (i + 1 < s.Length && s[i + 1] == '=') { i++; continue; }
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }

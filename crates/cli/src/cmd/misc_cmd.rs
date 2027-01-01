@@ -5,11 +5,14 @@ use sclbench_cli::{
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
-/// Keep a STEP 7 project folder whole in a sclbench project (.sclb), created when missing
+/// Keep an S7-1500 card or STEP 7 project folder whole in a sclbench project (.sclb), created when missing
 pub struct Import {
     /// The STEP 7 project folder (the one holding the .s7p file), or the .s7p file
-    #[arg(long, value_name = "DIR")]
-    step7: PathBuf,
+    #[arg(long, value_name = "DIR", required_unless_present = "card")]
+    step7: Option<PathBuf>,
+    /// S7-1500 card folder or .img, into a new project
+    #[arg(long, conflicts_with_all=["step7","role","replace"])]
+    card: Option<PathBuf>,
     /// The sclbench project file, such as plant.sclb
     project: PathBuf,
     /// Role of the imported project: upload (default, the main plant project) or offline (paired offline project for reconciliation)
@@ -24,12 +27,16 @@ impl Import {
     pub fn run(self) -> Result<(), Failure> {
         let Self {
             step7,
+            card,
             project,
             role,
             replace,
         } = self;
+        if let Some(source) = card {
+            return card::project::import(&source, &project);
+        }
         import::run(
-            &step7,
+            &step7.ok_or_else(|| Failure::input("give --step7 or --card"))?,
             &project,
             match role {
                 ImportRole::Upload => import::Role::Upload,
@@ -66,6 +73,9 @@ impl Status {
             by_block,
             paths,
         } = self;
+        if let Some(store) = card::project::open(&project)? {
+            return card::project::status(store, json, paths);
+        }
         status::run(
             &project,
             status::Options {
@@ -294,6 +304,22 @@ enum CardCommand {
         #[arg(long)]
         dicts: Option<PathBuf>,
     },
+    /// Compare two S7-1500 cards (folder, .img, or card .sclb): blocks and tag tables
+    Diff {
+        /// First card (folder, .img, or card .sclb)
+        a: PathBuf,
+        /// Second card (folder, .img, or card .sclb)
+        b: PathBuf,
+        /// Print JSON instead of lines
+        #[arg(long)]
+        json: bool,
+        /// Print unified diff of one block's rendered text (e.g. FB10, DB5, or block name)
+        #[arg(long, value_name = "BLOCK")]
+        text: Option<String>,
+        /// Folder with the XML dictionaries (default: card-dicts in the cache folder, beside sysif.txt)
+        #[arg(long)]
+        dicts: Option<PathBuf>,
+    },
 }
 
 impl Card {
@@ -317,6 +343,46 @@ impl Card {
                 json,
                 dicts,
             } => sclbench_cli::io::card_tags::tags(&folder, out.as_deref(), json, dicts.as_deref()),
+            CardCommand::Diff {
+                a,
+                b,
+                json,
+                text,
+                dicts,
+            } => sclbench_cli::report::card_diff::run(
+                &a,
+                &b,
+                json,
+                text.as_deref(),
+                dicts.as_deref(),
+            ),
         }
     }
+}
+
+/// Source-file readers such as compare bypass Store entirely. Stop before
+/// they can mistake SQLite bytes for an empty source or write an output.
+pub fn refuse_card_projects(matches: &clap::ArgMatches) -> Result<(), Failure> {
+    for id in matches.ids() {
+        let Ok(Some(paths)) = matches.try_get_many::<PathBuf>(id.as_str()) else {
+            continue;
+        };
+        for path in paths {
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sclb"))
+                && matches!(sclbench_db::card::CardStore::open(path), Ok(Some(_)))
+            {
+                return Err(Failure::input(format!(
+                    "{}: {}",
+                    path.display(),
+                    sclbench_db::card::REFUSAL
+                )));
+            }
+        }
+    }
+    if let Some((_, sub)) = matches.subcommand() {
+        refuse_card_projects(sub)?
+    }
+    Ok(())
 }

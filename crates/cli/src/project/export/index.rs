@@ -29,7 +29,7 @@ pub(super) struct ProgramReport {
 }
 
 /// One document of the plant as the export places it.
-pub(super) struct Document {
+pub(crate) struct Document {
     /// Its file under `docs/`.
     pub file: String,
     /// The name it was kept under in the project.
@@ -226,7 +226,7 @@ fn panels_md(panels: &[Panel]) -> String {
 
 /// The documents of the plant: what each holds and how to search it. Empty
 /// without documents, so a folder of a project that has none is as it was.
-fn documents_md(documents: &[Document]) -> String {
+pub(crate) fn documents_md(documents: &[Document]) -> String {
     if documents.is_empty() {
         return String::new();
     }

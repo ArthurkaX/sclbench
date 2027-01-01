@@ -236,15 +236,84 @@ namespace S7Tia
                     }
                 }
             }
+            var renames = new List<BlockRename>();
+            if (req.TryGetValue("renames", out object rawRenames) && rawRenames is List<object> rarr)
+            {
+                foreach (var item in rarr)
+                {
+                    if (item is Dictionary<string, object> rd)
+                    {
+                        renames.Add(new BlockRename
+                        {
+                            Block = GetString(rd, "block"),
+                            Name = GetString(rd, "name")
+                        });
+                    }
+                }
+            }
+            var techObjects = new List<TechObjectInput>();
+            if (req.TryGetValue("tech_objects", out object rawTos) && rawTos is List<object> toarr)
+            {
+                foreach (var item in toarr)
+                {
+                    if (item is Dictionary<string, object> tod)
+                    {
+                        int? num = null;
+                        if (tod.TryGetValue("number", out object nv) && nv != null)
+                            num = Convert.ToInt32(nv);
+                        techObjects.Add(new TechObjectInput
+                        {
+                            Name = GetString(tod, "name"),
+                            Type = GetString(tod, "type"),
+                            Version = GetString(tod, "version"),
+                            Number = num
+                        });
+                    }
+                }
+            }
+            var obAttributes = new List<ObAttributeInput>();
+            if (req.TryGetValue("ob_attributes", out object rawObs) && rawObs is List<object> obarr)
+            {
+                foreach (var item in obarr)
+                {
+                    if (item is Dictionary<string, object> obd)
+                    {
+                        obAttributes.Add(new ObAttributeInput
+                        {
+                            Block = GetString(obd, "block"),
+                            CycleUs = GetOptionalLong(obd, "cycle_us"),
+                            PhaseUs = GetOptionalLong(obd, "phase_us"),
+                            Priority = (int?)GetOptionalLong(obd, "priority")
+                        });
+                    }
+                }
+            }
+            var techParams = new List<TechParamInput>();
+            if (req.TryGetValue("tech_params", out object rawTps) && rawTps is List<object> tparr)
+            {
+                foreach (var item in tparr)
+                {
+                    if (item is Dictionary<string, object> tpd)
+                    {
+                        techParams.Add(new TechParamInput
+                        {
+                            Object = GetString(tpd, "object"),
+                            Name = GetString(tpd, "name"),
+                            Type = GetString(tpd, "type"),
+                            Value = GetString(tpd, "value")
+                        });
+                    }
+                }
+            }
             Action<int, int, string> progress = (done, total, item) =>
             {
                 WriteProgress(id, "import", done, total, item);
             };
             CreateResult res;
-            if (tags.Count > 0 && _backend is ITagBackend tagBackend)
-                res = tagBackend.CreateProjectWithTags(dir, name, device, files, tags, progress);
+            if ((tags.Count > 0 || techObjects.Count > 0 || obAttributes.Count > 0 || techParams.Count > 0) && _backend is ITagBackend tagBackend)
+                res = tagBackend.CreateProjectWithTags(dir, name, device, files, tags, progress, renames, techObjects, obAttributes, techParams);
             else
-                res = _backend.CreateProject(dir, name, device, files, progress);
+                res = _backend.CreateProject(dir, name, device, files, progress, renames);
             var blocks = new List<object>();
             foreach (var b in res.Blocks)
             {
@@ -283,6 +352,66 @@ namespace S7Tia
                     { "error", f.Error ?? "" }
                 });
             }
+            var renameOutcomes = new List<object>();
+            foreach (var r in res.Renames)
+            {
+                var d = new Dictionary<string, object>
+                {
+                    { "block", r.Block ?? "" },
+                    { "name", r.Name ?? "" },
+                    { "ok", r.Ok }
+                };
+                if (!string.IsNullOrEmpty(r.Error)) d["error"] = r.Error;
+                renameOutcomes.Add(d);
+            }
+            var techOutcomes = new List<object>();
+            foreach (var t in res.TechObjects)
+            {
+                var d = new Dictionary<string, object>
+                {
+                    { "name", t.Name ?? "" },
+                    { "type", t.Type ?? "" },
+                    { "version", t.Version ?? "" },
+                    { "ok", t.Ok }
+                };
+                if (t.Number.HasValue) d["number"] = t.Number.Value;
+                if (!string.IsNullOrEmpty(t.Error)) d["error"] = t.Error;
+                if (!string.IsNullOrEmpty(t.NumberError)) d["number_error"] = t.NumberError;
+                techOutcomes.Add(d);
+            }
+            var techParamOutcomes = new List<object>();
+            foreach (var p in res.TechParams)
+            {
+                var d = new Dictionary<string, object>
+                {
+                    { "object", p.Object ?? "" },
+                    { "name", p.Name ?? "" },
+                    { "value", p.Value ?? "" },
+                    { "ok", p.Ok },
+                    { "skipped", p.Skipped }
+                };
+                if (!string.IsNullOrEmpty(p.Error)) d["error"] = p.Error;
+                techParamOutcomes.Add(d);
+            }
+            var obAttrOutcomes = new List<object>();
+            foreach (var a in res.ObAttributes)
+            {
+                var d = new Dictionary<string, object>
+                {
+                    { "block", a.Block ?? "" },
+                    { "attribute", a.Attribute ?? "" },
+                    { "value", a.Value },
+                    { "ok", a.Ok },
+                    { "skipped", a.Skipped }
+                };
+                if (!string.IsNullOrEmpty(a.Error)) d["error"] = a.Error;
+                obAttrOutcomes.Add(d);
+            }
+            var languages = new List<object>();
+            foreach (var l in res.Languages)
+            {
+                if (!string.IsNullOrEmpty(l)) languages.Add(l);
+            }
             var outObj = new Dictionary<string, object>
             {
                 { "project_path", res.ProjectPath ?? "" },
@@ -294,7 +423,12 @@ namespace S7Tia
                 { "tags", res.Tags },
                 { "tags_failed", res.TagsFailed },
                 { "tag_failures", tagFailures },
-                { "tag_comment_failures", tagCommentFailures }
+                { "tag_comment_failures", tagCommentFailures },
+                { "renames", renameOutcomes },
+                { "tech_objects", techOutcomes },
+                { "tech_params", techParamOutcomes },
+                { "ob_attributes", obAttrOutcomes },
+                { "languages", languages }
             };
             if (!string.IsNullOrEmpty(res.Error)) outObj["error"] = res.Error;
             return outObj;
@@ -342,6 +476,13 @@ namespace S7Tia
         {
             if (!d.TryGetValue(key, out object v) || v == null)
                 throw new ArgumentException("missing field: " + key);
+            return Convert.ToInt64(v);
+        }
+
+        static long? GetOptionalLong(Dictionary<string, object> d, string key)
+        {
+            if (!d.TryGetValue(key, out object v) || v == null)
+                return null;
             return Convert.ToInt64(v);
         }
 

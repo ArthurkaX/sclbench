@@ -79,6 +79,7 @@ const SECTION_KINDS: &[&str] = &[
     "InOutSection",
     "StaticSection",
     "TempSection",
+    "ConstantSection",
     "ReturnSection",
 ];
 

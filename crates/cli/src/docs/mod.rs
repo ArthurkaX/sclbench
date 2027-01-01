@@ -11,7 +11,7 @@
 pub use crate::text::{Text, is_binary, read};
 
 use crate::exit::Failure;
-use sclbench_db::Store;
+use sclbench_db::{Document, Store, card::CardStore};
 use std::path::{Path, PathBuf};
 
 /// The extensions refused as not text, with the way to get text from each.
@@ -151,7 +151,7 @@ struct Line {
     lines: usize,
 }
 
-fn keep(store: &mut Store, file: &Path, replace: bool) -> Line {
+fn keep(store: &mut DocStore, file: &Path, replace: bool) -> Line {
     let shown = file.display().to_string();
     let name = file_name(file);
     let refused = |detail: String| Line {
@@ -250,9 +250,43 @@ fn bytes(count: usize) -> String {
     }
 }
 
-fn store(path: &Path) -> Result<Store, Failure> {
+enum DocStore {
+    Classic(Store),
+    Card(CardStore),
+}
+
+impl DocStore {
+    fn documents(&self) -> Result<Vec<Document>, sclbench_db::Error> {
+        match self {
+            Self::Classic(store) => store.documents(),
+            Self::Card(store) => store.documents(),
+        }
+    }
+
+    fn add_document(
+        &mut self,
+        name: &str,
+        from: &Path,
+        bytes: &[u8],
+        replace: bool,
+    ) -> Result<(i64, bool), sclbench_db::Error> {
+        match self {
+            Self::Classic(store) => store.add_document(name, from, bytes, replace),
+            Self::Card(store) => store.add_document(name, from, bytes, replace),
+        }
+    }
+}
+
+fn store(path: &Path) -> Result<DocStore, Failure> {
+    if let Some(card) =
+        CardStore::open_read_write(path).map_err(|e| Failure::input(e.to_string()))?
+    {
+        return Ok(DocStore::Card(card));
+    }
     match crate::project::is_store(path) {
-        true => Store::open(path).map_err(|e| Failure::input(e.to_string())),
+        true => Store::open(path)
+            .map(DocStore::Classic)
+            .map_err(|e| Failure::input(e.to_string())),
         false => Err(Failure::input(format!(
             "{}: docs takes a .sclb (`sclbench import` makes one)",
             path.display()

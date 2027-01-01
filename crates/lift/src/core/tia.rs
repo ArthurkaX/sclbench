@@ -181,6 +181,12 @@ fn system_function(block: &str) -> Option<&'static SystemFunction> {
     }
 }
 
+/// The TIA Portal name of a system function the build writes by its number
+/// name (`SFC20` -> `BLKMOV`), from the table the TIA text builder uses.
+pub fn tia_system_call_name(block: &str) -> Option<&'static str> {
+    system_function(block).map(|f| f.name)
+}
+
 impl SystemFunction {
     fn param(&self, classic: &str) -> Option<(&'static str, bool)> {
         self.params

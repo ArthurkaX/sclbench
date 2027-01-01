@@ -11,7 +11,7 @@ pub const USAGE: &str = "usage: s7daemon-cli tia list [--json]
        s7daemon-cli tia blocks [--pid N] [--program ID] [--json]
        s7daemon-cli tia export --into NEW_DIR [--pid N] [--program ID] [--json] [NAME...]
        s7daemon-cli tia sync [--pid N] [--program ID] [--json]
-       s7daemon-cli tia create --build DIR --into NEW_DIR [--device ORDER/VERSION] [--name N] [--pid P] [--json]";
+       s7daemon-cli tia create --build DIR --into NEW_DIR [--device ORDER/VERSION] [--name N] [--pid P] [--keep-numbers] [--json]";
 
 pub enum CliErr {
     Usage(String),
@@ -41,6 +41,7 @@ pub struct ParsedArgs {
     pub device: Option<String>,
     pub name: Option<String>,
     pub as_json: bool,
+    pub keep_numbers: bool,
     pub names: Vec<String>,
 }
 
@@ -53,6 +54,7 @@ pub fn parse_sub_args(args: &[String]) -> Result<ParsedArgs, String> {
     let mut device: Option<String> = None;
     let mut name: Option<String> = None;
     let mut as_json = false;
+    let mut keep_numbers = false;
     let mut names: Vec<String> = Vec::new();
 
     let mut i = 1;
@@ -84,6 +86,7 @@ pub fn parse_sub_args(args: &[String]) -> Result<ParsedArgs, String> {
                 name = Some(args.get(i).ok_or("--name needs a value")?.clone());
             }
             "--json" => as_json = true,
+            "--keep-numbers" => keep_numbers = true,
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown option {flag}\n{USAGE}"));
             }
@@ -102,6 +105,7 @@ pub fn parse_sub_args(args: &[String]) -> Result<ParsedArgs, String> {
             device,
             name,
             as_json,
+            keep_numbers,
             names,
         }),
         "export" => {
@@ -117,6 +121,7 @@ pub fn parse_sub_args(args: &[String]) -> Result<ParsedArgs, String> {
                 device,
                 name,
                 as_json,
+                keep_numbers,
                 names,
             })
         }
@@ -136,6 +141,7 @@ pub fn parse_sub_args(args: &[String]) -> Result<ParsedArgs, String> {
                 device,
                 name,
                 as_json,
+                keep_numbers,
                 names,
             })
         }
@@ -159,7 +165,16 @@ fn run(args: &[String]) -> Result<i32, CliErr> {
             let into = a.into.unwrap_or_default();
             let device = a.device.as_deref();
             let name = a.name.unwrap_or_else(|| "Project".to_string());
-            cmd_create(a.pid, &build, &into, device, &name, a.as_json).map_err(CliErr::Run)
+            cmd_create(
+                a.pid,
+                &build,
+                &into,
+                device,
+                &name,
+                a.keep_numbers,
+                a.as_json,
+            )
+            .map_err(CliErr::Run)
         }
         _ => Err(CliErr::Usage(USAGE.to_string())),
     }
@@ -352,9 +367,13 @@ fn cmd_create(
     into: &str,
     device: Option<&str>,
     name: &str,
+    keep_numbers: bool,
     as_json: bool,
 ) -> Result<i32, String> {
-    let plan = create::inspect_build(Path::new(build_dir))?;
+    let mut plan = create::inspect_build(Path::new(build_dir))?;
+    if keep_numbers {
+        plan.renames.clear();
+    }
     let device = match device {
         Some(d) if !d.trim().is_empty() => d.trim().to_string(),
         _ => plan.device.clone().ok_or_else(|| {
@@ -422,6 +441,18 @@ fn cmd_create(
         for f in &res.tag_comment_failures {
             println!("TAG COMMENT FAILED {}: {}", f.name, f.error);
         }
+        for line in &res.languages {
+            println!("{line}");
+        }
+        let mut tech_lines = String::new();
+        crate::step7::tia::tech_objects::write_log_lines(&mut tech_lines, &res.tech_objects);
+        print!("{tech_lines}");
+        let mut param_lines = String::new();
+        crate::step7::tia::tech_params::write_log_lines(&mut param_lines, &res.tech_params);
+        print!("{param_lines}");
+        let mut ob_lines = String::new();
+        crate::step7::tia::ob_attributes::write_log_lines(&mut ob_lines, &res.ob_attributes);
+        print!("{ob_lines}");
         for m in &res.messages {
             if m.path.is_empty() {
                 println!("COMPILE    : {}", m.description);
@@ -430,7 +461,13 @@ fn cmd_create(
             }
         }
         println!("{}", create::summary_line(&res, log_path.as_deref()));
-        if let Some(text) = create::graphic_text(&plan.graphic) {
+        if let Some(line) = create::rename_counts_line(&res) {
+            println!("{line}");
+        }
+        for line in create::rename_refusal_lines(&res) {
+            println!("{line}");
+        }
+        if let Some(text) = create::graphic_text(&plan.graphic, &device, &res.renames) {
             println!("{text}");
         }
     }

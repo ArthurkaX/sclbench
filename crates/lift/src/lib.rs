@@ -65,7 +65,7 @@ pub use error::{Reason, Unsupported};
 pub use invokes::{Placed, Use};
 pub use machine::{Bits, Callees, DataMember, Program, Shift};
 pub use model::{BlockModel, Report as ModelReport, Verdict as ModelVerdict};
-pub use tia::tia_address_for_symbol;
+pub use tia::{tia_address_for_symbol, tia_system_call_name};
 
 use frame::BlockType;
 use sclbench_mc7::{DecodedCode, Interface, Operand};

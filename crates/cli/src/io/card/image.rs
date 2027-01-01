@@ -131,16 +131,27 @@ pub struct ImageFile {
     pub size: u32,
 }
 
-/// A card image opened from disk.
+trait ImageReader: Read + Seek {}
+impl<T: Read + Seek> ImageReader for T {}
+
+/// A disk image or the same sectors kept in SQLite.
 pub struct CardImage {
-    inner: FatImage<File>,
+    inner: FatImage<Box<dyn ImageReader>>,
 }
 
 impl CardImage {
     pub fn open(path: &Path) -> Result<Self, ImageError> {
         let file = File::open(path).map_err(ImageError::Io)?;
         let image_len = file.metadata().map_err(ImageError::Io)?.len();
-        let inner = FatImage::new(file, image_len)?;
+        Self::from_reader(file, image_len)
+    }
+
+    pub(super) fn from_reader(
+        reader: impl Read + Seek + 'static,
+        image_len: u64,
+    ) -> Result<Self, ImageError> {
+        let reader: Box<dyn ImageReader> = Box::new(reader);
+        let inner = FatImage::new(reader, image_len)?;
         Ok(Self { inner })
     }
 

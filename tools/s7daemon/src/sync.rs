@@ -611,7 +611,10 @@ impl SyncDir {
                 let Ok(entries) = std::fs::read_dir(dir.path()) else {
                     continue;
                 };
-                for e in entries.flatten().filter(|e| e.path().is_file()) {
+                // by name: which of two files of one block counts must not depend on the disk
+                let mut entries: Vec<_> = entries.flatten().collect();
+                entries.sort_by_key(|e| e.file_name());
+                for e in entries.into_iter().filter(|e| e.path().is_file()) {
                     let name = e.file_name().to_string_lossy().into_owned();
                     let rel = format!("{VIEW}/{plc_name}/{dir_name}/{name}");
                     let Some(k) = key_of_path(&rel) else {

@@ -1929,6 +1929,60 @@ importer cannot hold (such as `LREAL`) are omitted from the CSV only and counted
 `ByteNumber`/`BitNumber` default to `0`; malformed rows stay visible as `??...??`, and comments without `RefID`, orphan
 comments, duplicate LIDs, and duplicate names are counted.
 
+### Card projects in a .sclb
+
+```sh
+sclbench import --card FOLDER_OR_IMAGE PLANT.sclb
+sclbench status PLANT.sclb [--json] [--paths]
+sclbench export PLANT.sclb [DIR] [--dicts DIR]
+sclbench build PLANT.sclb OUT --target tia [--dicts DIR]
+```
+
+A new project holds one immutable original. For a folder this is every regular file by
+relative UTF-8 path, including files outside OMSSTORE. Links and special files are
+refused. For an image it is every byte, including sectors outside the file system.
+Treat the project as sensitive as the card. Import validates the stored inventory
+before publishing the file and refuses an empty inventory or an existing destination.
+
+**Storage decision.** Keep the schema 11 base tables and a distinct `meta.format`
+(`sclbench S7-1500 card`). Only this variant has `card_chunk(path, part, bytes)`,
+with zero-based 1 MiB pieces of the sole `card-folder` or `card-image` original.
+A whole image may exceed SQLite's blob limit. The FAT reader seeks directly into
+the pieces. Folder reads use the kept OMS prefix. Older Classic binaries reject the
+header. Classic projects need no migration. The separate header matters because
+some commands write evidence without ever looking for a STEP 7 program.
+
+**Block decision.** A block is a view of a metadata/body pair joined by object ID.
+Its local identity is original, class and four-byte ID. Keep number, language, name,
+comments and network coverage as attributes. Recompute text with the installed
+reader and external dictionaries. Never invent MC7 or persist generated source as
+an original. Status shows inventory without dictionaries. Export writes the existing
+card text layout plus `INDEX.md` into a fresh or empty folder. Protected content stays
+opaque. Unknowns, unrendered networks and failed documents limit what can be claimed.
+
+**TIA build.** The stored folder or image feeds the same writer as `card build`.
+With the same dictionaries, the files match byte for byte, including source order,
+interface files, notes, tags, device selection and reasons for leaving blocks out.
+The original path is only provenance. A card build requires an explicit output
+folder and `--target tia`. The only additional option is `--dicts DIR`.
+
+**Command boundary.** Other project commands currently refuse with
+`S7-1500 card project: only status, export, docs and build --target tia are supported`. Refresh needs a
+future export ownership check. Keep Classic lift, MC7 verification, patch, merge,
+keep-original and STEP 7 builds unavailable even after more card commands arrive.
+Their eventual diagnostic should say `requires a STEP 7 Classic project`.
+
+**Planned layers.** Share docs and IO originals, compare PLC tags with IO by
+address and type and show disagreements in evidence and HTML reports. Preserve
+existing names and comments as evidence. Use proposals for missing names,
+descriptions and explicit aliases, anchored to object and member IDs with their
+original spelling and type checked before application. A rename must account for
+references. Keep edits as revisions against a fingerprint of their source and
+interface.
+Compare two cards by class and number with name and interface evidence, reporting
+ambiguous matches and opaque content separately. IDs are local to a card. Equal
+renderings alone cannot prove equal programs.
+
 ## Not built
 
 Everything below was designed and has no code. It is kept as it was planned; the

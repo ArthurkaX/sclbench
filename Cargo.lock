@@ -5655,7 +5655,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s7com"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5664,7 +5664,7 @@ dependencies = [
 
 [[package]]
 name = "s7daemon"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "s7com",
@@ -5681,7 +5681,7 @@ dependencies = [
 
 [[package]]
 name = "s7daemon-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-channel",
  "chrono",
@@ -5739,7 +5739,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-awl"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "encoding_rs",
  "sclbench-decl",
@@ -5749,7 +5749,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "clap",
@@ -5772,6 +5772,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "similar",
+ "tempfile",
  "ureq",
  "windows-sys 0.61.2",
  "zip",
@@ -5779,7 +5780,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-db"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "rusqlite",
  "sha2 0.10.9",
@@ -5787,11 +5788,11 @@ dependencies = [
 
 [[package]]
 name = "sclbench-decl"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "sclbench-gui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-channel",
  "chrono",
@@ -5806,18 +5807,18 @@ dependencies = [
 
 [[package]]
 name = "sclbench-hmi"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "sclbench-lift"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "sclbench-mc7",
 ]
 
 [[package]]
 name = "sclbench-link"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5826,7 +5827,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-mc7"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "encoding_rs",
  "sclbench-awl",
@@ -5835,7 +5836,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-s7card"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "roxmltree 0.21.2",
@@ -5843,7 +5844,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-s7p"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5851,7 +5852,7 @@ dependencies = [
 
 [[package]]
 name = "sclbench-stamps"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "encoding_rs",
  "sclbench-mc7",

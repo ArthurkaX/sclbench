@@ -11,5 +11,6 @@
     <Compile Include="../s7tia/Helpers.cs" Link="Helpers.cs" />
     <Compile Include="../s7tia/Server.cs" Link="Server.cs" />
     <Compile Include="../s7tia/TagCommentWriter.cs" Link="TagCommentWriter.cs" />
+    <Compile Include="../s7tia/ProjectWriter.cs" Link="ProjectWriter.cs" />
   </ItemGroup>
 </Project>

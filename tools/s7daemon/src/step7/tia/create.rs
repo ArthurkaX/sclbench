@@ -3,8 +3,14 @@
 //! summary and `tia-create.log`. Shared by `s7daemon-cli tia create` and the TIA menu button.
 
 use crate::step7::tia::client::TiaClient;
-use crate::step7::tia::protocol::{CreateFileInput, CreateResult, Progress, TagInput, TiaError};
+use crate::step7::tia::ob_attributes;
+use crate::step7::tia::protocol::{
+    BlockRename, CreateFileInput, CreateResult, ObAttributeInput, Progress, RenameOutcome,
+    TagInput, TechObjectInput, TechParamInput, TiaError,
+};
 use crate::step7::tia::select::pick_free_process;
+use crate::step7::tia::tech_objects;
+use crate::step7::tia::tech_params;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -13,6 +19,7 @@ pub const ORDER_FILE: &str = "tia-order.txt";
 pub const DEVICE_FILE: &str = "tia-device.txt";
 pub const TAGS_FILE: &str = "tia-tags.txt";
 pub const GRAPHIC_FILE: &str = "tia-graphic.txt";
+pub const NAMES_FILE: &str = "tia-block-names.txt";
 pub const LOG_FILE: &str = "tia-create.log";
 /// How `tia-order.txt` names a row holding only the declarations of an FB.
 const DECLARATIONS_ONLY: &str = " (interface)";
@@ -39,6 +46,10 @@ pub struct BuildPlan {
     pub device: Option<String>,
     pub device_file: PathBuf,
     pub graphic: Vec<GraphicBlock>,
+    pub renames: Vec<BlockRename>,
+    pub tech_objects: Vec<TechObjectInput>,
+    pub tech_params: Vec<TechParamInput>,
+    pub ob_attributes: Vec<ObAttributeInput>,
 }
 
 /// Accepts either a build folder or the `tia-order.txt` file inside it.
@@ -60,6 +71,10 @@ pub fn inspect_build(path: &Path) -> Result<BuildPlan, String> {
     let files = load_order(&dir)?;
     let tags = load_tags(&dir)?;
     let graphic = load_graphic(&dir)?;
+    let renames = load_renames(&dir)?;
+    let tech_objects = tech_objects::load_tech_objects(&dir)?;
+    let tech_params = tech_params::load_tech_params(&dir, &tech_objects)?;
+    let ob_attributes = ob_attributes::load_ob_attributes(&dir, &files)?;
     let device = load_device(&dir);
     let device_file = dir.join(DEVICE_FILE);
     Ok(BuildPlan {
@@ -69,6 +84,10 @@ pub fn inspect_build(path: &Path) -> Result<BuildPlan, String> {
         device,
         device_file,
         graphic,
+        renames,
+        tech_objects,
+        tech_params,
+        ob_attributes,
     })
 }
 
@@ -225,6 +244,41 @@ pub fn load_tags(build_dir: &Path) -> Result<Vec<TagInput>, String> {
     Ok(tags)
 }
 
+/// Reads `build_dir/tia-block-names.txt` if present: one `BLOCK<TAB>NAME`
+/// line per block that gets a symbol name in TIA Portal after the import.
+/// A missing file means the blocks keep their number names.
+pub fn load_renames(build_dir: &Path) -> Result<Vec<BlockRename>, String> {
+    let path = build_dir.join(NAMES_FILE);
+    let content = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    let mut renames = Vec::new();
+    for (lineno, raw) in content.lines().enumerate() {
+        let line = raw.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((block, name)) = line.split_once('\t') else {
+            return Err(format!(
+                "{NAMES_FILE}:{}: expected BLOCK<TAB>NAME, got {line:?}",
+                lineno + 1
+            ));
+        };
+        let block = block.trim();
+        let name = name.trim();
+        if block.is_empty() || name.is_empty() {
+            return Err(format!("{NAMES_FILE}:{}: empty block or name", lineno + 1));
+        }
+        renames.push(BlockRename {
+            block: block.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+    Ok(renames)
+}
+
 /// Reads `build_dir/tia-graphic.txt` if present: one `BLOCK<TAB>LAD|FBD`
 /// line per written OB, FC or FB the original held as LAD or FBD. A missing
 /// file means no block needs switching.
@@ -271,16 +325,28 @@ pub fn load_graphic(build_dir: &Path) -> Result<Vec<GraphicBlock>, String> {
 
 /// A short text for the end of `tia create`: which blocks
 /// were LAD/FBD in STEP 7, the menu path to switch them, and the comment loss.
-/// `None` when there is nothing to switch.
-pub fn graphic_text(blocks: &[GraphicBlock]) -> Option<String> {
+/// `None` when there is nothing to switch. TIA switches STL blocks on S7-300/400 only: on
+/// S7-1200/1500 (V18) the menu is there with every language greyed out.
+pub fn graphic_text(
+    blocks: &[GraphicBlock],
+    device: &str,
+    renames: &[RenameOutcome],
+) -> Option<String> {
     if blocks.is_empty() {
         return None;
     }
-    let names = |language: GraphicLanguage| -> Vec<&str> {
+    let shown = |block: &GraphicBlock| -> String {
+        renames
+            .iter()
+            .find(|r| r.ok && r.block.eq_ignore_ascii_case(&block.name))
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| block.name.clone())
+    };
+    let names = |language: GraphicLanguage| -> Vec<String> {
         blocks
             .iter()
             .filter(|block| block.language == language)
-            .map(|block| block.name.as_str())
+            .map(shown)
             .collect()
     };
     let lad = names(GraphicLanguage::Lad);
@@ -292,6 +358,13 @@ pub fn graphic_text(blocks: &[GraphicBlock]) -> Option<String> {
     if !fbd.is_empty() {
         by_language.push(format!("{} FBD ({})", fbd.len(), fbd.join(", ")));
     }
+    if !switches_language(device) {
+        return Some(format!(
+            "{} LAD/FBD blocks: {}. TIA Portal does not switch STL blocks to LAD or FBD on this CPU. To get them drawn, make the project with an S7-300/400 CPU, switch them there (right click, Switch programming language), compile, then right click the PLC, Migrate to S7-1500.",
+            blocks.len(),
+            by_language.join(", ")
+        ));
+    }
     Some(format!(
         "{} LAD/FBD blocks: {}. In TIA Portal's project tree select the blocks, right click, Switch programming language > LAD or FBD; row comments are not kept.",
         blocks.len(),
@@ -299,11 +372,23 @@ pub fn graphic_text(blocks: &[GraphicBlock]) -> Option<String> {
     ))
 }
 
+/// S7-300 and S7-400 order numbers: `6ES7 3..` and `6ES7 4..`.
+fn switches_language(device: &str) -> bool {
+    let number: String = device.chars().filter(|c| !c.is_whitespace()).collect();
+    number.starts_with("6ES73") || number.starts_with("6ES74")
+}
+
 /// Adds the menu path to a tray result line when the build has such blocks. The
 /// blocks are not listed: a notification cuts a long line.
-pub fn result_with_graphic(line: String, blocks: &[GraphicBlock]) -> String {
+pub fn result_with_graphic(line: String, blocks: &[GraphicBlock], device: &str) -> String {
     if blocks.is_empty() {
         return line;
+    }
+    if !switches_language(device) {
+        return format!(
+            "{line} · {} LAD/FBD blocks ({GRAPHIC_FILE}) stay STL on this CPU",
+            blocks.len()
+        );
     }
     format!(
         "{line} · {} LAD/FBD blocks ({GRAPHIC_FILE}): select them in TIA, Switch programming language",
@@ -365,6 +450,39 @@ fn needs_create_log(res: &CreateResult) -> bool {
         || res.errors > 0
         || res.tags_failed > 0
         || !res.tag_comment_failures.is_empty()
+        || res.renames.iter().any(|r| !r.ok)
+        || !res.tech_objects.is_empty()
+        || !res.tech_params.is_empty()
+        || !res.ob_attributes.is_empty()
+        || !res.languages.is_empty()
+}
+
+/// "N blocks renamed, M kept their number", when the build asked for names.
+pub fn rename_counts_line(res: &CreateResult) -> Option<String> {
+    if res.renames.is_empty() {
+        return None;
+    }
+    let renamed = res.renames.iter().filter(|r| r.ok).count();
+    let kept = res.renames.len() - renamed;
+    Some(format!(
+        "{renamed} blocks renamed, {kept} kept their number"
+    ))
+}
+
+/// One line per refused name; the block keeps its number name.
+pub fn rename_refusal_lines(res: &CreateResult) -> Vec<String> {
+    res.renames
+        .iter()
+        .filter(|r| !r.ok)
+        .map(|r| {
+            format!(
+                "NAME REFUSED {} -> {}: {} (block keeps its number name)",
+                r.block,
+                r.name,
+                r.error.as_deref().unwrap_or("refused")
+            )
+        })
+        .collect()
 }
 
 /// Shared summary line for the TIA create result.
@@ -385,23 +503,30 @@ pub fn summary_line(res: &CreateResult, log_path: Option<&Path>) -> String {
     } else {
         String::new()
     };
+    let renames = rename_counts_line(res)
+        .map(|line| format!(", {line}"))
+        .unwrap_or_default();
+    let tech = tech_objects::summary_part(&res.tech_objects);
     if res.error.is_none() && failed == 0 && res.errors == 0 {
-        return format!("{total} blocks, 0 errors, {} warnings{tags}", res.warnings);
+        return format!(
+            "{total} blocks, 0 errors, {} warnings{tags}{tech}{renames}",
+            res.warnings
+        );
     }
     let details = match log_path {
         Some(p) => format!(": details in {}", p.display()),
         None => String::new(),
     };
     if failed > 0 {
-        format!("{ok} of {total} blocks, {failed} failed{tags}{details}")
+        format!("{ok} of {total} blocks, {failed} failed{tags}{tech}{renames}{details}")
     } else if res.errors > 0 {
         format!(
-            "{ok} blocks, {} errors, {} warnings{tags}{details}",
+            "{ok} blocks, {} errors, {} warnings{tags}{tech}{renames}{details}",
             res.errors, res.warnings
         )
     } else {
         format!(
-            "{ok} of {total} blocks: {}{tags}{details}",
+            "{ok} of {total} blocks: {}{tags}{tech}{renames}{details}",
             res.error.as_deref().unwrap_or("failed")
         )
     }
@@ -460,6 +585,26 @@ pub fn write_create_log(into: &Path, res: &CreateResult) -> Result<PathBuf, Stri
     for f in &res.tag_comment_failures {
         let _ = writeln!(text, "TAG COMMENT FAILED {}: {}", f.name, f.error);
     }
+    for line in &res.languages {
+        let _ = writeln!(text, "{line}");
+    }
+    tech_objects::write_log_lines(&mut text, &res.tech_objects);
+    tech_params::write_log_lines(&mut text, &res.tech_params);
+    ob_attributes::write_log_lines(&mut text, &res.ob_attributes);
+    if let Some(line) = rename_counts_line(res) {
+        let _ = writeln!(text, "names: {line}");
+    }
+    for r in &res.renames {
+        if !r.ok {
+            let _ = writeln!(
+                text,
+                "NAME REFUSED {} -> {}: {}",
+                r.block,
+                r.name,
+                r.error.as_deref().unwrap_or("refused")
+            );
+        }
+    }
     for m in &res.messages {
         if m.path.is_empty() {
             let _ = writeln!(text, "COMPILE : {}", m.description);
@@ -496,12 +641,16 @@ pub fn run_create(
     on_announce(chosen);
     let mut client = TiaClient::spawn_beside_exe()?;
     client.attach(chosen)?;
-    let res = client.create_with_tags(
+    let res = client.create_with_tech_params(
         &into_str,
         name,
         device,
         &plan.files,
         &plan.tags,
+        &plan.renames,
+        &plan.tech_objects,
+        &plan.ob_attributes,
+        &plan.tech_params,
         on_progress,
     )?;
     client.quit();
@@ -818,6 +967,8 @@ mod tests {
 
     #[test]
     fn graphic_text_names_blocks_by_language_and_menu_path() {
+        const S7_300: &str = "6ES7 315-2EH14-0AB0/V3.2";
+        const S7_1500: &str = "6ES7 511-1AK02-0AB0/V2.9";
         let blocks = vec![
             GraphicBlock {
                 name: "FC1".into(),
@@ -832,7 +983,7 @@ mod tests {
                 language: GraphicLanguage::Fbd,
             },
         ];
-        let text = graphic_text(&blocks).unwrap();
+        let text = graphic_text(&blocks, S7_300, &[]).unwrap();
         assert!(text.contains("3 LAD/FBD blocks"), "{text}");
         assert!(text.contains("2 LAD (FC1, FC3)"), "{text}");
         assert!(text.contains("1 FBD (FB2)"), "{text}");
@@ -842,14 +993,85 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("row comments are not kept"), "{text}");
-        assert_eq!(graphic_text(&[]), None);
+        let text = graphic_text(&blocks, S7_1500, &[]).unwrap();
+        assert!(text.contains("2 LAD (FC1, FC3)"), "{text}");
+        assert!(text.contains("does not switch STL blocks"), "{text}");
+        assert!(
+            text.contains("compile, then right click the PLC, Migrate to S7-1500"),
+            "{text}"
+        );
         assert_eq!(
-            result_with_graphic("2 blocks, 0 errors".into(), &blocks),
+            result_with_graphic("2 blocks, 0 errors".into(), &blocks, S7_1500),
+            "2 blocks, 0 errors · 3 LAD/FBD blocks (tia-graphic.txt) stay STL on this CPU"
+        );
+        assert_eq!(graphic_text(&[], S7_300, &[]), None);
+        assert_eq!(
+            result_with_graphic("2 blocks, 0 errors".into(), &blocks, S7_300),
             "2 blocks, 0 errors · 3 LAD/FBD blocks (tia-graphic.txt): select them in TIA, Switch programming language"
         );
         assert_eq!(
-            result_with_graphic("2 blocks, 0 errors".into(), &[]),
+            result_with_graphic("2 blocks, 0 errors".into(), &[], S7_300),
             "2 blocks, 0 errors"
         );
+    }
+
+    #[test]
+    fn load_order_accepts_xml_rows_and_refuses_missing_xml() {
+        let tmp = std::env::temp_dir().join(format!("s7daemon-tia-xml-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        fs::write(tmp.join("FC1.scl"), "FUNCTION FC1 : VOID\nEND_FUNCTION\n").unwrap();
+        fs::write(tmp.join("OB1.xml"), "<Document/>").unwrap();
+        fs::write(tmp.join("FB2.XML"), "<Document/>").unwrap();
+        fs::write(
+            tmp.join(ORDER_FILE),
+            "FC1\tFC1.scl\nOB1\tOB1.xml\nFB2\tFB2.XML\n",
+        )
+        .unwrap();
+
+        let loaded = load_order(&tmp).unwrap();
+        assert_eq!(loaded.len(), 3);
+        assert_eq!(loaded[0].name, "FC1");
+        assert_eq!(loaded[1].name, "OB1");
+        assert_eq!(loaded[1].needs, None);
+        assert_eq!(Path::new(&loaded[1].path), tmp.join("OB1.xml"));
+        assert_eq!(loaded[2].name, "FB2");
+        assert_eq!(loaded[2].needs, None);
+
+        fs::write(tmp.join(ORDER_FILE), "OB1\tmissing.xml\n").unwrap();
+        let err = load_order(&tmp).unwrap_err();
+        assert!(err.contains("missing file"), "{err}");
+
+        let res = CreateResult {
+            blocks: vec![
+                CreateBlockOutcome {
+                    name: "FC1".into(),
+                    ok: true,
+                    error: None,
+                },
+                CreateBlockOutcome {
+                    name: "OB1".into(),
+                    ok: false,
+                    error: Some("invalid SimaticML".into()),
+                },
+                CreateBlockOutcome {
+                    name: "FB2".into(),
+                    ok: true,
+                    error: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let into = tmp.join("proj");
+        let log = write_create_log(&into, &res).unwrap();
+        let text = fs::read_to_string(&log).unwrap();
+        assert!(text.contains("FAILED OB1: invalid SimaticML"), "{text}");
+        assert_eq!(
+            summary_line(&res, Some(&log)),
+            format!("2 of 3 blocks, 1 failed: details in {}", log.display())
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

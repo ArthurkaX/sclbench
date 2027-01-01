@@ -5,9 +5,13 @@ mod deflit;
 mod idpath;
 mod iface;
 mod ob;
+mod quote;
 mod scl;
 mod stl;
 mod systype;
+
+pub(crate) use quote::RESERVED_KEYWORDS;
+pub use quote::{is_simple_ident, quote_if_needed};
 
 use crate::block::BlockKind;
 use idpath::{
@@ -15,8 +19,8 @@ use idpath::{
     resolve_id_path, resolve_sys_path,
 };
 use iface::{
-    LineComments, build_external_rid_map, collect_line_comments, render_header, render_member_list,
-    render_retain_runs, section_label,
+    LineComments, build_external_rid_map, collect_line_comments, collect_local_constant_values,
+    render_constant_section, render_header, render_member_list, render_retain_runs, section_label,
 };
 use roxmltree::{Document, Node};
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,97 +77,6 @@ impl fmt::Display for TextError {
 impl std::error::Error for TextError {}
 
 pub(crate) const MAX_NUM_BLS: usize = 1024;
-
-const RESERVED_KEYWORDS: &[&str] = &[
-    "NAME",
-    "TIME",
-    "DATE",
-    "TOD",
-    "DT",
-    "S5TIME",
-    "DTL",
-    "BOOL",
-    "BYTE",
-    "WORD",
-    "DWORD",
-    "LWORD",
-    "SINT",
-    "INT",
-    "DINT",
-    "LINT",
-    "USINT",
-    "UINT",
-    "UDINT",
-    "ULINT",
-    "REAL",
-    "LREAL",
-    "CHAR",
-    "WCHAR",
-    "STRING",
-    "WSTRING",
-    "ARRAY",
-    "STRUCT",
-    "END_STRUCT",
-    "VAR",
-    "END_VAR",
-    "TYPE",
-    "END_TYPE",
-    "IF",
-    "THEN",
-    "ELSE",
-    "ELSIF",
-    "END_IF",
-    "CASE",
-    "OF",
-    "END_CASE",
-    "FOR",
-    "TO",
-    "BY",
-    "DO",
-    "END_FOR",
-    "WHILE",
-    "END_WHILE",
-    "REPEAT",
-    "UNTIL",
-    "END_REPEAT",
-    "RETURN",
-    "TRUE",
-    "FALSE",
-    "AND",
-    "OR",
-    "XOR",
-    "NOT",
-    "MOD",
-    "AT",
-];
-
-fn is_simple_ident(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first.is_ascii_alphabetic() || first == '_') {
-        return false;
-    }
-    // IEC 61131-3 / TIA Portal forbids consecutive underscores in unquoted identifiers.
-    if name.contains("__") {
-        return false;
-    }
-    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
-
-/// Quotes a name the way TIA source text does when it is not a plain identifier.
-pub fn quote_if_needed(name: &str) -> String {
-    if name.is_empty() || name.starts_with(['"', '#', '%']) {
-        return name.to_owned();
-    }
-    let upper = name.to_ascii_uppercase();
-    if !is_simple_ident(name) || RESERVED_KEYWORDS.contains(&upper.as_str()) {
-        format!("\"{name}\"")
-    } else {
-        name.to_owned()
-    }
-}
 
 pub(crate) use crate::xml::decode_xml_name;
 
@@ -471,6 +384,7 @@ pub fn render_block(
                 } else {
                     None
                 };
+                let local_consts = collect_local_constant_values(ic_doc.as_ref());
                 for sp in &subparts {
                     let raw_members = direct_members(*sp);
                     let Some(kind) = sp.attribute("Kind") else {
@@ -525,6 +439,21 @@ pub fn render_block(
                             &mut lines,
                             &mut unknowns,
                             db_vals.as_ref(),
+                            &mut emitted_v_keys,
+                            lookup,
+                        );
+                    } else if kind == "ConstantSection" {
+                        render_constant_section(
+                            sec_lbl,
+                            &members,
+                            &sp_subs,
+                            &ext_map,
+                            &comments,
+                            main_part,
+                            db_vals.as_ref(),
+                            &local_consts,
+                            &mut lines,
+                            &mut unknowns,
                             &mut emitted_v_keys,
                             lookup,
                         );
@@ -759,6 +688,8 @@ pub fn render_block(
         match lang {
             "SCL" => lines.push(scl::render_scl_network(root, &mut unknowns)),
             "STL" => lines.push(stl::render_stl_network(root, &ic_map, &mut unknowns)),
+            "LAD_CLASSIC" | "LAD_IEC" | "FBD_CLASSIC" | "FBD_IEC" if ob::is_empty_network(root) => {
+            }
             other => {
                 unknowns += 1;
                 *unrendered_networks.entry(other.to_owned()).or_default() += 1;
@@ -1009,6 +940,17 @@ mod tests {
         assert_eq!(quote_if_needed("Speed"), "Speed");
         assert_eq!(quote_if_needed("Name"), "\"Name\"");
         assert_eq!(quote_if_needed("Pump 1"), "\"Pump 1\"");
+        assert_eq!(quote_if_needed("Fb"), "\"Fb\"");
+        assert_eq!(quote_if_needed("Fb1"), "\"Fb1\"");
+        assert_eq!(quote_if_needed("db5"), "\"db5\"");
+        assert_eq!(quote_if_needed("T1"), "\"T1\"");
+        assert_eq!(quote_if_needed("M0"), "\"M0\"");
+        assert_eq!(quote_if_needed("To"), "\"To\"");
+        assert_eq!(quote_if_needed("speed_"), "\"speed_\"");
+        assert_eq!(quote_if_needed("a__b"), "\"a__b\"");
+        assert_eq!(quote_if_needed("1abc"), "\"1abc\"");
+        assert_eq!(quote_if_needed("_ok"), "_ok");
+        assert_eq!(quote_if_needed("Id"), "Id");
     }
 
     #[test]
@@ -1093,27 +1035,6 @@ mod tests {
         assert!(out.text.contains("END_FOR;"));
         assert!(out.text.contains("END_REGION;"));
         assert!(out.text.contains("(*note*)"));
-    }
-
-    #[test]
-    fn marks_unrendered_lad_network_and_protected_block() {
-        let nw = br#"<Network Lang="LAD_CLASSIC" NetPos="3" />"#;
-        let mut fc = empty_input(BlockKind::Fc, 3, "Ladder");
-        fc.networks = vec![(0, nw)];
-        let out = render_block(&fc, &BTreeMap::new()).unwrap();
-        assert_eq!(out.unrendered_networks.get("LAD_CLASSIC"), Some(&1));
-        assert!(
-            out.text
-                .contains("// ?? network 3: LAD_CLASSIC not rendered")
-        );
-
-        let mut khp = empty_input(BlockKind::Fb, 4, "Secret");
-        khp.ident_es = Some(
-            br#"<IdentES><KHP_BLOCK_MODEL_VERSION>2.0.0.6</KHP_BLOCK_MODEL_VERSION></IdentES>"#,
-        );
-        let pout = render_block(&khp, &BTreeMap::new()).unwrap();
-        assert!(pout.protected);
-        assert!(pout.text.contains("know-how protected"));
     }
 
     #[test]

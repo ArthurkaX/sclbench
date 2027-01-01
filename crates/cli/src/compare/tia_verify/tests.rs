@@ -37,6 +37,7 @@ fn describe(outcome: &BlockOutcome) -> String {
         BlockOutcome::Equal {
             automatic_tags,
             named_tags,
+            ..
         } => {
             format!("equal ({named_tags} named tags, {automatic_tags} automatic tags)")
         }
@@ -90,6 +91,16 @@ fn fixture(
     order: &[(&str, &str)],
     export: &[(&str, &str)],
 ) -> Fixture {
+    fixture_with_names(label, build, order, export, &[])
+}
+
+fn fixture_with_names(
+    label: &str,
+    build: &[(&str, &str)],
+    order: &[(&str, &str)],
+    export: &[(&str, &str)],
+    names: &[(&str, &str)],
+) -> Fixture {
     let unique = NEXT_FIXTURE.fetch_add(1, Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!(
         "sclbench_tia_verify_{}_{}_{}",
@@ -110,6 +121,14 @@ fn fixture(
         order_text.push_str(&format!("{name}\t{file}\n"));
     }
     std::fs::write(build_dir.join("tia-order.txt"), order_text).expect("write order");
+    if !names.is_empty() {
+        let mut names_text = String::new();
+        for (block, name) in names {
+            names_text.push_str(&format!("{block}\t{name}\n"));
+        }
+        std::fs::write(build_dir.join("tia-block-names.txt"), names_text)
+            .expect("write block names");
+    }
     for (name, text) in export {
         let path = export_dir.join(name);
         if let Some(parent) = path.parent() {
@@ -1083,6 +1102,7 @@ fn named_tags_match_exact_address_case_insensitive_quoted_or_not_and_count_apart
         BlockOutcome::Equal {
             automatic_tags,
             named_tags,
+            ..
         } => {
             assert_eq!(named_tags, 3);
             assert_eq!(automatic_tags, 1);
@@ -1159,4 +1179,197 @@ fn named_tags_match_exact_address_case_insensitive_quoted_or_not_and_count_apart
     assert_eq!(json["counts"]["automatic_tags"], 1);
     assert_eq!(json["blocks"][0]["named_tags"], 1);
     assert_eq!(json["blocks"][0]["automatic_tags"], 1);
+}
+
+// A block renamed in TIA Portal is matched with its build text through
+// tia-block-names.txt: its export file and the names inside it follow the
+// rename, the build keeps the number names.
+#[test]
+fn renamed_blocks_match_their_build_text() {
+    let build_fc = "FUNCTION FC10 : VOID\nBEGIN\n  \"FC2\"(IN := TRUE);\nEND_FUNCTION\n";
+    let build_db = "DATA_BLOCK DB20\nSTRUCT\n  X : INT;\nEND_STRUCT\nBEGIN\nEND_DATA_BLOCK\n";
+    let export_fc = "FUNCTION \"Start\" : VOID\nBEGIN\n  \"Helper\"(IN := TRUE);\nEND_FUNCTION\n";
+    let export_db = "DATA_BLOCK \"Motor\"\nSTRUCT\n  X : Int;\nEND_STRUCT\nBEGIN\nEND_DATA_BLOCK\n";
+    let f = fixture_with_names(
+        "renamed",
+        &[("FC10.scl", build_fc), ("DB20.db", build_db)],
+        &[("FC10", "FC10.scl"), ("DB20", "DB20.db")],
+        &[("Start.scl", export_fc), ("Motor.db", export_db)],
+        &[("FC10", "Start"), ("DB20", "Motor"), ("FC2", "Helper")],
+    );
+    let statuses: Vec<_> = f
+        .report
+        .blocks
+        .iter()
+        .map(|b| (b.block.as_str(), matches!(b.status, Status::Equal { .. })))
+        .collect();
+    assert_eq!(statuses, vec![("FC10", true), ("DB20", true)]);
+}
+
+#[test]
+fn renamed_export_stem_with_sanitized_name_still_matches() {
+    let build = "FUNCTION FC1 : VOID\nBEGIN\nEND_FUNCTION\n";
+    let export = "FUNCTION \"Pump 2\" : VOID\nBEGIN\nEND_FUNCTION\n";
+    let f = fixture_with_names(
+        "renamed_stem",
+        &[("FC1.scl", build)],
+        &[("FC1", "FC1.scl")],
+        &[("Pump 2.scl", export)],
+        &[("FC1", "Pump 2")],
+    );
+    assert!(matches!(f.report.blocks[0].status, Status::Equal { .. }));
+}
+
+#[test]
+fn block_names_are_restored_only_where_a_block_stands() {
+    let reverse = BTreeMap::from([("MOTOR".to_owned(), "FB5".to_owned())]);
+    for (text, want) in [
+        ("CALL \"Motor\", \"Data\"\n", "CALL \"FB5\", \"Data\"\n"),
+        ("L \"Data\".\"Motor\"\n", "L \"Data\".\"Motor\"\n"),
+        ("// 5\" pipe\nCALL \"Motor\"", "// 5\" pipe\nCALL \"FB5\""),
+    ] {
+        assert_eq!(restore_block_names(text, &reverse), want);
+    }
+}
+
+// Rule: TIA adds an empty NETWORK before END when a block's body is empty.
+// Equal only when the network holds no code, no title text and no comment.
+#[test]
+fn rule_empty_body_added_network() {
+    let build = "FUNCTION FC1 : VOID\nBEGIN\nEND_FUNCTION\n";
+    let export = "FUNCTION \"FC1\" : VOID\nBEGIN\nNETWORK\nTITLE = \nEND_FUNCTION\n";
+    assert_equal("awl", build, export);
+    let build_ob =
+        "ORGANIZATION_BLOCK OB1\nVAR_TEMP\n  T : INT;\nEND_VAR\nBEGIN\nEND_ORGANIZATION_BLOCK\n";
+    let export_ob = "ORGANIZATION_BLOCK \"OB1\"\nVAR_TEMP\n  T : Int;\nEND_VAR\nBEGIN\nNETWORK\nTITLE = \nEND_ORGANIZATION_BLOCK\n";
+    assert_equal("awl", build_ob, export_ob);
+
+    // Near pairs: code, a title text or a comment in the added network differs.
+    let with_code = "FUNCTION \"FC1\" : VOID\nBEGIN\nNETWORK\nTITLE = \n  L 1;\nEND_FUNCTION\n";
+    assert_differs("awl", build, with_code);
+    let with_title = "FUNCTION \"FC1\" : VOID\nBEGIN\nNETWORK\nTITLE = Start\nEND_FUNCTION\n";
+    assert_differs("awl", build, with_title);
+    let with_comment = "FUNCTION \"FC1\" : VOID\nBEGIN\nNETWORK\n// note\nEND_FUNCTION\n";
+    assert_differs("awl", build, with_comment);
+    // Near pair: a block that is not empty still compares its first network.
+    let body_build = "FUNCTION FC1 : VOID\nBEGIN\nNETWORK\nTITLE = A\n  L 1;\nEND_FUNCTION\n";
+    let body_export = "FUNCTION \"FC1\" : VOID\nBEGIN\nNETWORK\nTITLE = A\n  L 2;\nEND_FUNCTION\n";
+    assert_differs("awl", body_build, body_export);
+    // Near pair: an empty network added after code is not an empty body.
+    let added = "FUNCTION \"FC1\" : VOID\nBEGIN\nNETWORK\nTITLE = A\n  L 1;\nNETWORK\nTITLE = \nEND_FUNCTION\n";
+    assert_differs("awl", body_build, added);
+}
+
+// Rule: TIA names system functions by their TIA name; the build's own table
+// gives the names TIA knows. An unknown name stays a difference.
+#[test]
+fn rule_system_function_names_by_the_build_table() {
+    let build = "FUNCTION FC1 : VOID\nBEGIN\n  CALL SFC   20 (SRCBLK := #A, DSTBLK := #B);\n  CALL SFC   51 (REQ := TRUE);\nEND_FUNCTION\n";
+    let export = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL BLKMOV (SRCBLK := #A, DSTBLK := #B);\n  CALL RDSYSST (REQ := TRUE);\nEND_FUNCTION\n";
+    assert_equal("awl", build, export);
+
+    // Near pair: a known name with another TIA name differs.
+    let wrong = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL FILL (SRCBLK := #A, DSTBLK := #B);\n  CALL RDSYSST (REQ := TRUE);\nEND_FUNCTION\n";
+    assert_differs("awl", build, wrong);
+    // Near pair: an unknown system function stays a difference.
+    let unknown_build = "FUNCTION FC1 : VOID\nBEGIN\n  CALL SFC   99 (X := 1);\nEND_FUNCTION\n";
+    let unknown_export =
+        "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL NOT_A_NAME (X := 1);\nEND_FUNCTION\n";
+    assert_differs("awl", unknown_build, unknown_export);
+}
+
+// Rule: a peripheral address keeps its width (`PIW 78` is IW78, not I78), so
+// the named tag with width matches and a wrong width or address still differs.
+#[test]
+fn rule_peripheral_address_keeps_width_for_named_tags() {
+    let table = TagTable::parse("EW78\tWord\t%IW78\tinput\n");
+    let build = "FUNCTION FC1 : VOID\nBEGIN\n  L PIW 78;\n  T \"EW78\";\nEND_FUNCTION\n";
+    let export = "FUNCTION \"FC1\" : VOID\nBEGIN\n  L \"EW78\":P;\n  T \"EW78\";\nEND_FUNCTION\n";
+    match outcome_with_tags("awl", "FC1", build, export, &table) {
+        BlockOutcome::Equal { named_tags, .. } => assert_eq!(named_tags, 1),
+        other => panic!("expected equal, got {}", describe(&other)),
+    }
+    // Near pair: the table maps the name to another address.
+    let other = TagTable::parse("EW78\tWord\t%IW79\tinput\n");
+    let diff = outcome_with_tags("awl", "FC1", build, export, &other);
+    assert!(
+        matches!(diff, BlockOutcome::Differs { .. }),
+        "{}",
+        describe(&diff)
+    );
+    // Near pair: wrong width in the export address (`EP` suffix or IW vs ID).
+    let wrong_width =
+        "FUNCTION \"FC1\" : VOID\nBEGIN\n  L \"EW78\":P;\n  T \"EB78\";\nEND_FUNCTION\n";
+    assert_differs("awl", build, wrong_width);
+}
+
+// Rule: a build header comment before NAME may stand later in the export's
+// header; it is counted as its own note. A lost or changed comment differs.
+#[test]
+fn rule_header_comment_moved_into_export_header_is_noted() {
+    let build = "FUNCTION FC1 : VOID\nTITLE =\n{ S7_Optimized_Access := 'FALSE' }\n// K-TASTEN\nNAME : K_TASTEN\nVERSION : 0.0\nBEGIN\nNETWORK\nTITLE = A\n  L 1;\nEND_FUNCTION\n";
+    let export = "FUNCTION \"FC1\" : Void\n{ S7_Optimized_Access := 'FALSE' }\nNAME : K_TASTEN\nVERSION : 0.0\n// K-TASTEN\nBEGIN\nNETWORK\nTITLE = A\n  L 1;\nEND_FUNCTION\n";
+    let f = fixture(
+        "moved_header_comment",
+        &[("FC1.awl", build)],
+        &[("FC1", "FC1.awl")],
+        &[("FC1.awl", export)],
+    );
+    match &f.report.blocks[0].status {
+        Status::Equal { moved_comments, .. } => assert_eq!(*moved_comments, 1),
+        other => panic!("expected equal, got {other:?}"),
+    }
+    let text = f.report.render_text();
+    assert!(text.contains("1 moved header comment"), "{text}");
+    assert!(
+        text.contains("1 moved header comments"),
+        "total note line: {text}"
+    );
+
+    // Near pair: the comment is lost in the export -> differs.
+    let lost = export.replace("// K-TASTEN\n", "");
+    let f_lost = fixture(
+        "moved_header_comment_lost",
+        &[("FC1.awl", build)],
+        &[("FC1", "FC1.awl")],
+        &[("FC1.awl", lost.as_str())],
+    );
+    assert!(matches!(
+        f_lost.report.blocks[0].status,
+        Status::Differs { .. }
+    ));
+    // Near pair: changed comment text -> differs.
+    let changed = export.replace("// K-TASTEN", "// OTHER");
+    let f_changed = fixture(
+        "moved_header_comment_changed",
+        &[("FC1.awl", build)],
+        &[("FC1", "FC1.awl")],
+        &[("FC1.awl", changed.as_str())],
+    );
+    assert!(matches!(
+        f_changed.report.blocks[0].status,
+        Status::Differs { .. }
+    ));
+    // Near pair: the comment in the body instead of the header -> differs.
+    let in_body = "FUNCTION \"FC1\" : Void\nNAME : K_TASTEN\nVERSION : 0.0\nBEGIN\n// K-TASTEN\nNETWORK\nTITLE = A\n  L 1;\nEND_FUNCTION\n";
+    let f_body = fixture(
+        "moved_header_comment_body",
+        &[("FC1.awl", build)],
+        &[("FC1", "FC1.awl")],
+        &[("FC1.awl", in_body)],
+    );
+    assert!(matches!(
+        f_body.report.blocks[0].status,
+        Status::Differs { .. }
+    ));
+}
+
+// Rule: DB pointer literals with a DB number keep their spacing rewrite.
+#[test]
+fn rule_db_pointer_spacing() {
+    let build = "FUNCTION FC1 : VOID\nBEGIN\n  CALL SFC 51 (DR := P#DB109.DBX 0.0 BYTE 16);\nEND_FUNCTION\n";
+    let export = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL RDSYSST (DR := P#DB109.DBX0.0 BYTE 16);\nEND_FUNCTION\n";
+    assert_equal("awl", build, export);
+    let wrong = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL RDSYSST (DR := P#DB109.DBX1.0 BYTE 16);\nEND_FUNCTION\n";
+    assert_differs("awl", build, wrong);
 }

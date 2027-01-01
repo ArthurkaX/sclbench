@@ -17,6 +17,9 @@ mod mark;
 mod overruns;
 mod passes;
 
+pub(crate) use index::documents_md;
+pub(crate) use layout::place_documents;
+
 use crate::exit::Failure;
 use std::{
     collections::BTreeSet,

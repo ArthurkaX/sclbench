@@ -11,6 +11,7 @@ name = "sclbench"
 path = "src/cmd/main.rs"
 
 [dependencies]
+tempfile = "3"
 sclbench-awl.workspace = true
 sclbench-decl.workspace = true
 sclbench-hmi.workspace = true

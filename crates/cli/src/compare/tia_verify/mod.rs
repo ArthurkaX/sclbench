@@ -2,9 +2,11 @@
 //! sources TIA Portal gives back after taking them. Texts only, not
 //! behaviour and not compiled code.
 
+mod block_names;
 mod db;
 pub(crate) mod layout;
 mod lexer;
+mod rules;
 mod tags;
 mod timer;
 
@@ -13,6 +15,7 @@ mod tests;
 
 use crate::exit::Failure;
 use crate::io::card::cycles::INTERFACE_DIR;
+use block_names::{export_stem, read_block_names, restore_block_names};
 use layout::{BuildSources, Resolved};
 use lexer::{Normalized, SpanTok, Tok, normalize, round7, token_name};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,16 +38,19 @@ enum Status {
     Equal {
         automatic_tags: usize,
         named_tags: usize,
+        moved_comments: usize,
     },
     Rounded {
         automatic_tags: usize,
         named_tags: usize,
         rounded_values: usize,
+        moved_comments: usize,
     },
     Differs {
         automatic_tags: usize,
         named_tags: usize,
         rounded_values: usize,
+        moved_comments: usize,
         diff: Diff,
     },
     Missing,
@@ -64,6 +70,7 @@ struct Report {
     blocks: Vec<BlockResult>,
     automatic_tags: usize,
     named_tags: usize,
+    moved_comments: usize,
 }
 
 struct TagUse {
@@ -80,6 +87,7 @@ struct CompareCtx<'a> {
     block: &'a str,
     build_source: &'a str,
     tag_uses: &'a mut Vec<TagUse>,
+    moved_comments: usize,
 }
 
 fn read_text(path: &Path) -> Result<String, Failure> {
@@ -230,31 +238,6 @@ fn prev_code_token(tokens: &[SpanTok], at: usize) -> Option<&Tok> {
 fn is_safety_header_comment(text: &str) -> bool {
     let t = text.trim_end();
     t.starts_with("//CRC=") || t.starts_with("//Build ")
-}
-
-fn is_in_export_header(export: &[SpanTok], at: usize) -> bool {
-    let mut saw_header_meta = false;
-    for t in &export[..at] {
-        if let Tok::Ident(v) = &t.tok {
-            if matches!(
-                v.as_str(),
-                "VAR"
-                    | "VAR_INPUT"
-                    | "VAR_OUTPUT"
-                    | "VAR_IN_OUT"
-                    | "VAR_TEMP"
-                    | "VAR_CONSTANT"
-                    | "STRUCT"
-                    | "BEGIN"
-            ) {
-                return false;
-            }
-            if matches!(v.as_str(), "AUTHOR" | "FAMILY" | "NAME") {
-                saw_header_meta = true;
-            }
-        }
-    }
-    saw_header_meta
 }
 
 fn is_before_author_header(build: &[SpanTok], at: usize, export: &[SpanTok], eat: usize) -> bool {
@@ -625,6 +608,10 @@ fn compare_tokens_opts(
             ei += 1;
             continue;
         }
+        if rules::empty_export_network(build, bi, export, ei) {
+            ei += 1;
+            continue;
+        }
         match (&b.tok, &e.tok) {
             (Tok::Comment(bc), Tok::Comment(ec))
                 if line_comment_body(bc).is_some()
@@ -635,19 +622,20 @@ fn compare_tokens_opts(
                 continue;
             }
             (Tok::Comment(c), _)
-                if is_safety_header_comment(c)
-                    && is_before_author_header(build, bi, export, ei) =>
+                if (is_safety_header_comment(c)
+                    && is_before_author_header(build, bi, export, ei))
+                    || rules::build_header_comment_moves(build, bi, export, ei) =>
             {
                 moved_header_comments.push(c.trim_end().to_owned());
                 bi += 1;
                 continue;
             }
-            (_, Tok::Comment(c))
+            (_, Tok::Comment(_))
                 if !moved_header_comments.is_empty()
-                    && moved_header_comments[0] == c.trim_end()
-                    && is_in_export_header(export, ei) =>
+                    && rules::export_is_moved_comment(export, ei, &moved_header_comments[0]) =>
             {
                 moved_header_comments.remove(0);
+                ctx.moved_comments += 1;
                 ei += 1;
                 continue;
             }
@@ -1057,16 +1045,19 @@ enum BlockOutcome {
     Equal {
         automatic_tags: usize,
         named_tags: usize,
+        moved_comments: usize,
     },
     Rounded {
         automatic_tags: usize,
         named_tags: usize,
         rounded_values: usize,
+        moved_comments: usize,
     },
     Differs {
         automatic_tags: usize,
         named_tags: usize,
         rounded_values: usize,
+        moved_comments: usize,
         diff: Diff,
     },
 }
@@ -1307,21 +1298,25 @@ fn compare_db(
     if diff.is_none() {
         diff = compare_comments(&build_assigns.comments, &export_assigns.comments);
     }
+    let moved_comments = ctx.moved_comments;
     match diff {
         Some(diff) => BlockOutcome::Differs {
             automatic_tags: tags,
             named_tags,
             rounded_values: rounded,
+            moved_comments,
             diff,
         },
         None if rounded > 0 => BlockOutcome::Rounded {
             automatic_tags: tags,
             named_tags,
             rounded_values: rounded,
+            moved_comments,
         },
         None => BlockOutcome::Equal {
             automatic_tags: tags,
             named_tags,
+            moved_comments,
         },
     }
 }
@@ -1362,6 +1357,7 @@ fn compare_block(
         block,
         build_source,
         tag_uses,
+        moved_comments: 0,
     };
     if ext == "db" {
         return compare_db(&build.tokens, &export.tokens, &mut ctx, version_diff);
@@ -1369,21 +1365,25 @@ fn compare_block(
     let (tok_diff, rounded, tags, named_tags) =
         compare_tokens(&build.tokens, &export.tokens, &mut ctx, "text");
     let diff = version_diff.or(tok_diff);
+    let moved_comments = ctx.moved_comments;
     match diff {
         Some(diff) => BlockOutcome::Differs {
             automatic_tags: tags,
             named_tags,
             rounded_values: rounded,
+            moved_comments,
             diff,
         },
         None if rounded > 0 => BlockOutcome::Rounded {
             automatic_tags: tags,
             named_tags,
             rounded_values: rounded,
+            moved_comments,
         },
         None => BlockOutcome::Equal {
             automatic_tags: tags,
             named_tags,
+            moved_comments,
         },
     }
 }
@@ -1451,6 +1451,7 @@ fn validate_tag_bijection(results: &mut [BlockResult], tag_uses: &[TagUse]) {
             automatic_tags: uses.len(),
             named_tags: 0,
             rounded_values: 0,
+            moved_comments: 0,
             diff: Diff {
                 build_line: first.build_line,
                 export_line: first.export_line,
@@ -1462,6 +1463,11 @@ fn validate_tag_bijection(results: &mut [BlockResult], tag_uses: &[TagUse]) {
 
 fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> {
     let order = read_order(build_dir)?;
+    let block_names = read_block_names(build_dir)?;
+    let renamed_to_block: BTreeMap<String, String> = block_names
+        .iter()
+        .map(|(block, name)| (name.to_ascii_uppercase(), block.clone()))
+        .collect();
     let tag_table = TagTable::load(build_dir)?;
     let mut sources = BuildSources::new();
     let mut build_texts: BTreeMap<String, String> = BTreeMap::new();
@@ -1481,7 +1487,15 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
             .push(key.clone());
     }
     let mut used_export: BTreeSet<String> = BTreeSet::new();
-    let build_names: BTreeSet<String> = order.iter().map(|e| e.name.to_ascii_uppercase()).collect();
+    let mut build_names: BTreeSet<String> =
+        order.iter().map(|e| e.name.to_ascii_uppercase()).collect();
+    for block in order.iter().map(|e| e.name.to_ascii_uppercase()) {
+        if let Some(name) = block_names.get(&block) {
+            build_names.insert(name.to_ascii_uppercase());
+            build_names.insert(export_stem(name).to_ascii_uppercase());
+            build_names.insert(name.replace('.', "_").to_ascii_uppercase());
+        }
+    }
     let mut tag_uses = Vec::new();
     let mut results = Vec::new();
     for entry in &order {
@@ -1492,14 +1506,31 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        let export_key = if export_files.contains_key(&key) {
-            Some(key.clone())
-        } else {
-            normalized_export
-                .get(&key.replace('.', "_"))
-                .filter(|keys| keys.len() == 1)
-                .map(|keys| keys[0].clone())
-        };
+        let mut candidates = vec![key.clone()];
+        if let Some(name) = block_names.get(&key) {
+            let name_key = name.to_ascii_uppercase();
+            candidates.push(export_stem(name).to_ascii_uppercase());
+            candidates.push(name_key.replace('.', "_"));
+            candidates.push(name_key);
+        }
+        let mut export_key = None;
+        for candidate in &candidates {
+            if export_files.contains_key(candidate) {
+                export_key = Some(candidate.clone());
+                break;
+            }
+        }
+        if export_key.is_none() {
+            for candidate in &candidates {
+                if let Some(keys) = normalized_export
+                    .get(&candidate.replace('.', "_"))
+                    .filter(|keys| keys.len() == 1)
+                {
+                    export_key = Some(keys[0].clone());
+                    break;
+                }
+            }
+        }
         let Some(export_key) = export_key else {
             results.push(BlockResult {
                 block: entry.name.clone(),
@@ -1528,6 +1559,7 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
                     automatic_tags: 0,
                     named_tags: 0,
                     rounded_values: 0,
+                    moved_comments: 0,
                     diff: Diff {
                         build_line: 1,
                         export_line: 1,
@@ -1543,6 +1575,7 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
         }
         let export_path = &export_paths[0];
         let export_text = read_text(export_path)?;
+        let export_text = restore_block_names(&export_text, &renamed_to_block);
         let outcome = compare_block(
             &entry.name,
             build_text,
@@ -1556,28 +1589,34 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
             BlockOutcome::Equal {
                 automatic_tags,
                 named_tags,
+                moved_comments,
             } => Status::Equal {
                 automatic_tags,
                 named_tags,
+                moved_comments,
             },
             BlockOutcome::Rounded {
                 automatic_tags,
                 named_tags,
                 rounded_values,
+                moved_comments,
             } => Status::Rounded {
                 automatic_tags,
                 named_tags,
                 rounded_values,
+                moved_comments,
             },
             BlockOutcome::Differs {
                 automatic_tags,
                 named_tags,
                 rounded_values,
+                moved_comments,
                 diff,
             } => Status::Differs {
                 automatic_tags,
                 named_tags,
                 rounded_values,
+                moved_comments,
                 diff,
             },
         };
@@ -1626,12 +1665,22 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
             Status::Missing | Status::Extra => 0,
         })
         .sum();
+    let moved_comments = results
+        .iter()
+        .map(|r| match &r.status {
+            Status::Equal { moved_comments, .. }
+            | Status::Rounded { moved_comments, .. }
+            | Status::Differs { moved_comments, .. } => *moved_comments,
+            Status::Missing | Status::Extra => 0,
+        })
+        .sum();
     Ok(Report {
         build: build_dir.to_path_buf(),
         export: export_dir.to_path_buf(),
         blocks: results,
         automatic_tags,
         named_tags,
+        moved_comments,
     })
 }
 
@@ -1662,6 +1711,7 @@ impl Report {
                 Status::Equal {
                     automatic_tags,
                     named_tags,
+                    moved_comments,
                 } => {
                     let mut notes = Vec::new();
                     if *named_tags > 0 {
@@ -1669,6 +1719,13 @@ impl Report {
                     }
                     if *automatic_tags > 0 {
                         notes.push(format!("{} automatic tags", automatic_tags));
+                    }
+                    if *moved_comments > 0 {
+                        notes.push(format!(
+                            "{} moved header comment{}",
+                            moved_comments,
+                            if *moved_comments == 1 { "" } else { "s" }
+                        ));
                     }
                     if notes.is_empty() {
                         lines.push(format!("equal    {}", block.block));
@@ -1680,6 +1737,7 @@ impl Report {
                     automatic_tags,
                     named_tags,
                     rounded_values,
+                    moved_comments,
                 } => {
                     let mut notes = vec![format!(
                         "{} REAL value{} rounded to 7 significant digits",
@@ -1692,11 +1750,19 @@ impl Report {
                     if *automatic_tags > 0 {
                         notes.push(format!("{} automatic tags", automatic_tags));
                     }
+                    if *moved_comments > 0 {
+                        notes.push(format!(
+                            "{} moved header comment{}",
+                            moved_comments,
+                            if *moved_comments == 1 { "" } else { "s" }
+                        ));
+                    }
                     lines.push(format!("rounded  {}  ({})", block.block, notes.join("; ")));
                 }
                 Status::Differs {
                     automatic_tags,
                     named_tags,
+                    moved_comments,
                     diff,
                     ..
                 } => {
@@ -1710,6 +1776,13 @@ impl Report {
                     }
                     if *automatic_tags > 0 {
                         notes.push(format!("{} automatic tags", automatic_tags));
+                    }
+                    if *moved_comments > 0 {
+                        notes.push(format!(
+                            "{} moved header comment{}",
+                            moved_comments,
+                            if *moved_comments == 1 { "" } else { "s" }
+                        ));
                     }
                     if !notes.is_empty() {
                         lines.push(format!("         ({})", notes.join(", ")));
@@ -1741,6 +1814,12 @@ impl Report {
                 self.automatic_tags
             ));
         }
+        if self.moved_comments > 0 {
+            lines.push(format!(
+                "{} moved header comments, matched where TIA Portal put them",
+                self.moved_comments
+            ));
+        }
         let mut text = lines.join("\n");
         text.push('\n');
         text
@@ -1759,17 +1838,20 @@ impl Report {
                 Status::Equal {
                     automatic_tags,
                     named_tags,
+                    moved_comments,
                 } => serde_json::json!({
                     "block": b.block,
                     "file": b.file,
                     "status": "equal",
                     "automatic_tags": automatic_tags,
                     "named_tags": named_tags,
+                    "moved_comments": moved_comments,
                 }),
                 Status::Rounded {
                     automatic_tags,
                     named_tags,
                     rounded_values,
+                    moved_comments,
                 } => serde_json::json!({
                     "block": b.block,
                     "file": b.file,
@@ -1777,11 +1859,13 @@ impl Report {
                     "rounded_values": rounded_values,
                     "automatic_tags": automatic_tags,
                     "named_tags": named_tags,
+                    "moved_comments": moved_comments,
                 }),
                 Status::Differs {
                     automatic_tags,
                     named_tags,
                     rounded_values,
+                    moved_comments,
                     diff,
                 } => serde_json::json!({
                     "block": b.block,
@@ -1793,6 +1877,7 @@ impl Report {
                     "automatic_tags": automatic_tags,
                     "named_tags": named_tags,
                     "rounded_values": rounded_values,
+                    "moved_comments": moved_comments,
                 }),
                 Status::Missing => serde_json::json!({
                     "block": b.block,
@@ -1811,6 +1896,7 @@ impl Report {
             "build": self.build.display().to_string(),
             "export": self.export.display().to_string(),
             "blocks": blocks,
+            "moved_comments": self.moved_comments,
             "automatic_tags_note": format!(
                 "{} automatic tags, their addresses not checked",
                 self.automatic_tags

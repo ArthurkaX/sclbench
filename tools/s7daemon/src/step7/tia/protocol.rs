@@ -102,10 +102,104 @@ pub struct TagInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TechObjectInput {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub obj_type: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TechObjectOutcome {
+    pub name: String,
+    #[serde(default, rename = "type")]
+    pub obj_type: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i32>,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TechParamInput {
+    pub object: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub param_type: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TechParamOutcome {
+    pub object: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub skipped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObAttributeInput {
+    pub block: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObAttributeOutcome {
+    pub block: String,
+    #[serde(default)]
+    pub attribute: String,
+    #[serde(default)]
+    pub value: i64,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub skipped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagFailure {
     pub name: String,
     #[serde(default)]
     pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockRename {
+    pub block: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameOutcome {
+    pub block: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +241,16 @@ pub struct CreateResult {
     pub tag_failures: Vec<TagFailure>,
     #[serde(default)]
     pub tag_comment_failures: Vec<TagFailure>,
+    #[serde(default)]
+    pub renames: Vec<RenameOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tech_objects: Vec<TechObjectOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tech_params: Vec<TechParamOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ob_attributes: Vec<ObAttributeOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
     #[serde(default)]
     pub error: Option<String>,
 }

@@ -654,6 +654,12 @@ pub(crate) fn canonical_addr(text: &str) -> String {
     up
 }
 
+/// The TIA Portal name of a system function the build writes by its number
+/// name (`SFC20` -> `BLKMOV`), from the lift table the build already uses.
+fn system_call_tia_name(name: &str) -> Option<&'static str> {
+    sclbench_lift::tia_system_call_name(name)
+}
+
 fn is_block_prefix(u: &str) -> bool {
     matches!(u, "DB" | "FB" | "FC" | "OB" | "SFB" | "SFC" | "UDT")
 }
@@ -778,6 +784,61 @@ pub(crate) fn normalize(bytes: &[u8]) -> Normalized {
                     && area_tok.kind == RawKind::Word
                 {
                     let word = area_tok.text.to_ascii_uppercase();
+                    // DB pointer literal `P#DB109.DBX 0.0` / `P#DB109.DBX0.0`.
+                    if let Some(db_digits) = word.strip_prefix("DB")
+                        && !db_digits.is_empty()
+                        && is_all_digits(db_digits)
+                        && let (Some(dot), Some(member)) = (next(i + 3), next(i + 4))
+                        && dot.kind == RawKind::Punct
+                        && dot.text == "."
+                        && member.kind == RawKind::Word
+                    {
+                        let member = member.text.to_ascii_uppercase();
+                        let split = member
+                            .find(|c: char| c.is_ascii_digit())
+                            .unwrap_or(member.len());
+                        let area = &member[..split];
+                        let embedded = &member[split..];
+                        if matches!(area, "DBX" | "DBB" | "DBW" | "DBD")
+                            && (embedded.is_empty() || is_all_digits(embedded))
+                        {
+                            let mut j = i + 5;
+                            let mut byte = embedded.to_owned();
+                            if byte.is_empty()
+                                && let Some(nx) = next(j)
+                                && nx.kind == RawKind::Number
+                                && is_all_digits(&nx.text)
+                            {
+                                byte = nx.text.clone();
+                                j += 1;
+                            }
+                            let mut bit: Option<String> = None;
+                            if area.ends_with('X')
+                                && let (Some(dot2), Some(b)) = (next(j), next(j + 1))
+                                && dot2.kind == RawKind::Punct
+                                && dot2.text == "."
+                                && b.kind == RawKind::Number
+                                && is_all_digits(&b.text)
+                            {
+                                bit = Some(b.text.clone());
+                                j += 2;
+                            }
+                            if !byte.is_empty() {
+                                let mut addr = format!("P#{word}.{area}{byte}");
+                                if let Some(b) = bit {
+                                    addr.push('.');
+                                    addr.push_str(&b);
+                                }
+                                out.push(SpanTok {
+                                    tok: Tok::Addr(canonical_addr(&addr)),
+                                    line: r.line,
+                                    from_hash: false,
+                                });
+                                i = j;
+                                continue;
+                            }
+                        }
+                    }
                     let split = word
                         .find(|c: char| c.is_ascii_digit())
                         .unwrap_or(word.len());
@@ -879,7 +940,7 @@ pub(crate) fn normalize(bytes: &[u8]) -> Normalized {
                     && is_all_digits(&nx.text)
                 {
                     out.push(SpanTok {
-                        tok: Tok::Addr(format!("{}{}:P", m.0, nx.text)),
+                        tok: Tok::Addr(format!("{}{}{}:P", m.0, m.1, nx.text)),
                         line: r.line,
                         from_hash: false,
                     });
@@ -1389,9 +1450,8 @@ pub(crate) fn normalize(bytes: &[u8]) -> Normalized {
                 "SFB3" => Some("TP"),
                 "SFB4" => Some("TON"),
                 "SFB5" => Some("TOF"),
-                "SFC28" => Some("SET_TINT"),
                 "SFC30" => Some("ACT_TINT"),
-                _ => None,
+                _ => system_call_tia_name(v),
             },
             _ => None,
         };

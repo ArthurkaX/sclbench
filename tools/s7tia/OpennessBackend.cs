@@ -117,46 +117,15 @@ namespace S7Tia
         }
 
         /// <summary>A type an older Openness may lack; null then.</summary>
-        internal Type OptionalTiaType(string fullName) => _eng.GetType(fullName, false);
+        public Type OptionalTiaType(string fullName) => _eng.GetType(fullName, false);
 
-        internal Type TiaType(string fullName)
+        public Type TiaType(string fullName)
         {
             var t = _eng.GetType(fullName, false);
             if (t == null) throw new InvalidOperationException("Openness type not found: " + fullName);
             return t;
         }
 
-        internal static object GetProp(object obj, string name)
-        {
-            if (obj == null) return null;
-            var pi = obj.GetType().GetProperty(name);
-            return pi == null ? null : pi.GetValue(obj, null);
-        }
-
-        internal static string GetStr(object obj, string name)
-        {
-            var v = GetProp(obj, name);
-            return v == null ? "" : Convert.ToString(v);
-        }
-
-        internal static bool GetBool(object obj, string name)
-        {
-            var v = GetProp(obj, name);
-            return v is bool b && b;
-        }
-
-        internal static int GetInt(object obj, string name)
-        {
-            var v = GetProp(obj, name);
-            return v == null ? 0 : Convert.ToInt32(v);
-        }
-
-        static string GetIsoDate(object obj, string name)
-        {
-            var v = GetProp(obj, name);
-            if (v is DateTime dt) return dt.ToString("s");
-            return "";
-        }
 
         public List<ProcessInfo> ListProcesses()
         {
@@ -166,12 +135,12 @@ namespace S7Tia
             var list = new List<ProcessInfo>();
             foreach (object p in procs)
             {
-                var projPath = GetProp(p, "ProjectPath");
+                var projPath = TiaReflect.GetProp(p, "ProjectPath");
                 list.Add(new ProcessInfo
                 {
-                    Pid = GetInt(p, "Id"),
+                    Pid = TiaReflect.GetInt(p, "Id"),
                     ProjectPath = projPath == null ? "" : projPath.ToString(),
-                    Mode = GetStr(p, "Mode")
+                    Mode = TiaReflect.GetStr(p, "Mode")
                 });
             }
             return list;
@@ -190,7 +159,7 @@ namespace S7Tia
             object target = null;
             foreach (object p in procs)
             {
-                if (GetInt(p, "Id") == pid) { target = p; break; }
+                if (TiaReflect.GetInt(p, "Id") == pid) { target = p; break; }
             }
             if (target == null) throw new InvalidOperationException("TIA process not found: " + pid);
             try
@@ -219,12 +188,12 @@ namespace S7Tia
         IEnumerable<object> WalkDeviceGroup(object group)
         {
             if (group == null) yield break;
-            var devs = GetProp(group, "Devices") as IEnumerable;
+            var devs = TiaReflect.GetProp(group, "Devices") as IEnumerable;
             if (devs != null)
             {
                 foreach (object d in devs) yield return d;
             }
-            var subGroups = GetProp(group, "Groups") as IEnumerable;
+            var subGroups = TiaReflect.GetProp(group, "Groups") as IEnumerable;
             if (subGroups != null)
             {
                 foreach (object g in subGroups)
@@ -237,7 +206,7 @@ namespace S7Tia
         internal IEnumerable<KeyValuePair<object, ProgramInfo>> FindPlcs()
         {
             RequireAttached();
-            var projects = GetProp(_portal, "Projects") as IEnumerable;
+            var projects = TiaReflect.GetProp(_portal, "Projects") as IEnumerable;
             if (projects == null) yield break;
             var seenPlcs = new HashSet<object>();
             int idx = 0;
@@ -251,7 +220,7 @@ namespace S7Tia
             }
         }
 
-        internal IEnumerable<KeyValuePair<object, ProgramInfo>> FindPlcsInProject(object proj)
+        public IEnumerable<KeyValuePair<object, ProgramInfo>> FindPlcsInProject(object proj)
         {
             if (proj == null) yield break;
             var seenPlcs = new HashSet<object>();
@@ -263,27 +232,27 @@ namespace S7Tia
         {
             var swContainerType = TiaType("Siemens.Engineering.HW.Features.SoftwareContainer");
             var plcSwType = TiaType("Siemens.Engineering.SW.PlcSoftware");
-            string projName = GetStr(proj, "Name");
+            string projName = TiaReflect.GetStr(proj, "Name");
             var devices = new List<object>();
-            var topDevs = GetProp(proj, "Devices") as IEnumerable;
+            var topDevs = TiaReflect.GetProp(proj, "Devices") as IEnumerable;
             if (topDevs != null) foreach (object d in topDevs) devices.Add(d);
-            var devGroups = GetProp(proj, "DeviceGroups") as IEnumerable;
+            var devGroups = TiaReflect.GetProp(proj, "DeviceGroups") as IEnumerable;
             if (devGroups != null) foreach (object g in devGroups) devices.AddRange(WalkDeviceGroup(g));
-            devices.AddRange(WalkDeviceGroup(GetProp(proj, "UngroupedDevicesGroup")));
+            devices.AddRange(WalkDeviceGroup(TiaReflect.GetProp(proj, "UngroupedDevicesGroup")));
 
             foreach (object dev in devices)
             {
-                string devName = GetStr(dev, "Name");
-                string devType = GetStr(dev, "TypeIdentifier");
-                var items = GetProp(dev, "DeviceItems") as IEnumerable;
+                string devName = TiaReflect.GetStr(dev, "Name");
+                string devType = TiaReflect.GetStr(dev, "TypeIdentifier");
+                var items = TiaReflect.GetProp(dev, "DeviceItems") as IEnumerable;
                 if (items == null) continue;
                 foreach (object item in items)
                 {
                     foreach (var found in WalkDeviceItem(item, swContainerType, plcSwType))
                     {
                         if (!seenPlcs.Add(found.Value)) continue;
-                        var parsed = DeviceIds.Parse(GetStr(found.Key, "TypeIdentifier"), devType);
-                        string plcName = GetStr(found.Value, "Name");
+                        var parsed = DeviceIds.Parse(TiaReflect.GetStr(found.Key, "TypeIdentifier"), devType);
+                        string plcName = TiaReflect.GetStr(found.Value, "Name");
                         string id = projName + "/" + devName + "/" + plcName + "#" + idx;
                         idx++;
                         yield return new KeyValuePair<object, ProgramInfo>(
@@ -310,12 +279,12 @@ namespace S7Tia
                 object cont = mi.MakeGenericMethod(swContainerType).Invoke(item, null);
                 if (cont != null)
                 {
-                    object sw = GetProp(cont, "Software");
+                    object sw = TiaReflect.GetProp(cont, "Software");
                     if (sw != null && plcSwType.IsInstanceOfType(sw))
                         yield return new KeyValuePair<object, object>(item, sw);
                 }
             }
-            var children = GetProp(item, "DeviceItems") as IEnumerable;
+            var children = TiaReflect.GetProp(item, "DeviceItems") as IEnumerable;
             if (children != null)
             {
                 foreach (object child in children)
@@ -341,31 +310,31 @@ namespace S7Tia
 
         void WalkBlockGroup(object group, string folder, List<KeyValuePair<object, BlockEntry>> outList)
         {
-            var blocks = GetProp(group, "Blocks") as IEnumerable;
+            var blocks = TiaReflect.GetProp(group, "Blocks") as IEnumerable;
             if (blocks != null)
             {
                 foreach (object b in blocks)
                 {
                     outList.Add(new KeyValuePair<object, BlockEntry>(b, new BlockEntry
                     {
-                        Name = GetStr(b, "Name"),
+                        Name = TiaReflect.GetStr(b, "Name"),
                         Kind = b.GetType().Name,
-                        Number = GetInt(b, "Number"),
-                        Language = GetStr(b, "ProgrammingLanguage"),
+                        Number = TiaReflect.GetInt(b, "Number"),
+                        Language = TiaReflect.GetStr(b, "ProgrammingLanguage"),
                         Folder = folder,
-                        Consistent = GetBool(b, "IsConsistent"),
-                        KnowHow = GetBool(b, "IsKnowHowProtected"),
-                        Modified = GetIsoDate(b, "ModifiedDate"),
-                        CodeModified = GetIsoDate(b, "CodeModifiedDate")
+                        Consistent = TiaReflect.GetBool(b, "IsConsistent"),
+                        KnowHow = TiaReflect.GetBool(b, "IsKnowHowProtected"),
+                        Modified = TiaReflect.GetIsoDate(b, "ModifiedDate"),
+                        CodeModified = TiaReflect.GetIsoDate(b, "CodeModifiedDate")
                     }));
                 }
             }
-            var groups = GetProp(group, "Groups") as IEnumerable;
+            var groups = TiaReflect.GetProp(group, "Groups") as IEnumerable;
             if (groups != null)
             {
                 foreach (object g in groups)
                 {
-                    string gName = GetStr(g, "Name");
+                    string gName = TiaReflect.GetStr(g, "Name");
                     string sub = string.IsNullOrEmpty(folder) ? gName : folder + "/" + gName;
                     WalkBlockGroup(g, sub, outList);
                 }
@@ -374,31 +343,31 @@ namespace S7Tia
 
         void WalkTypeGroup(object group, string folder, List<KeyValuePair<object, BlockEntry>> outList)
         {
-            var types = GetProp(group, "Types") as IEnumerable;
+            var types = TiaReflect.GetProp(group, "Types") as IEnumerable;
             if (types != null)
             {
                 foreach (object t in types)
                 {
                     outList.Add(new KeyValuePair<object, BlockEntry>(t, new BlockEntry
                     {
-                        Name = GetStr(t, "Name"),
+                        Name = TiaReflect.GetStr(t, "Name"),
                         Kind = "UDT",
                         Number = 0,
                         Language = "UDT",
                         Folder = folder,
-                        Consistent = GetBool(t, "IsConsistent"),
-                        KnowHow = GetBool(t, "IsKnowHowProtected"),
-                        Modified = GetIsoDate(t, "ModifiedDate"),
+                        Consistent = TiaReflect.GetBool(t, "IsConsistent"),
+                        KnowHow = TiaReflect.GetBool(t, "IsKnowHowProtected"),
+                        Modified = TiaReflect.GetIsoDate(t, "ModifiedDate"),
                         CodeModified = ""
                     }));
                 }
             }
-            var groups = GetProp(group, "Groups") as IEnumerable;
+            var groups = TiaReflect.GetProp(group, "Groups") as IEnumerable;
             if (groups != null)
             {
                 foreach (object g in groups)
                 {
-                    string gName = GetStr(g, "Name");
+                    string gName = TiaReflect.GetStr(g, "Name");
                     string sub = string.IsNullOrEmpty(folder) ? gName : folder + "/" + gName;
                     WalkTypeGroup(g, sub, outList);
                 }
@@ -409,9 +378,9 @@ namespace S7Tia
         {
             object plc = PickPlc(program);
             var all = new List<KeyValuePair<object, BlockEntry>>();
-            object bg = GetProp(plc, "BlockGroup");
+            object bg = TiaReflect.GetProp(plc, "BlockGroup");
             if (bg != null) WalkBlockGroup(bg, "", all);
-            object tg = GetProp(plc, "TypeGroup");
+            object tg = TiaReflect.GetProp(plc, "TypeGroup");
             if (tg != null) WalkTypeGroup(tg, "", all);
             return all.Select(kv => kv.Value).ToList();
         }
@@ -437,12 +406,12 @@ namespace S7Tia
         {
             object plc = PickPlc(program);
             var all = new List<KeyValuePair<object, BlockEntry>>();
-            object bg = GetProp(plc, "BlockGroup");
+            object bg = TiaReflect.GetProp(plc, "BlockGroup");
             if (bg != null) WalkBlockGroup(bg, "", all);
-            object tg = GetProp(plc, "TypeGroup");
+            object tg = TiaReflect.GetProp(plc, "TypeGroup");
             if (tg != null) WalkTypeGroup(tg, "", all);
 
-            var extGroup = GetProp(plc, "ExternalSourceGroup");
+            var extGroup = TiaReflect.GetProp(plc, "ExternalSourceGroup");
             MethodInfo genMethod = FindGenerateSource(extGroup, out Type genElemType);
             var genOptsType = TiaType("Siemens.Engineering.SW.ExternalSources.GenerateOptions");
             object genOptsNone = Enum.Parse(genOptsType, "None");
@@ -461,7 +430,8 @@ namespace S7Tia
             {
                 foreach (string reqName in names)
                 {
-                    var matches = all.Where(kv => string.Equals(kv.Value.Name, reqName, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var wanted = BlockLookup.Match(all.Select(kv => kv.Value), reqName);
+                    var matches = all.Where(kv => wanted.Contains(kv.Value)).ToList();
                     if (matches.Count == 0)
                         results.Add(new ExportOutcome { Name = reqName, Error = "not found" });
                     else
@@ -523,9 +493,10 @@ namespace S7Tia
             string name,
             string device,
             List<CreateFileInput> files,
-            Action<int, int, string> onProgress)
+            Action<int, int, string> onProgress,
+            List<BlockRename> renames = null)
         {
-            return ProjectWriter.CreateProject(this, _portal, dir, name, device, files, new List<TagInput>(), onProgress);
+            return ProjectWriter.CreateProject(this, _portal, dir, name, device, files, new List<TagInput>(), renames, onProgress);
         }
 
         public CreateResult CreateProjectWithTags(
@@ -534,9 +505,18 @@ namespace S7Tia
             string device,
             List<CreateFileInput> files,
             List<TagInput> tags,
-            Action<int, int, string> onProgress)
+            Action<int, int, string> onProgress,
+            List<BlockRename> renames = null,
+            List<TechObjectInput> techObjects = null,
+            List<ObAttributeInput> obAttributes = null,
+            List<TechParamInput> techParams = null)
         {
-            return ProjectWriter.CreateProject(this, _portal, dir, name, device, files, tags, onProgress);
+            return ProjectWriter.CreateProject(this, _portal, dir, name, device, files, tags, renames, onProgress, techObjects, obAttributes, techParams);
+        }
+
+        public List<BlockRenameOutcome> RenameBlocks(object plc, List<BlockRename> renames, Action<int, int, string> onProgress)
+        {
+            return ProjectWriter.RenameBlocks(plc, renames, onProgress);
         }
 
         public void Dispose()

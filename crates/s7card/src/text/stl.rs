@@ -103,19 +103,17 @@ fn resolve_ident(ident: Node<'_, '_>, unknowns: &mut usize) -> String {
             } else if name.starts_with(['#', '%']) {
                 name
             } else {
-                format!("#{name}")
+                format!("#{}", quote_dotted(&name))
             }
         }
         ("Global", "GlobalAccess") => {
             if name.is_empty() {
                 *unknowns += 1;
                 "??stl.Operand:Global/GlobalAccess:no_name??".to_owned()
-            } else if !name.starts_with(['"', '%'])
-                && let Some((head, tail)) = name.split_once('.')
-            {
-                format!("{}.{tail}", quote_if_needed(head))
+            } else if name.starts_with('%') {
+                name
             } else {
-                quote_if_needed(&name)
+                quote_dotted(&name)
             }
         }
         ("Global", "SimpleAccess") => {
@@ -471,4 +469,54 @@ pub(crate) fn render_stl_network(
         }
     }
     lines.join("\n")
+}
+
+fn quote_segment(seg: &str) -> String {
+    match seg.split_once('[') {
+        Some((base, rest)) if !seg.starts_with('"') => format!("{}[{rest}", quote_if_needed(base)),
+        _ => quote_if_needed(seg),
+    }
+}
+
+/// Quotes every member of an operand path. A dot inside quotes or inside an
+/// array subscript (`"A.B".C[#Idx.N]`) does not separate members; names
+/// already quoted and subscripts stay as they are.
+fn quote_dotted(name: &str) -> String {
+    let (mut quoted, mut depth, mut start) = (false, 0usize, 0usize);
+    let mut parts = Vec::new();
+    for (at, ch) in name.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            '[' if !quoted => depth += 1,
+            ']' if !quoted => depth = depth.saturating_sub(1),
+            '.' if !quoted && depth == 0 => {
+                parts.push(quote_segment(&name[start..at]));
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(quote_segment(&name[start..]));
+    parts.join(".")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_dotted;
+
+    #[test]
+    fn members_are_quoted_one_by_one() {
+        for (name, text) in [
+            ("Plain.Speed", "Plain.Speed"),
+            ("Axis.Fb.Done", "Axis.\"Fb\".Done"),
+            ("\"My DB\".To._1", "\"My DB\".\"To\"._1"),
+            ("\"A.B\".Fb1", "\"A.B\".\"Fb1\""),
+            ("A.\"x y.z\".Fb", "A.\"x y.z\".\"Fb\""),
+            ("Fb1[3].Ok", "\"Fb1\"[3].Ok"),
+            ("A[#Idx.N].Fb", "A[#Idx.N].\"Fb\""),
+            ("\"x y\"[1,2].Ok", "\"x y\"[1,2].Ok"),
+        ] {
+            assert_eq!(quote_dotted(name), text);
+        }
+    }
 }

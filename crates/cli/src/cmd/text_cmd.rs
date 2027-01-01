@@ -10,7 +10,9 @@ enum BuildTarget {
 }
 
 #[derive(clap::Args)]
-/// Write the import sources of the recovered project for STEP 7
+/// Write import sources for STEP 7 or TIA Portal
+///
+/// For a stored S7-1500 card use build PLANT.sclb OUT --target tia [--dicts DIR].
 ///
 /// One source per block into OUT/<plc>/ for each block folder: the lifted SCL of every FC and FB written in SCL that lifts (<type><number>_<symbol>.scl, under the accepted names, with their comments, an option line first), the sources of the DBs and UDTs with the layer's names (.awl, as the view shows them), the symbol table (Symbols.sdf) and order.txt, the order to compile them in (one BLOCK<TAB>FILE line per block: callee before caller, UDT before what uses it, FB before its instance DBs; BLOCK<TAB>copy for a block that does not lift, STL, LAD or an SCL block the lifter refuses, to be taken over as the project holds it; the layer's names of such a block are left out, as its copy keeps its own, and a `names` line says so). Every file is cp1252 with CRLF line ends. OUT is refused when it holds files but no record of a previous build
 pub struct Build {
@@ -24,6 +26,9 @@ pub struct Build {
     /// not with --patch, and SFC/SFB are not written)
     #[arg(long, value_enum, default_value_t = BuildTarget::Step7, value_name = "TARGET")]
     target: BuildTarget,
+    /// XML dictionary folder for an S7-1500 card project
+    #[arg(long, value_name = "DIR")]
+    dicts: Option<PathBuf>,
     /// Only this block folder, by id as `project folders` lists it (e.g. 00000012). OUT gets one directory per built program named after the S7 program (e.g. Bausteine or Bausteine_00000012), which is what `vm import --folder` expects
     #[arg(long)]
     folder: Option<String>,
@@ -38,7 +43,7 @@ pub struct Build {
     stl_sources: bool,
     /// Ignore the ledger's results for the STL sources: write again a block the last import or
     /// verify sent back to copy (`--stl-sources`)
-    #[arg(long, requires = "stl_sources")]
+    #[arg(long)]
     retry_stl_sources: bool,
     /// The build imported before (OUT itself, say): <plc>/patch.txt is order.txt with every block that need not compile again as `copy`, for s7daemon-cli import-build --order-file patch.txt over the project that import made. A block compiles again when its source is not the base's, when it failed in the base's import (BASE/<plc>/import.json, which vm import and import-build leave), or it names one that compiles again (a caller, an instance DB, a user of a UDT)
     #[arg(long, value_name = "BASE")]
@@ -54,6 +59,7 @@ impl Build {
             project,
             out,
             target,
+            dicts,
             folder,
             proposed,
             stl_sources,
@@ -61,6 +67,30 @@ impl Build {
             patch,
             allow_stale_callers,
         } = self;
+        if let Some(store) = sclbench_cli::io::card::project::open(&project)? {
+            let usage =
+                "S7-1500 card project: use build PLANT.sclb OUT --target tia [--dicts DIR] only";
+            if target != BuildTarget::Tia
+                || folder.is_some()
+                || proposed
+                || stl_sources
+                || retry_stl_sources
+                || patch.is_some()
+                || allow_stale_callers
+            {
+                return Err(Failure::input(usage));
+            }
+            let out = out.as_deref().ok_or_else(|| Failure::input(usage))?;
+            return sclbench_cli::io::card_build::build_project(store, out, dicts.as_deref());
+        }
+        if dicts.is_some() {
+            return Err(Failure::input("--dicts requires an S7-1500 card project"));
+        }
+        if retry_stl_sources && !stl_sources {
+            return Err(Failure::diagnostics(
+                "--retry-stl-sources requires --stl-sources",
+            ));
+        }
         let target = match target {
             BuildTarget::Step7 => project::build::Target::Step7,
             BuildTarget::Tia => project::build::Target::Tia,
@@ -233,6 +263,9 @@ impl View {
 ///
 /// Draw the project as a read-only folder of text files for an agent that names the variables. One live block folder holding blocks is exported at the root; with several nonempty live folders each program gets its own top-level folder (`Bausteine/`, `Bausteine_<id>/`, ...), and empty live folders are left out (a wholly empty project marks them empty). Inside: blocks/ (the lifted SCL of an FC or FB, else its STL; the names accepted and the proposals waiting, each proposal marked `// proposed #ID: comment` at its declaration; a first line with the block's symbol, callers and instance DBs), db/ (a DB's members with values and comments, then who writes and reads each), udt/, symbols.csv, io.csv (the IO list, when imported), calls.md (who calls each block with the actuals), INDEX.md (what lies where; the STRUCTs laid out alike, those the code passes into each other (calls, block moves, whole assignments; the evidence per pair) apart from those alike only; the unnamed, proposed and accepted counts per block, the order of work from the bottom of the call graph up, how a name is given). Edits in the folder mean nothing: it is drawn again, writing only the files that changed, after propose, rename, accept, reject, withdraw, recheck --withdraw and view --apply, as the store remembers its export folders. `--refresh` draws again by hand (DIR, or every remembered folder without it)
 pub struct Export {
+    /// XML dictionary folder for an S7-1500 card
+    #[arg(long)]
+    dicts: Option<PathBuf>,
     /// The .sclb
     project: PathBuf,
     /// The export folder (default: export/ beside the .sclb); empty, absent or an earlier export of this project
@@ -248,7 +281,20 @@ impl Export {
             project,
             dir,
             refresh,
+            dicts,
         } = self;
+        use sclbench_cli::io::card;
+        if let Some(store) = card::project::open(&project)? {
+            if refresh {
+                return Err(Failure::input(
+                    "S7-1500 card: export to a new or empty folder without --refresh",
+                ));
+            }
+            return sclbench_cli::io::card_text::export(store, &project, dir, dicts.as_deref());
+        }
+        if dicts.is_some() {
+            return Err(Failure::input("--dicts requires an S7-1500 card project"));
+        }
         project::export::run(&project, dir.as_deref(), refresh)
     }
 }

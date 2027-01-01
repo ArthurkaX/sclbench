@@ -434,6 +434,10 @@ Counts are printed at the end; the exit code is 0 only when every block is `equa
 `rounded`, 1 otherwise. It compares texts only, not behaviour and not compiled code.
 Tags named in the build's `tia-tags.txt` are matched with their addresses. TIA Portal names any other
 absolute address by a tag of its own (`Tag_1`): such addresses are counted and not checked.
+A block renamed in TIA Portal (see `tia-block-names.txt` below) is still matched with its build
+text: the export file is found by its TIA name and the names inside the export text are mapped back
+to the build's block number names before comparing. This holds for exports from `tia export` and
+`tia sync` as well.
 
 ## 10. VM setup (once)
 
@@ -817,12 +821,39 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
   before their users, FBs before their instance DBs and callers (FBs reading each other's
   instance DBs go in first as their declarations alone, from `interface/`; a cycle left is noted in
   `tia-notes.txt`), `tia-tags.txt` from the card tag tables (user constants are counted and noted),
+  a `NAME.xml` (SimaticML) for an FB or a ProgramCycle, CyclicInterrupt or PostServo OB whose
+  networks are LAD and/or SCL within the known rules (FB calls on `en`, TON with a typed time,
+  R_TRIG, PUT/GET, PID_Compact, indexed array members, ten instruction versions and the proven SCL
+  nodes, symbols and instructions), listed last in `tia-order.txt` (any other LAD/SCL block is left
+  out with the reason; a cyclic interrupt OB whose cycle time the card does not give is noted in
+  `tia-notes.txt`, as TIA then uses its default 100 ms),
+  `tia-tech-objects.txt` when the card has motion technology objects (`IDBofFBT`, made by TIA with
+  default parameters),
   `tia-device.txt` when the block property documents' `Mlfb` and `FwVersion` agree and match a
   plain order number of class 72 (otherwise no file and a note), and `tia-left-out.txt` naming each
   block left out for `??`, LAD/FBD/Motion networks, know-how protection or being a Siemens library
   block TIA already has. Its callers stay in the order with a note naming what they miss, and the
   written and left-out counts add up to `card list`.
-- Write TIA external sources from the `.sclb`:
+- To keep a card for later, run `sclbench import --card CARD PLANT.sclb` with the folder or
+  image and a new project path. The project contains the entire card, including unused image
+  sectors. Protect it like the original. Run `sclbench status PLANT.sclb` to list the blocks,
+  `sclbench docs PLANT.sclb` / `sclbench docs PLANT.sclb add FILE... [--replace]` to keep the
+  plant's text documents in the project, and `sclbench export PLANT.sclb DIR [--dicts DIR]` to
+  review their text, `docs/`, and `INDEX.md`.
+  Run `sclbench build PLANT.sclb OUT --target tia [--dicts DIR]` with a new or empty output
+  folder. This writes the same files as the direct card build above, even after the card is
+  removed. Check `tia-left-out.txt` and `tia-notes.txt` before creating the TIA project.
+  Export and build use the external XML dictionaries in the card-dicts cache unless you
+  give their folder with `--dicts`. Classic build options are refused for cards.
+- Compare two S7-1500 cards (folder, `.img`, or card `.sclb`):
+  `sclbench card diff A B [--json] [--text BLOCK] [--dicts DIR]`. Blocks are matched by type and
+  number (with unique same-kind, same-name unmatched pairs reported as renumbered) and classified
+  as equal, code/text differs, only start values differ (DB), only comments differ, name or number
+  differs, only in A, only in B, or not comparable (when protected, unrendered networks, or `??`
+  gaps are present; with the same gaps on both sides and another readable text it is a difference). Tag tables report added, removed, and changed tags (name, type, address,
+  comment). `--text BLOCK` prints a unified diff of that block's rendered text. Exit code is `0`
+  when nothing compared differs and `1` when differences are found.
+- Write TIA external sources from a STEP 7 Classic `.sclb`:
   `sclbench build PLANT.sclb OUT --target tia`.
   The output folder holds `tia-order.txt`, `tia-notes.txt`, `tia-tags.txt` when the program has
   I/Q/M/T/C symbols (UTF-8, tab separated name, TIA type, TIA address, comment; block, DB, UDT, SFC
@@ -831,7 +862,12 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
   are noted and left out), `tia-device.txt` when the classic project links the program to a unique
   S7-300 CPU record in `hOmSave7/s7hstatx/<id>.s7h`, and `tia-graphic.txt` when written OB, FC or FB
   blocks were LAD or FBD in the original (`BLOCK<TAB>LAD|FBD`, one line per block in `tia-order.txt`;
-  no file when none; one report line has the counts).
+  no file when none; one report line has the counts). When written OB, FC, FB or DB blocks have a
+  symbol name in the program's symbol table (including names sclbench gave the block), it also writes
+  `tia-block-names.txt` (`BLOCK<TAB>NAME`, one line per block; no file without symbols). A name is
+  left out and noted in `tia-notes.txt` when it is empty, longer than TIA's limit of 125 characters,
+  holds a control character or `"`, is the name of another block, equals a tag in `tia-tags.txt` or
+  is a block number name of the build (all compared without case); the block keeps its number name.
 - Failsafe blocks (header language 31, 33, 34, 35 or 39) and Siemens communication library blocks
   calling SFC 131-134 (`FAMILY COMM`, `AUTHOR SIMATIC`) are left out of `tia-order.txt` and listed in
   `tia-left-out.txt` with the reason. Their callers stay in the order with a `tia-notes.txt` line naming
@@ -847,6 +883,13 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
   `--device` overrides `tia-device.txt`; without either, the command refuses and names both ways.
   If TIA Portal does not support the classic CPU or firmware, it fails with TIA's error and does
   not substitute another CPU (pass `--device` to pick one explicitly).
+- `s7daemon-cli tia create` reads `tia-block-names.txt`, if present: after the last import round and
+  its compile it sets `PlcBlock.Name` of each named block through Openness, compiles again and saves.
+  A name TIA refuses (for example one already taken in the CPU) is printed and logged; the block keeps
+  its number name and the create does not fail. The command prints `N blocks renamed, M kept their
+  number` and one line per refusal; `--keep-numbers` turns the renaming off. The tray's create path
+  does the same, and its LAD/FBD hint names the blocks as the user will then see them. UDTs are not
+  renamed yet.
 - `s7daemon-cli tia create` reads `tia-tags.txt` and makes the tags through Openness in a tag table
   named `sclbench` before the block sources: `PlcSoftware.TagTableGroup.TagTables.Create` and
   `TagTable.Tags.Create(name, dataTypeName, logicalAddress)`. Comments are written through the
@@ -854,10 +897,41 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
   TIA refuses is logged as `TAG COMMENT FAILED name: reason` without failing the tag. A tag TIA
   refuses is logged as `TAG FAILED name: reason`, the run goes on, and the summary ends with
   `N tags, M failed`. A build without `tia-tags.txt` works as before.
+- `s7daemon-cli tia create` reads `tia-tech-objects.txt`, if present (`NAME<TAB>TYPE<TAB>VERSION<TAB>NUMBER`,
+  `NUMBER` optional): after the tags and before the first block it creates each object through
+  `PlcSoftware.TechnologicalObjectGroup.TechnologicalObjects.Create(name, type, version)` and sets
+  `AutoNumber = false` and `Number` when given. A failing object or refused number is logged and
+  the rest go on. The summary and `tia-create.log` note once that parameters and hardware links
+  are TIA's defaults and must be set by the user (so compile errors about drive/encoder telegram
+  addresses are expected). A build without `tia-tech-objects.txt` works as before.
+- `s7daemon-cli tia create` reads `tia-ob-attributes.txt`, if present
+  (`BLOCK_NAME<TAB>CYCLE_US<TAB>PHASE_US<TAB>PRIORITY`, `-` = not given, `#` comments allowed;
+  every block name must appear in `tia-order.txt`): after import and renaming and before the
+  final compile it sets `CyclicTime`, `PhaseOffset`, and `PriorityNumber` via Openness
+  `SetAttribute`, skipping values already equal and reading back written values. Refused,
+  missing, or read-only attributes are logged as `OB ATTR FAILED` without stopping the create.
+  A build without `tia-ob-attributes.txt` works as before.
+  `card build` writes `tia-ob-attributes.txt` for written OBs whose event object in class
+  `00000003/0` is reached through the OB's `0xA4` link (cycle/phase for cyclic interrupts only,
+  skipping non-divisible values with a note; no rows for MC-* OBs; no priority for OB1/OB80).
+- `card build` also writes `tia-tech-parameters.txt` (`OBJECT_NAME<TAB>PARAMETER<TAB>TYPE<TAB>VALUE`)
+  for `TO_PositioningAxis` / `TO_SynchronousAxis` 4.0 objects in `tia-tech-objects.txt`, resolving
+  member names through the card's own `TO_Struct_*` UDT XML (skipping telegram pointers silently
+  and writing drive/encoder parameters as notes). `s7daemon-cli tia create` sets them through
+  Openness `Parameters.Find(name).Value` (`DynamicLimits.*` before `DynamicDefaults.*`, one retry
+  for refused rows, read-back verification, non-fatal failures).
 - When the build has `tia-graphic.txt`, `s7daemon-cli tia create` prints at its end a short text
   naming those blocks by language; the tray's result gives their count and the menu command. In TIA Portal select them in the project
   tree, right click, "Switch programming language" > FBD or LAD: TIA redraws network by network, keeps
-  what it cannot draw as STL, and does not keep row comments. The menu step was checked on S7-300/400; on S7-1500 this was not checked.
+  what it cannot draw as STL, and does not keep row comments.
+  This works on an S7-300/400 CPU only; on S7-1500 TIA offers the menu greyed out. For an S7-1500, make the
+  project with an S7-300/400 CPU, switch the blocks there, compile, then right click the PLC,
+  "Migrate to S7-1500": the migration refuses a program that is not compiled, and the blocks stay
+  LAD or FBD on the new CPU (checked with one FBD block from a 319F to a 1518F). Read TIA's migration log: it
+  lists the networks calling instructions an S7-1500 no longer has (3 blocks of 90 in that program).
+- On S7-1500, TIA gives a block from a source optimized access unless the source says otherwise, and a program from
+  STEP 7 reads its DBs by address. So every block is written with `{ S7_Optimized_Access := 'FALSE' }`. STL
+  that relies on registers an S7-1500 does not keep (the RLO and the open DB after a call) still has to be changed by hand.
 - What is **not** carried over: hardware configuration, networks/subnets, LAD/FBD/GRAPH as original
   graphical networks, and the full `Symbols.sdf` (only its I/Q/M/T/C rows go into `tia-tags.txt`; TIA
   still generates automatic tags for direct addresses the table does not name).

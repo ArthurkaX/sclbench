@@ -9,6 +9,7 @@
 //! kept as they came, in the encoding they came in.
 
 mod accept;
+pub mod card;
 mod edits;
 mod keep;
 mod merge;
@@ -197,6 +198,7 @@ pub struct Original {
 
 #[derive(Debug)]
 pub enum Error {
+    CardProject(PathBuf),
     Sqlite(rusqlite::Error),
     /// The file is no `.sclb`, or one this version cannot read.
     NotAProject {
@@ -251,6 +253,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Sqlite(error) => write!(f, "project store: {error}"),
+            Error::CardProject(path) => write!(f, "{}: {}", path.display(), card::REFUSAL),
             Error::NotAProject { path, why } => {
                 write!(f, "{}: not a sclbench project: {why}", path.display())
             }
@@ -309,6 +312,101 @@ impl fmt::Display for Error {
             ),
         }
     }
+}
+
+pub(crate) fn add_document_in(
+    conn: &mut Connection,
+    name: &str,
+    from: &Path,
+    bytes: &[u8],
+    replace: bool,
+) -> Result<(i64, bool), Error> {
+    let existing = find_named_original_in(conn, OriginalKind::Document, name)?;
+    if existing.is_some() && !replace {
+        return Err(Error::DocumentExists(name.to_owned()));
+    }
+    keep_named_original_in(conn, OriginalKind::Document, name, existing, from, bytes)
+}
+
+pub(crate) fn documents_in(conn: &Connection) -> Result<Vec<Document>, Error> {
+    let mut select = conn.prepare(
+        "SELECT o.id, f.path, o.imported_from, o.imported_at, f.bytes
+         FROM original o JOIN original_file f ON f.original = o.id
+         WHERE o.kind = ?1 ORDER BY o.id",
+    )?;
+    let rows = select.query_map([OriginalKind::Document.code()], |row| {
+        Ok(Document {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            imported_from: row.get(2)?,
+            imported_at: row.get(3)?,
+            bytes: row.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn find_named_original_in(
+    conn: &Connection,
+    kind: OriginalKind,
+    name: &str,
+) -> Result<Option<i64>, Error> {
+    let mut select = conn.prepare(
+        "SELECT o.id FROM original o JOIN original_file f ON f.original = o.id
+         WHERE o.kind = ?1 AND f.path = ?2 ORDER BY o.id",
+    )?;
+    let mut rows = select.query([kind.code(), name])?;
+    Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
+}
+
+fn keep_named_original_in(
+    conn: &mut Connection,
+    kind: OriginalKind,
+    name: &str,
+    existing: Option<i64>,
+    from: &Path,
+    bytes: &[u8],
+) -> Result<(i64, bool), Error> {
+    let tx = conn.transaction()?;
+    let replaced = match existing {
+        Some(old) => {
+            tx.execute("DELETE FROM original_file WHERE original = ?1", [old])?;
+            tx.execute("DELETE FROM original WHERE id = ?1", [old])?;
+            true
+        }
+        None => false,
+    };
+    tx.execute(
+        "INSERT INTO original (kind, imported_from) VALUES (?1, ?2)",
+        params![kind.code(), from.display().to_string()],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO original_file (original, path, bytes) VALUES (?1, ?2, ?3)",
+        params![id, name, bytes],
+    )?;
+    let action = match replaced {
+        true => "replace",
+        false => "import",
+    };
+    tx.execute(
+        "INSERT INTO history (source, action, detail) VALUES ('user', ?1, ?2)",
+        params![
+            action,
+            format!(
+                "{} {name} from {} ({} bytes){}",
+                kind.code(),
+                from.display(),
+                bytes.len(),
+                match replaced {
+                    true => ", in place of the one kept before",
+                    false => "",
+                },
+            )
+        ],
+    )?;
+    tx.commit()?;
+    Ok((id, replaced))
 }
 
 impl std::error::Error for Error {}
@@ -429,6 +527,9 @@ impl Store {
         };
         match meta("format") {
             Ok(Some(format)) if format == FORMAT => {}
+            Ok(Some(format)) if format == card::FORMAT => {
+                return Err(Error::CardProject(path.to_owned()));
+            }
             _ => return Err(not("no sclbench header".into())),
         }
         let schema = meta("schema")?.and_then(|s| s.parse::<i64>().ok());
@@ -631,11 +732,7 @@ impl Store {
         bytes: &[u8],
         replace: bool,
     ) -> Result<(i64, bool), Error> {
-        let existing = self.find_named_original(OriginalKind::Document, name)?;
-        if existing.is_some() && !replace {
-            return Err(Error::DocumentExists(name.to_owned()));
-        }
-        self.keep_named_original(OriginalKind::Document, name, existing, from, bytes)
+        add_document_in(&mut self.conn, name, from, bytes, replace)
     }
 
     /// Keeps an HMI panel: its bytes whole under `name`. A name kept by
@@ -746,68 +843,6 @@ impl Store {
                 action,
                 format!(
                     "{} {name} from {} ({} bytes, sha256 {hash}){}",
-                    kind.code(),
-                    from.display(),
-                    bytes.len(),
-                    match replaced {
-                        true => ", in place of the one kept before",
-                        false => "",
-                    },
-                )
-            ],
-        )?;
-        tx.commit()?;
-        Ok((id, replaced))
-    }
-
-    /// The id of the original of `kind` kept under `name`, when there is one.
-    fn find_named_original(&self, kind: OriginalKind, name: &str) -> Result<Option<i64>, Error> {
-        let mut select = self.conn.prepare(
-            "SELECT o.id FROM original o JOIN original_file f ON f.original = o.id
-             WHERE o.kind = ?1 AND f.path = ?2 ORDER BY o.id",
-        )?;
-        let mut rows = select.query([kind.code(), name])?;
-        Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
-    }
-
-    /// Keeps one named original whole, replacing the earlier one in place
-    /// when there is one, and writes the history row.
-    fn keep_named_original(
-        &mut self,
-        kind: OriginalKind,
-        name: &str,
-        existing: Option<i64>,
-        from: &Path,
-        bytes: &[u8],
-    ) -> Result<(i64, bool), Error> {
-        let tx = self.conn.transaction()?;
-        let replaced = match existing {
-            Some(old) => {
-                tx.execute("DELETE FROM original_file WHERE original = ?1", [old])?;
-                tx.execute("DELETE FROM original WHERE id = ?1", [old])?;
-                true
-            }
-            None => false,
-        };
-        tx.execute(
-            "INSERT INTO original (kind, imported_from) VALUES (?1, ?2)",
-            params![kind.code(), from.display().to_string()],
-        )?;
-        let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO original_file (original, path, bytes) VALUES (?1, ?2, ?3)",
-            params![id, name, bytes],
-        )?;
-        let action = match replaced {
-            true => "replace",
-            false => "import",
-        };
-        tx.execute(
-            "INSERT INTO history (source, action, detail) VALUES ('user', ?1, ?2)",
-            params![
-                action,
-                format!(
-                    "{} {name} from {} ({} bytes){}",
                     kind.code(),
                     from.display(),
                     bytes.len(),
@@ -951,21 +986,7 @@ impl Store {
 
     /// The documents, oldest first, each under the name it was kept as.
     pub fn documents(&self) -> Result<Vec<Document>, Error> {
-        let mut select = self.conn.prepare(
-            "SELECT o.id, f.path, o.imported_from, o.imported_at, f.bytes
-             FROM original o JOIN original_file f ON f.original = o.id
-             WHERE o.kind = ?1 ORDER BY o.id",
-        )?;
-        let rows = select.query_map([OriginalKind::Document.code()], |row| {
-            Ok(Document {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                imported_from: row.get(2)?,
-                imported_at: row.get(3)?,
-                bytes: row.get(4)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        documents_in(&self.conn)
     }
 
     /// The originals, oldest first.

@@ -16,7 +16,7 @@ mod text_cmd;
 mod verify_cmd;
 mod vm_cmd;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use sclbench_cli::{exit, exit::Failure};
 
 #[derive(Parser)]
@@ -81,7 +81,23 @@ fn main() {
 }
 
 fn run() -> Result<(), Failure> {
-    let command = Args::parse().command;
+    let matches = Args::command().get_matches();
+    let is_card_diff = matches.subcommand_name() == Some("card")
+        && matches
+            .subcommand()
+            .and_then(|(_, sub)| sub.subcommand_name())
+            == Some("diff");
+    if !is_card_diff
+        && !matches!(
+            matches.subcommand_name(),
+            Some("status" | "export" | "build" | "docs")
+        )
+    {
+        misc_cmd::refuse_card_projects(&matches)?;
+    }
+    let command = Args::from_arg_matches(&matches)
+        .unwrap_or_else(|error| error.exit())
+        .command;
     if !matches!(command, Command::Sysif(_)) {
         let prepared = sclbench_cli::sysif::prepare();
         if let Some(warning) = prepared.startup_warning() {

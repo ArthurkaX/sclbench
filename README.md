@@ -74,7 +74,8 @@ into STEP 7, and keep the history.
   TIA Portal, with its tags and the order to compile them in, and `s7daemon` makes a new TIA
   project from them (see below).
 - **S7-1500 memory cards.** `sclbench card` reads the blocks, comments and tag tables that a
-  card holds, writes them as text and prepares a TIA Portal project from them (see below).
+  card holds, writes them as text, compares two cards and prepares a TIA Portal project from a card,
+  ladder networks and axes included (see below).
 - **A report for colleagues:** one self-contained HTML file with the summary, every block
   with its STL and SCL, and the names.
 
@@ -151,7 +152,8 @@ Openness`; tried with V18 only. TIA asks each time whether the program may conne
 - LAD and FBD come back in TIA itself: the build lists the blocks that were LAD or FBD in
   `tia-graphic.txt`; select them in TIA's project tree, right click, `Switch programming language`. TIA
   redraws them network by network and leaves in STL what it cannot draw (on a real S7-300 program it
-  drew 422 of 443 networks; not tried on S7-1500). Comments of single STL rows are lost there.
+  drew 422 of 443 networks). It does this on an S7-300/400 CPU only: for an S7-1500, switch and compile there, then
+  use TIA's `Migrate to S7-1500`. Comments of single STL rows are lost there.
 - `sclbench tia-verify BUILD EXPORT` compares the texts TIA exports with the build, block by block.
   It compares texts, not behaviour: no program has been run from TIA Portal yet.
 - Failsafe blocks are never generated: `sclbench project failsafe PLANT.sclb [--out FILE.html]`
@@ -173,6 +175,8 @@ sclbench card text CARD OUT              # SCL, STL, DB and UDT texts with their
 sclbench card tags CARD tags.csv         # the PLC tags, in the table sclbench io import reads
 sclbench card xml  CARD OUT              # the documents as the card holds them
 sclbench card build CARD OUT             # TIA Portal build folder: flat sources, order, tags and device
+sclbench card diff A B                   # two cards: blocks, tags and texts that differ
+sclbench import --card CARD PLANT.sclb   # keep the card in a project: status, export, docs, build
 ```
 
 `s7daemon-cli tia create --build OUT --into NEW_DIR` makes a TIA Portal project from that build folder.

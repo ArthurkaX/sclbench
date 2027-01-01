@@ -171,6 +171,75 @@ fn cli_usage_errors_exit_2() {
         assert_eq!(cli::main(&bad), 2, "expected exit 2 for {bad:?}");
     }
     assert!(parse_sub_args(&["sync".into(), "--json".into()]).is_ok());
+    let created = parse_sub_args(&[
+        "create".into(),
+        "--build".into(),
+        "B".into(),
+        "--into".into(),
+        "O".into(),
+        "--keep-numbers".into(),
+    ])
+    .unwrap();
+    assert!(created.keep_numbers, "--keep-numbers turns the renames off");
+    let with_names = parse_sub_args(&[
+        "create".into(),
+        "--build".into(),
+        "B".into(),
+        "--into".into(),
+        "O".into(),
+    ])
+    .unwrap();
+    assert!(!with_names.keep_numbers, "renames are on by default");
+}
+
+#[test]
+fn create_cli_prints_rename_counts_and_refusals() {
+    use crate::step7::tia::create::{graphic_text, rename_counts_line, rename_refusal_lines};
+    use crate::step7::tia::protocol::{CreateResult, RenameOutcome};
+    let res = CreateResult {
+        renames: vec![
+            RenameOutcome {
+                block: "FC10".into(),
+                name: "Start".into(),
+                ok: true,
+                error: None,
+            },
+            RenameOutcome {
+                block: "FB5".into(),
+                name: "Motor".into(),
+                ok: false,
+                error: Some("already exists in this CPU".into()),
+            },
+        ],
+        ..CreateResult::default()
+    };
+    assert_eq!(
+        rename_counts_line(&res).as_deref(),
+        Some("1 blocks renamed, 1 kept their number")
+    );
+    let refusals = rename_refusal_lines(&res);
+    assert_eq!(
+        refusals,
+        vec!["NAME REFUSED FB5 -> Motor: already exists in this CPU (block keeps its number name)"]
+    );
+    let blocks = vec![
+        crate::step7::tia::create::GraphicBlock {
+            name: "FC10".into(),
+            language: crate::step7::tia::create::GraphicLanguage::Lad,
+        },
+        crate::step7::tia::create::GraphicBlock {
+            name: "FB5".into(),
+            language: crate::step7::tia::create::GraphicLanguage::Fbd,
+        },
+    ];
+    let text = graphic_text(&blocks, "6ES7 315-2EH14-0AB0/V3.2", &res.renames).unwrap();
+    assert!(text.contains("LAD (Start)"), "{text}");
+    assert!(text.contains("FBD (FB5)"), "{text}");
+    assert_eq!(
+        rename_counts_line(&CreateResult::default()),
+        None,
+        "no name file, no rename line"
+    );
 }
 
 #[test]
@@ -581,8 +650,9 @@ while IFS= read -r line; do
       printf '%s\n' '{"id":1,"ok":{"protocol":2,"version":"0.2.0","pointer_bits":64,"openness":[],"warnings":[]}}'
       ;;
     *'"op":"create"'*)
+      case "$line" in *'"renames":[{"block":"FB205","name":"Motor"}]'*) ;; *) echo "rename missing in request: $line" >&2; exit 9;; esac
       printf '%s\n' '{"id":2,"progress":{"phase":"import","done":1,"total":2,"item":"FB205"}}'
-      printf '%s\n' '{"id":2,"ok":{"project_path":"C:\\Work\\P\\P.ap18","compile_state":"Success","errors":0,"warnings":1,"messages":[],"blocks":[{"name":"FB205","ok":true},{"name":"DB221","ok":false,"error":"skipped: missing FB205"}]}}'
+      printf '%s\n' '{"id":2,"ok":{"project_path":"C:\\Work\\P\\P.ap18","compile_state":"Success","errors":0,"warnings":1,"messages":[],"blocks":[{"name":"FB205","ok":true},{"name":"DB221","ok":false,"error":"skipped: missing FB205"}],"renames":[{"block":"FB205","name":"Motor","ok":false,"error":"already exists in this CPU"}]}}'
       ;;
     *'"op":"quit"'*)
       printf '%s\n' '{"id":3,"ok":"bye"}'
@@ -607,12 +677,18 @@ done
         },
     ];
     let mut seen = Vec::new();
+    let renames = vec![crate::step7::tia::protocol::BlockRename {
+        block: "FB205".into(),
+        name: "Motor".into(),
+    }];
     let res = client
-        .create(
+        .create_with_tags(
             "C:\\Work",
             "P",
             "6ES7 315-2EH14-0AB0/V3.2",
             &files,
+            &[],
+            &renames,
             &mut |p| {
                 seen.push((p.done, p.total, p.item.clone().unwrap_or_default()));
             },
@@ -628,6 +704,14 @@ done
     assert_eq!(
         res.blocks[1].error.as_deref(),
         Some("skipped: missing FB205")
+    );
+    assert_eq!(res.renames.len(), 1);
+    assert_eq!(res.renames[0].block, "FB205");
+    assert_eq!(res.renames[0].name, "Motor");
+    assert!(!res.renames[0].ok);
+    assert_eq!(
+        res.renames[0].error.as_deref(),
+        Some("already exists in this CPU")
     );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -587,6 +587,7 @@ fn start_tia_create(hwnd: HWND) -> Result<String, String> {
                 let line = crate::step7::tia::create::result_with_graphic(
                     crate::step7::tia::create::summary_line(&res, log_path.as_deref()),
                     &plan.graphic,
+                    &device,
                 );
                 let ok = res.error.is_none() && res.errors == 0 && res.blocks.iter().all(|b| b.ok);
                 let open_path = log_path

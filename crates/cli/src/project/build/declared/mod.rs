@@ -6,6 +6,7 @@
 //! (par/maint open point).
 
 pub(super) mod calls;
+pub(super) mod tia_access;
 pub(super) mod tia_names;
 pub(super) mod tia_symbols;
 pub(super) mod unchanged_udt;

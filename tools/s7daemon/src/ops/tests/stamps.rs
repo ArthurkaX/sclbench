@@ -14,6 +14,7 @@ fn linked(tag: &str, with_sclbench: bool) -> (Tmp, SyncDir, ProjectRef, Fake, Pa
         ("FC1", "FUNCTION FC 1\nEND_FUNCTION\n"),
         ("FC2", "FUNCTION FC 2\nEND_FUNCTION\n"),
     ]);
+    s7.symbols.insert("FC1".into(), "Motor".into());
     export(
         &sync,
         &project,

@@ -15,7 +15,7 @@ Protocol: one JSON object per line on UTF-8 (no BOM) stdin/stdout, matching `too
 - `quit` -> `"bye"` (EOF also exits cleanly)
 
 ## Read-only guarantee
-All project-mutating calls (`Create`, `CreateFromFile`, `CreateWithItem`, `Delete`, `GenerateBlocksFromSource`, `Compile`, `Save`) live exclusively in `tools/s7tia/ProjectWriter.cs`. Every other `tools/s7tia/*.cs` file stays strictly read-only, and `Close`, `Online`, `Download`, and `SetAttribute` are forbidden everywhere. Enforced by `tools/s7tia.Tests`.
+All project-mutating calls (`Create`, `CreateFromFile`, `CreateWithItem`, `Delete`, `GenerateBlocksFromSource`, `Import`, `Compile`, `Save`, `SetAttribute` for OB `CyclicTime`/`PhaseOffset`/`PriorityNumber`, `Parameters.Find(name).Value` for technology object parameters, and `ActiveLanguages.Add`) live exclusively in `tools/s7tia/ProjectWriter.cs`. Every other `tools/s7tia/*.cs` file stays strictly read-only, and `Close`, `Online`, and `Download` are forbidden everywhere. Enforced by `tools/s7tia.Tests`.
 
 ## Build & test
 ```sh

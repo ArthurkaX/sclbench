@@ -4,6 +4,7 @@
 
 pub(crate) mod cycles;
 mod image;
+pub mod project;
 
 use crate::exit::Failure;
 use crate::project::platform;
@@ -56,6 +57,7 @@ pub fn find_omsstore(folder: &Path) -> Result<PathBuf, String> {
 }
 
 enum FileLocation {
+    Stored(u64),
     Disk(PathBuf),
     Image(ImageFile),
 }
@@ -71,6 +73,11 @@ pub(crate) struct CardSource {
 }
 
 enum SourceKind {
+    Stored {
+        store: sclbench_db::card::CardStore,
+        prefix: String,
+        files: Vec<(String, u64)>,
+    },
     Folder {
         store: PathBuf,
     },
@@ -116,6 +123,7 @@ impl CardSource {
 
     fn label(&self) -> String {
         match &self.kind {
+            SourceKind::Stored { prefix, .. } => format!("card project/{prefix}"),
             SourceKind::Folder { store } => store.display().to_string(),
             SourceKind::Image {
                 path, store_prefix, ..
@@ -125,6 +133,16 @@ impl CardSource {
 
     fn class_dirs(&self) -> Result<Vec<String>, Failure> {
         match &self.kind {
+            SourceKind::Stored { prefix, files, .. } => Ok(files
+                .iter()
+                .filter_map(|(name, _)| {
+                    name.strip_prefix(prefix)?
+                        .split_once('/')
+                        .map(|(class, _)| class.to_owned())
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()),
             SourceKind::Folder { store } => {
                 let entries = fs::read_dir(store)
                     .map_err(|error| Failure::input(format!("{}: {error}", store.display())))?;
@@ -164,6 +182,20 @@ impl CardSource {
 
     fn class_files(&self, class: &str, sub: &str) -> Result<Vec<FileEntry>, Failure> {
         match &self.kind {
+            SourceKind::Stored { prefix, files, .. } => {
+                let start = format!("{prefix}{class}/{sub}/");
+                Ok(files
+                    .iter()
+                    .filter(|(name, _)| {
+                        name.strip_prefix(&start)
+                            .is_some_and(|part| !part.contains('/'))
+                    })
+                    .map(|(name, len)| FileEntry {
+                        display: name.clone(),
+                        location: FileLocation::Stored(*len),
+                    })
+                    .collect())
+            }
             SourceKind::Folder { store } => {
                 let dir = store.join(class).join(sub);
                 if !dir.is_dir() {
@@ -232,6 +264,7 @@ impl CardSource {
 
     fn read_file(&mut self, entry: &FileEntry) -> Result<Vec<u8>, Failure> {
         let expected = match &entry.location {
+            FileLocation::Stored(len) => *len,
             FileLocation::Disk(path) => fs::metadata(path)
                 .map_err(|error| Failure::input(format!("{}: {error}", path.display())))?
                 .len(),
@@ -245,6 +278,9 @@ impl CardSource {
             )));
         }
         let bytes = match (&mut self.kind, &entry.location) {
+            (SourceKind::Stored { store, .. }, FileLocation::Stored(len)) => store
+                .file(&entry.display, *len)
+                .map_err(|e| Failure::input(e.to_string()))?,
             (SourceKind::Folder { .. }, FileLocation::Disk(path)) => fs::read(path)
                 .map_err(|error| Failure::input(format!("{}: {error}", path.display())))?,
             (

@@ -1,5 +1,46 @@
 # Changes
 
+## 0.7.0 (2027-01-01)
+
+New:
+
+- S7-1500 card blocks with LAD networks go into the TIA Portal project as ladder: `card build` writes an FB or
+  a ProgramCycle, CyclicInterrupt or PostServo OB as SimaticML `NAME.xml` when every network in it is LAD or
+  SCL made of elements sclbench knows (FB calls, TON, R_TRIG, PUT/GET, PID_Compact, the motion
+  instructions, indexed array members). Another block is left out as before, with the reason.
+- Axes: technology objects of motion are written to `tia-tech-objects.txt` and created by `tia create`. The
+  parameters of positioning and synchronous axes (version 4.0) go along in `tia-tech-parameters.txt`; those of the drive
+  and the encoder are listed in `tia-notes.txt`, to be set after the drive is connected.
+- Cycle time, phase offset and priority of the card's OBs are written to `tia-ob-attributes.txt` and set in TIA Portal.
+  A cyclic interrupt OB whose cycle time the card does not give is noted: TIA then uses its default 100 ms.
+- Keep a card folder or image in a project with `sclbench import --card CARD PLANT.sclb`. `status` lists its
+  blocks, `export` writes their texts, `docs` keeps the plant's texts beside them, and
+  `build PLANT.sclb OUT --target tia` writes what `card build` does.
+- `sclbench card diff A B [--json] [--text BLOCK] [--dicts DIR]` compares two cards (folder, `.img` or
+  `.sclb`): blocks, tag tables and texts. A block with parts that could not be read is never called equal.
+- Blocks get their symbol names in TIA Portal: `build --target tia` writes `tia-block-names.txt` and `tia create`
+  renames the blocks after the import (`--keep-numbers` leaves FC10, DB20). Refused names are listed.
+- `card build` writes the user's own IEC timer and counter DBs (`IEC_TIMER`, `IEC_COUNTER`) instead of leaving
+  them out.
+- `tia create` activates the project languages the imported blocks have texts in.
+- `tia create` reports a DB as `FAILED` when TIA Portal made it without its members.
+
+Fixed:
+
+- `s7daemon-cli tia create` imports blocks whose names hold `[`, `]` or `..` (`Valves[0..100]`): TIA Portal refused
+  them as names of an external source.
+- `tia-verify` no longer reports false differences for the empty network TIA Portal adds to an empty block, system
+  functions it writes by name, peripheral word addresses with a tag, and pointers into a DB. A header comment TIA Portal
+  moves within the header is matched and counted in the report.
+- `build --target tia` writes `{ S7_Optimized_Access := 'FALSE' }` in every block. Without it an S7-1500
+  refused the blocks reading a DB by address: a real program of 90 blocks went from 69 imported to 87.
+- `s7daemon-cli tia create` says how to get LAD and FBD on an S7-1500, where TIA Portal does not switch STL blocks:
+  switch and compile on an S7-300/400 CPU, then `Migrate to S7-1500`.
+- `sclbench card text` and `card build` write `VAR CONSTANT` sections, and `tia-left-out.txt` names technology objects.
+- `card build` writes the blocks of a card whose LAD or FBD networks are all empty (often OB82, OB86, OB121); it left them out.
+- The TIA sources of a card quote member names as TIA Portal does: names reading as a block or an address (`Fb`, `Fb1`,
+  `T1`) and names with a trailing underscore. TIA Portal refused them, or made a DB with a member `Fb` empty.
+
 ## 0.6.0 (2027-01-01)
 
 New:

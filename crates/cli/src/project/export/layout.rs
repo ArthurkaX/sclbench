@@ -142,6 +142,10 @@ fn documents(store: &sclbench_db::Store) -> Result<Vec<Placed>, Failure> {
     let stored = store
         .documents()
         .map_err(|e| Failure::input(e.to_string()))?;
+    Ok(place_documents(stored))
+}
+
+pub(crate) fn place_documents(stored: Vec<sclbench_db::Document>) -> Vec<Placed> {
     let mut taken = std::collections::BTreeSet::new();
     let mut placed = Vec::new();
     for document in stored {
@@ -163,14 +167,14 @@ fn documents(store: &sclbench_db::Store) -> Result<Vec<Placed>, Failure> {
             text,
         });
     }
-    Ok(placed)
+    placed
 }
 
 /// One document of the export: what the index says of it, and the text of
 /// its file under `docs/`.
-struct Placed {
-    document: Document,
-    text: String,
+pub(crate) struct Placed {
+    pub(crate) document: Document,
+    pub(crate) text: String,
 }
 
 /// The file name of a document without its extension, made one a file can

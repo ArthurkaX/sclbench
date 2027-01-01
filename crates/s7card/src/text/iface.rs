@@ -17,6 +17,7 @@ pub(crate) fn section_label(kind: &str) -> Option<&'static str> {
         "InOutSection" => Some("VAR_IN_OUT"),
         "StaticSection" => Some("VAR"),
         "TempSection" => Some("VAR_TEMP"),
+        "ConstantSection" => Some("VAR CONSTANT"),
         "ReturnSection" => Some("VAR_RETURN"),
         _ => None,
     }
@@ -507,6 +508,90 @@ fn render_member_list_inner(
     }
 }
 
+pub(crate) fn collect_local_constant_values(
+    ic_doc: Option<&Document<'_>>,
+) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Some(doc) = ic_doc else {
+        return map;
+    };
+    for node in doc.root_element().descendants() {
+        if !node.is_element()
+            || node.tag_name().name() != "Ident"
+            || node.attribute("Scope") != Some("Local")
+        {
+            continue;
+        }
+        let Some(raw_name) = node.attribute("Name") else {
+            continue;
+        };
+        let Some(access) = direct_child(node, "Access") else {
+            continue;
+        };
+        let Some(constant) = direct_child(access, "Constant") else {
+            continue;
+        };
+        let Some(value) = constant.attribute("ValueString").filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        map.entry(super::decode_xml_name(raw_name))
+            .or_insert_with(|| value.to_owned());
+    }
+    map
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_constant_section(
+    sec_lbl: &str,
+    members: &[Node<'_, '_>],
+    sp_subs: &[Node<'_, '_>],
+    ext_map: &BTreeMap<&str, String>,
+    comments: &LineComments,
+    main_part: Node<'_, '_>,
+    db_vals: Option<&BTreeMap<String, String>>,
+    local_consts: &BTreeMap<String, String>,
+    lines: &mut Vec<String>,
+    unknowns: &mut usize,
+    emitted_v_keys: &mut BTreeSet<String>,
+    lookup: &BTreeMap<&str, BlockTextInput<'_>>,
+) {
+    let mut const_vals = db_vals
+        .cloned()
+        .unwrap_or_else(|| super::collect_direct_block_val_map(main_part));
+    for member in members {
+        let id = member.attribute("ID").unwrap_or("");
+        let name = member.attribute("Name").unwrap_or("");
+        if id.is_empty() || const_vals.contains_key(id) {
+            continue;
+        }
+        if let Some(val) = local_consts.get(name) {
+            const_vals.insert(id.to_owned(), val.clone());
+        } else {
+            const_vals.insert(
+                id.to_owned(),
+                format!("??constant:{}:no_value??", quote_if_needed(name)),
+            );
+            *unknowns += 1;
+        }
+    }
+    lines.push(sec_lbl.to_owned());
+    render_member_list(
+        members,
+        sp_subs,
+        ext_map,
+        comments,
+        "",
+        "  ",
+        lines,
+        unknowns,
+        Some(&const_vals),
+        "",
+        emitted_v_keys,
+        lookup,
+    );
+    lines.push("END_VAR".to_owned());
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_retain_runs(
     members: &[Node<'_, '_>],
@@ -572,5 +657,61 @@ pub(crate) fn render_retain_runs(
             lookup,
         );
         lines.push("END_VAR".to_owned());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::render_block;
+    use super::BlockTextInput;
+    use crate::block::BlockKind;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn renders_fc_constant_section_subpart_from_ident_container() {
+        let bi = br#"<BlockInterface><Part Kind="BlockSource">
+          <Payload><Root /></Payload>
+          <SubParts>
+            <Part Kind="ReturnSection"><Payload><Member>
+              <Member ID="51" Name="Ret_Val" RID="0x02000000" />
+            </Member></Payload></Part>
+            <Part Kind="ConstantSection"><Payload><Member>
+              <Member ID="63" Name="2-zero_offset" RID="0x02000004" />
+              <Member ID="64" Name="Unused_Const" RID="0x02000005" />
+            </Member></Payload></Part>
+          </SubParts>
+        </Part></BlockInterface>"#;
+        let ic = br#"<IdentContainer>
+          <Ident Name="_x0032_-zero_offset" Scope="Local" RefId="61">
+            <Access><Constant Type="Word" ValueString="16#0010" /></Access>
+          </Ident>
+        </IdentContainer>"#;
+        let fc = BlockTextInput {
+            kind: BlockKind::Fc,
+            number: 32,
+            name: "Scale",
+            title: None,
+            comment: None,
+            non_retain: false,
+            ident_es: Some(br#"<IdentES><OnlySymbolicAccess>True</OnlySymbolicAccess></IdentES>"#),
+            block_interface: Some(bi),
+            line_comments: Vec::new(),
+            ident_container: Some(ic),
+            networks: vec![(
+                1,
+                br#"<Network Lang="STL" NetPos="1"><Statements /></Network>"#,
+            )],
+            nw_titles: Vec::new(),
+            nw_comments: Vec::new(),
+        };
+        let out = render_block(&fc, &BTreeMap::new()).unwrap();
+        assert_eq!(out.unknowns, 1);
+        assert!(
+            out.text.contains(
+                "VAR CONSTANT\n  \"2-zero_offset\" : Word := 16#0010;\n  Unused_Const : Int := ??constant:Unused_Const:no_value??;\nEND_VAR"
+            ),
+            "{}",
+            out.text
+        );
     }
 }

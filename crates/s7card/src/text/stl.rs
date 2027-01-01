@@ -206,8 +206,12 @@ pub(crate) fn render_stl_network(
         }
         let mut parts: Vec<String> = Vec::new();
         let mut prev_tag: Option<&str> = None;
+        let mut has_code = false;
         for ch in stmt.children().filter(|c| c.is_element()) {
             let ct = ch.tag_name().name();
+            if ct != "LC" {
+                has_code = true;
+            }
             match ct {
                 "Label" => {
                     if let Some(oa) = direct_child(ch, "OpdAccess") {
@@ -269,15 +273,26 @@ pub(crate) fn render_stl_network(
                     }
                 }
                 "OpdAccess" => {
-                    let (_, bl) = bl_prefix(ch, unknowns);
+                    let (nbl, bl) = bl_prefix(ch, unknowns);
+                    let sep = if nbl == 0
+                        && prev_tag == Some("Token")
+                        && parts.last().is_some_and(|p| {
+                            !p.trim_end().is_empty()
+                                && !p.ends_with([' ', '[', '(', ','])
+                                && !p.ends_with("P#")
+                        }) {
+                        " ".to_owned()
+                    } else {
+                        bl
+                    };
                     let rid = ch.attribute("RefId").unwrap_or("");
                     if let Some(dn) = ch.attribute("DispName").filter(|s| !s.is_empty()) {
-                        parts.push(format!("{bl}{}", decode_xml_name(dn)));
+                        parts.push(format!("{sep}{}", decode_xml_name(dn)));
                     } else if let Some(ident) = ic_map.get(rid) {
-                        parts.push(format!("{bl}{}", resolve_ident(*ident, unknowns)));
+                        parts.push(format!("{sep}{}", resolve_ident(*ident, unknowns)));
                     } else {
                         *unknowns += 1;
-                        parts.push(format!("{bl}??stl.RefId:{rid}??"));
+                        parts.push(format!("{sep}??stl.RefId:{rid}??"));
                     }
                 }
                 "CallInfo" => {
@@ -446,7 +461,13 @@ pub(crate) fn render_stl_network(
             prev_tag = Some(ct);
         }
         if !parts.is_empty() {
-            lines.push(parts.concat());
+            let joined = parts.concat();
+            let code = joined.split("//").next().unwrap_or(&joined).trim_end();
+            if has_code && !code.is_empty() && !code.ends_with(';') && !code.ends_with(':') {
+                lines.push(format!("{joined};"));
+            } else {
+                lines.push(joined);
+            }
         }
     }
     lines.join("\n")

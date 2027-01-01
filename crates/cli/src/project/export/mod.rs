@@ -333,3 +333,4 @@ fn now() -> u64 {
 fn io(path: &Path, e: std::io::Error) -> Failure {
     Failure::input(format!("{}: {e}", path.display()))
 }
+pub mod failsafe;

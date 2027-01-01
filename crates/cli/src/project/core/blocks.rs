@@ -49,6 +49,13 @@ pub(in crate::project) fn protected_siemens(b: &Block) -> bool {
     super::subblocks::code_subblock(b).is_some_and(|sub| sub.password == 3) && siemens_author(b)
 }
 
+/// Failsafe editors and F-DBs use block-language codes outside the ordinary
+/// STEP 7 set. A block written in one of them is made by STEP 7 Safety in
+/// TIA, never from our text.
+pub(in crate::project) fn failsafe_language(block: &Block) -> bool {
+    matches!(block.language.code(), 31 | 33 | 34 | 35 | 39)
+}
+
 fn block_json(b: &Block, symbol: Option<String>) -> serde_json::Value {
     serde_json::json!({
         "symbol": symbol,

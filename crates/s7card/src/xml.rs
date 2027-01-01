@@ -1,7 +1,7 @@
 //! Shared XML helpers for `sclbench-s7card`.
 
 /// Decode XmlConvert-encoded names (`_x0020_` -> space, `_x0023_` -> `#`, etc.).
-pub(crate) fn decode_xml_name(s: &str) -> String {
+pub fn decode_xml_name(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let bytes = s.as_bytes();
     let mut i = 0;

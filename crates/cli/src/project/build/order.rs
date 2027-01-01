@@ -11,7 +11,7 @@ use std::{
 
 /// One input of a build: a block and the blocks its text names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Input {
+pub(crate) struct Input {
     /// `FB10`, `UDT5`.
     pub block: String,
     /// The file it compiles from; none for a block copied as it is.
@@ -21,7 +21,7 @@ pub(super) struct Input {
 
 /// Two blocks naming each other: no order compiles both from source.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Cycle {
+pub(crate) struct Cycle {
     /// Listed first, before the block it names.
     pub block: String,
     pub names: String,
@@ -35,7 +35,7 @@ static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
 /// The blocks `text` names, SCL or STL: by number, or by a quoted symbol
 /// `symbols` knows (upper case → block). Comments and string literals name
 /// nothing.
-pub(super) fn named_blocks(text: &str, symbols: &BTreeMap<String, String>) -> BTreeSet<String> {
+pub(crate) fn named_blocks(text: &str, symbols: &BTreeMap<String, String>) -> BTreeSet<String> {
     let (code, quoted) = code_of(text);
     let mut out: BTreeSet<String> = NUMBERED
         .captures_iter(&code)
@@ -153,7 +153,7 @@ fn resumed(rest: &str) -> Option<usize> {
 /// `inputs` in compile order, and the cycles it had to break. Each block
 /// comes after what it names, as far as a cycle allows; of the blocks free
 /// to go, UDTs first, then FCs, FBs, DBs, OBs, each by number.
-pub(super) fn compile_order(inputs: &[Input]) -> (Vec<&Input>, Vec<Cycle>) {
+pub(crate) fn compile_order(inputs: &[Input]) -> (Vec<&Input>, Vec<Cycle>) {
     let mut sorted = inputs.iter().collect::<Vec<_>>();
     sorted.sort_by_key(|input| rank(&input.block));
     let by_block: BTreeMap<&str, &Input> = sorted
@@ -174,7 +174,7 @@ pub(super) fn compile_order(inputs: &[Input]) -> (Vec<&Input>, Vec<Cycle>) {
 
 /// The inputs `block` names, and those they name in turn; `block` itself only
 /// when a way leads back to it.
-pub(super) fn reached(inputs: &[Input], block: &str) -> BTreeSet<String> {
+pub(crate) fn reached(inputs: &[Input], block: &str) -> BTreeSet<String> {
     let by_block: BTreeMap<&str, &Input> = (inputs.iter())
         .map(|input| (input.block.as_str(), input))
         .collect();

@@ -12,7 +12,7 @@ mod feedback;
 mod generated;
 mod inflow;
 pub mod merge;
-mod order;
+pub(crate) mod order;
 mod patch;
 mod regenerate;
 mod stale;
@@ -27,9 +27,16 @@ use crate::{exit::Failure, text::ansi};
 pub use declared::Stale;
 use declared::calls;
 use feedback::{Feedback, SentBack};
+pub(crate) use generated::tia_tags_table;
 pub use generated::{
     Candidate, GenerateOrder, Generated, Session, as_written, from_build, generated,
 };
+
+/// A source or metadata text as `build --target tia` writes it: cp1252 (or
+/// cp1251 for a literal byte), CRLF, lines wrapped as STEP 7 needs.
+pub(crate) fn tia_file_bytes(text: &str) -> (Vec<u8>, usize) {
+    ansi(&wrap::crlf(text))
+}
 use order::{Cycle, Input};
 pub(crate) use patch::IMPORT_RESULT;
 use patch::PATCH;

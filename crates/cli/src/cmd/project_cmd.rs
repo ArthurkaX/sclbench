@@ -89,6 +89,19 @@ impl Project {
                 report.as_deref(),
                 model_report.as_deref(),
             ),
+            ProjectCommand::Failsafe {
+                project,
+                folder,
+                json,
+                all,
+                out,
+            } => sclbench_cli::report::failsafe::run(
+                &project,
+                folder.as_deref(),
+                json,
+                all,
+                out.as_deref(),
+            ),
             ProjectCommand::Sources {
                 project,
                 folder,
@@ -297,6 +310,27 @@ enum ProjectCommand {
         /// Append what the address registers hold before each instruction (`AR2+P#2.0`: the entry value moved by 2.0; `?`: unknown)
         #[arg(long, conflicts_with = "raw")]
         registers: bool,
+    },
+    /// List a program's failsafe blocks and write a printable page, all marked NOT VERIFIED
+    ///
+    /// Groups blocks by their header language, author and DB origin (user logic, user F-DB,
+    /// Siemens library, made by the safety compiler, origin not known), and never generates
+    /// failsafe blocks or their source.
+    Failsafe {
+        /// Project directory (holding the .s7p file) or a .sclb
+        project: PathBuf,
+        /// Block folder id as listed by `project folders` (default: all folders)
+        #[arg(long)]
+        folder: Option<String>,
+        /// Print JSON instead of text
+        #[arg(long)]
+        json: bool,
+        /// List every block of the library and generated groups too, one line each
+        #[arg(long)]
+        all: bool,
+        /// Write the self-contained printable HTML page to FILE (must not exist)
+        #[arg(long, value_name = "FILE.html")]
+        out: Option<PathBuf>,
     },
     /// Lift an FC or FB compiled from S7-SCL back to SCL source, or every FC and FB into a directory
     Lift {

@@ -118,6 +118,17 @@ pub struct MetadataBlock {
     pub sub_objects: Vec<crate::oms::SubObject>,
 }
 
+impl MetadataBlock {
+    /// Whether TIA writes `NON_RETAIN` for this DB. Attribute `0x9C16` is false on exactly those DBs of
+    /// two cards that TIA's own export of the same projects marks so (68 DBs compared).
+    pub fn non_retain(&self) -> bool {
+        self.kind == BlockKind::Db
+            && self.attributes.iter().any(|attribute| {
+                attribute.id == 0x9C16 && attribute.value == AttributeValue::Bool(false)
+            })
+    }
+}
+
 /// Parse the metadata files of one class folder and take block name, number,
 /// language and flags from each object. Files are concatenated logically; the
 /// bodies are joined later by id, never by file or object order.

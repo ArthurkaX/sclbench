@@ -90,7 +90,10 @@ namespace S7Tia
 
                 bool projectClosed;
                 int doneCount;
-                result.Blocks = CreatePlan.ImportLoop(files, entry =>
+                // Set for the last round: TIA then keeps a block it cannot compile yet.
+                object keepOnError = null;
+                var keptBlocks = new Dictionary<string, List<object>>(StringComparer.OrdinalIgnoreCase);
+                Func<CreateFileInput, string> importOne = entry =>
                 {
                     try
                     {
@@ -99,6 +102,15 @@ namespace S7Tia
                             string srcName = entry.Name + Path.GetExtension(entry.Path);
                             src = createSrcMi.Invoke(extSources, new object[] { srcName, entry.Path });
                             srcCache[entry.Name] = src;
+                        }
+                        if (keepOnError != null)
+                        {
+                            var keepMi = RequireMethod(src, "GenerateBlocksFromSource", "PlcExternalSource", keepOnError.GetType());
+                            var made = keepMi.Invoke(src, new[] { keepOnError }) as IEnumerable;
+                            var blocksMade = made == null ? new List<object>() : made.Cast<object>().ToList();
+                            if (blocksMade.Count == 0) return "TIA Portal made no block of the source";
+                            keptBlocks[entry.Name] = blocksMade;
+                            return null;
                         }
                         var genMi = src.GetType().GetMethod("GenerateBlocksFromSource", Type.EmptyTypes);
                         if (genMi == null)
@@ -118,7 +130,8 @@ namespace S7Tia
                     {
                         return ex.Message;
                     }
-                }, onProgress, out projectClosed, out doneCount);
+                };
+                result.Blocks = CreatePlan.ImportLoop(files, importOne, onProgress, out projectClosed, out doneCount);
 
                 if (projectClosed)
                 {
@@ -135,7 +148,48 @@ namespace S7Tia
                 var compileMi = compilable == null ? null : compilable.GetType().GetMethod("Compile", Type.EmptyTypes);
                 if (compileMi == null)
                     throw new InvalidOperationException("ICompilable.Compile() not found: the blocks are not compiled and the project is not saved");
+                // TIA refuses some sources ("Block could not be compiled", no line) while blocks they
+                // use were never compiled, and takes the same sources after a compile.
                 object compResult = compileMi.Invoke(compilable, null);
+                for (int round = 1; round <= CreatePlan.MaxPasses; round++)
+                {
+                    var again = CreatePlan.Refused(files, result.Blocks);
+                    if (again.Count == 0) break;
+                    int had = files.Count - again.Count;
+                    Action<int, int, string> progress = (n, _, block) => onProgress?.Invoke(had + n, files.Count, block);
+                    var outcomes = CreatePlan.ImportLoop(again, importOne, progress, out projectClosed, out doneCount);
+                    result.Blocks = CreatePlan.Merge(result.Blocks, outcomes);
+                    if (projectClosed)
+                    {
+                        result.Error = CreatePlan.ProjectClosedError(had + doneCount, files.Count);
+                        return result;
+                    }
+                    if (doneCount == 0) break;
+                    compResult = compileMi.Invoke(compilable, null);
+                }
+                // An FB reading its own instance DB is refused every time by itself; kept with its
+                // error, it compiles with the whole program.
+                var refused = CreatePlan.Refused(files, result.Blocks);
+                Type keepType = refused.Count == 0
+                    ? null
+                    : backend.OptionalTiaType("Siemens.Engineering.SW.ExternalSources.GenerateBlockOption");
+                if (keepType != null && Enum.IsDefined(keepType, "KeepOnError"))
+                {
+                    keepOnError = Enum.Parse(keepType, "KeepOnError");
+                    int had = files.Count - refused.Count;
+                    Action<int, int, string> progress = (n, _, block) => onProgress?.Invoke(had + n, files.Count, block);
+                    var kept = CreatePlan.ImportLoop(refused, importOne, progress, out projectClosed, out doneCount);
+                    if (projectClosed)
+                    {
+                        result.Blocks = CreatePlan.Merge(result.Blocks, kept);
+                        result.Error = CreatePlan.ProjectClosedError(had + doneCount, files.Count);
+                        return result;
+                    }
+                    if (doneCount > 0) compResult = compileMi.Invoke(compilable, null);
+                    kept = CreatePlan.JudgeKept(result.Blocks, kept,
+                        n => keptBlocks.TryGetValue(n, out var made) && made.All(b => OpennessBackend.GetBool(b, "IsConsistent")));
+                    result.Blocks = CreatePlan.Merge(result.Blocks, kept);
+                }
                 result.CompileState = OpennessBackend.GetStr(compResult, "State");
                 result.Errors = OpennessBackend.GetInt(compResult, "ErrorCount");
                 result.Warnings = OpennessBackend.GetInt(compResult, "WarningCount");

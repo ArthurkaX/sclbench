@@ -63,7 +63,8 @@ into STEP 7, and keep the history.
 - **Is the panel project the one the panel runs?** `Compare panels…` puts a WinCC flexible
   `.hmi` project and a panel backup, or any two of them, side by side: screens, keys and
   buttons, animations, tags, alarms, text lists, limits and connections. It only reads, and says
-  what it could not compare. `sclbench hmi diff A B` does the same on the command line.
+  what it could not compare. `sclbench hmi diff A B` does the same on the command line, and
+  `--html FILE.html` writes a printable self-contained page.
 
   <img src="img/compare-panels.gif" alt="Compare panels on a made-up bottling line: the .hmi project against the panel backup; F3 on screen Filler sets another bit, the limit of Filler.Level_SP is 95 instead of 80, screen Conveyor has another caption and one more field, two tags have other addresses and one is new; the rows are filtered, and what was not compared is listed" width="100%">
 
@@ -73,7 +74,7 @@ into STEP 7, and keep the history.
   TIA Portal, with its tags and the order to compile them in, and `s7daemon` makes a new TIA
   project from them (see below).
 - **S7-1500 memory cards.** `sclbench card` reads the blocks, comments and tag tables that a
-  card holds and writes them as text (see below).
+  card holds, writes them as text and prepares a TIA Portal project from them (see below).
 - **A report for colleagues:** one self-contained HTML file with the summary, every block
   with its STL and SCL, and the names.
 
@@ -147,10 +148,19 @@ Openness`; tried with V18 only. TIA asks each time whether the program may conne
 - `sclbench build PLANT.sclb OUT --target tia` writes one source per block, the tags, and notes on
   what was rewritten for TIA. SCL stays SCL, the other blocks become STL. Failsafe blocks and
   Siemens communication blocks that TIA does not take are left out and listed.
+- LAD and FBD come back in TIA itself: the build lists the blocks that were LAD or FBD in
+  `tia-graphic.txt`; select them in TIA's project tree, right click, `Switch programming language`. TIA
+  redraws them network by network and leaves in STL what it cannot draw (on a real S7-300 program it
+  drew 422 of 443 networks; not tried on S7-1500). Comments of single STL rows are lost there.
 - `sclbench tia-verify BUILD EXPORT` compares the texts TIA exports with the build, block by block.
   It compares texts, not behaviour: no program has been run from TIA Portal yet.
+- Failsafe blocks are never generated: `sclbench project failsafe PLANT.sclb [--out FILE.html]`
+  lists them by group, with their author and language, and writes a printable page of the user's
+  blocks (interface, networks and values) for a safety engineer to work from. The page and every
+  printed page are marked `NOT VERIFIED - NOT SAFETY SOURCE`; it is a reading aid, not safety
+  source.
 
-Hardware configuration, networks and the graphical form of LAD and FBD are not carried over.
+Hardware configuration and subnets are not carried over.
 
 ## S7-1500 memory cards
 
@@ -162,7 +172,11 @@ sclbench card list CARD                  # the blocks: number, name, language
 sclbench card text CARD OUT              # SCL, STL, DB and UDT texts with their comments
 sclbench card tags CARD tags.csv         # the PLC tags, in the table sclbench io import reads
 sclbench card xml  CARD OUT              # the documents as the card holds them
+sclbench card build CARD OUT             # TIA Portal build folder: flat sources, order, tags and device
 ```
+
+`s7daemon-cli tia create --build OUT --into NEW_DIR` makes a TIA Portal project from that build folder.
+Blocks `card build` cannot write whole are left out and listed in `tia-left-out.txt`.
 
 LAD and FBD networks are named in the text, not drawn, and anything that could not be read stands
 there as `??...??`. Know-how protected blocks are not opened.

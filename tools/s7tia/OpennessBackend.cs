@@ -116,6 +116,9 @@ namespace S7Tia
             _eng = Assembly.LoadFrom(Path.Combine(_apiDir, "Siemens.Engineering.dll"));
         }
 
+        /// <summary>A type an older Openness may lack; null then.</summary>
+        internal Type OptionalTiaType(string fullName) => _eng.GetType(fullName, false);
+
         internal Type TiaType(string fullName)
         {
             var t = _eng.GetType(fullName, false);
@@ -136,7 +139,7 @@ namespace S7Tia
             return v == null ? "" : Convert.ToString(v);
         }
 
-        static bool GetBool(object obj, string name)
+        internal static bool GetBool(object obj, string name)
         {
             var v = GetProp(obj, name);
             return v is bool b && b;

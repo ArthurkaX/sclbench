@@ -38,6 +38,7 @@ similar = "2.7"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+s7daemon = { path = "../../tools/s7daemon" }
 # synthetic .hmi project databases for integration tests (invented data)
 sclbench-hmi = { workspace = true, features = ["testdb"] }
 # old-store fixtures for read-only comparison tests

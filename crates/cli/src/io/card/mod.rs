@@ -2,6 +2,7 @@
 //! and write their compressed XML documents to a folder. The card is read only;
 //! the source is a folder store or an MBR/FAT32 card image file.
 
+pub(crate) mod cycles;
 mod image;
 
 use crate::exit::Failure;

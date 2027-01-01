@@ -198,6 +198,48 @@ namespace S7Tia
         }
 
         /// <summary>
+        /// The files whose block was refused, in their order; what one needs is dropped once
+        /// that block is in the project.
+        /// </summary>
+        public static List<CreateFileInput> Refused(List<CreateFileInput> files, List<CreateBlockOutcome> outcomes)
+        {
+            var ok = new HashSet<string>(
+                outcomes.Where(o => o.Ok).Select(o => o.Name), StringComparer.OrdinalIgnoreCase);
+            return files.Where(f => !ok.Contains(f.Name)).Select(f => new CreateFileInput
+            {
+                Name = f.Name,
+                Path = f.Path,
+                Needs = !string.IsNullOrEmpty(f.Needs) && ok.Contains(f.Needs) ? null : f.Needs
+            }).ToList();
+        }
+
+        /// <summary>The first round's outcomes with those of a later round in their place.</summary>
+        public static List<CreateBlockOutcome> Merge(List<CreateBlockOutcome> first, List<CreateBlockOutcome> later)
+        {
+            var byName = later.ToDictionary(o => o.Name, StringComparer.OrdinalIgnoreCase);
+            return first.Select(o => byName.TryGetValue(o.Name, out var now) ? now : o).ToList();
+        }
+
+        /// <summary>
+        /// The outcomes of the round that kept refused blocks in the project, after the compile that
+        /// followed: a kept block TIA does not call consistent failed, with why it was refused.
+        /// </summary>
+        public static List<CreateBlockOutcome> JudgeKept(
+            List<CreateBlockOutcome> before,
+            List<CreateBlockOutcome> kept,
+            Func<string, bool> consistent)
+        {
+            var why = before.ToDictionary(o => o.Name, o => o.Error, StringComparer.OrdinalIgnoreCase);
+            return kept.Select(o => !o.Ok || consistent(o.Name) ? o : new CreateBlockOutcome
+            {
+                Name = o.Name,
+                Ok = false,
+                Error = "kept in the project but not consistent, open it there: " +
+                    (why.TryGetValue(o.Name, out var error) ? error : "")
+            }).ToList();
+        }
+
+        /// <summary>
         /// Multi-pass import loop with `needs` gating. Stops early when a pass
         /// makes no progress or when `importOne` throws `ProjectClosedException`.
         /// An instance DB whose required FB was not imported is never passed to

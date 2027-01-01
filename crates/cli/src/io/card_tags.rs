@@ -78,22 +78,11 @@ fn shared_addresses(rows: &[TagRow]) -> Vec<String> {
         .collect()
 }
 
-/// `sclbench card tags FOLDER|IMAGE [OUT.csv] [--json] [--dicts DIR]`
-pub fn tags(
-    folder: &Path,
-    out_csv: Option<&Path>,
-    json: bool,
-    explicit_dicts: Option<&Path>,
-) -> Result<(), Failure> {
-    let mut source = CardSource::open(folder)?;
-    let loaded = load_dictionaries(explicit_dicts)?;
-    if loaded.dictionaries.is_empty() {
-        return Err(Failure::input(format!(
-            "no dictionaries in {}: put the XML dictionary files there (default is the card-dicts folder in the cache folder, beside sysif.txt)",
-            loaded.dir.display()
-        )));
-    }
-
+/// Read the card's class `00000003` tag tables with the same parser as `card tags`.
+pub(crate) fn read_tag_table(
+    source: &mut CardSource,
+    dictionaries: &sclbench_s7card::Dictionaries,
+) -> Result<(TagTable, usize), Failure> {
     let body_files = source.read_class_files(TAG_CLASS_FOLDER, "1")?;
     let mut table = TagTable::default();
     let mut seen_names = BTreeSet::new();
@@ -115,7 +104,7 @@ pub fn tags(
                 if doc.attribute_id != TAG_TABLE_ATTR && doc.attribute_id != TAG_COMMENTS_ATTR {
                     continue;
                 }
-                match sclbench_s7card::decompress(doc.payload, &loaded.dictionaries) {
+                match sclbench_s7card::decompress(doc.payload, dictionaries) {
                     Ok(xml) => {
                         if doc.attribute_id == TAG_TABLE_ATTR {
                             table_docs.push(xml);
@@ -146,8 +135,27 @@ pub fn tags(
             }
         }
     }
-
     sort_tag_rows(&mut table);
+    Ok((table, failed))
+}
+
+/// `sclbench card tags FOLDER|IMAGE [OUT.csv] [--json] [--dicts DIR]`
+pub fn tags(
+    folder: &Path,
+    out_csv: Option<&Path>,
+    json: bool,
+    explicit_dicts: Option<&Path>,
+) -> Result<(), Failure> {
+    let mut source = CardSource::open(folder)?;
+    let loaded = load_dictionaries(explicit_dicts)?;
+    if loaded.dictionaries.is_empty() {
+        return Err(Failure::input(format!(
+            "no dictionaries in {}: put the XML dictionary files there (default is the card-dicts folder in the cache folder, beside sysif.txt)",
+            loaded.dir.display()
+        )));
+    }
+
+    let (table, failed) = read_tag_table(&mut source, &loaded.dictionaries)?;
 
     let mut omitted: BTreeMap<String, usize> = BTreeMap::new();
     if let Some(csv_path) = out_csv {

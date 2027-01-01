@@ -457,6 +457,7 @@ static class Program
             Assert(errReplies[1].ContainsKey("err"), "malformed json -> err");
 
             TestCreatePlanAndServer();
+            TestRefusedAreTriedAfterACompile();
             TestProjectClosedAndIsolation();
             CheckReadOnlyGrep();
             Console.WriteLine("PASS: all s7tia v2 tests passed.");
@@ -467,6 +468,34 @@ static class Program
             if (Directory.Exists(tmpUnicode)) Directory.Delete(tmpUnicode, true);
             if (Directory.Exists(tmpNonEmpty)) Directory.Delete(tmpNonEmpty, true);
         }
+    }
+
+    static void TestRefusedAreTriedAfterACompile()
+    {
+        var files = new List<CreateFileInput>
+        {
+            new CreateFileInput { Name = "FB1", Path = "FB1.awl" },
+            new CreateFileInput { Name = "FB2", Path = "FB2.awl" },
+            new CreateFileInput { Name = "DB2", Path = "DB2.db", Needs = "FB2" },
+            new CreateFileInput { Name = "DB1", Path = "DB1.db", Needs = "FB1" },
+        };
+        bool compiled = false;
+        Func<CreateFileInput, string> one = e =>
+            compiled || e.Name == "FB1" ? null : "Block could not be compiled.";
+        var first = CreatePlan.ImportLoop(files, one, null);
+        var again = CreatePlan.Refused(files, first);
+        Assert(string.Join(",", again.Select(f => f.Name)) == "FB2,DB2,DB1", "the refused keep their order");
+        Assert(again[1].Needs == "FB2" && again[2].Needs == null, "a need already met is dropped");
+        compiled = true;
+        var all = CreatePlan.Merge(first, CreatePlan.ImportLoop(again, one, null));
+        Assert(string.Join(",", all.Select(o => o.Name + o.Ok)) == "FB1True,FB2True,DB2True,DB1True",
+            "a later round replaces the outcomes in place");
+
+        var kept = CreatePlan.JudgeKept(first, CreatePlan.ImportLoop(again, one, null), n => n != "FB2");
+        Assert(string.Join(",", kept.Select(o => o.Name + o.Ok)) == "FB2False,DB2True,DB1True",
+            "a kept block counts only when it is consistent after the compile");
+        Assert(kept[0].Error.StartsWith("kept in the project but not consistent") && kept[0].Error.EndsWith("could not be compiled."),
+            "a kept block with errors says why it was refused");
     }
 
     static void TestProjectClosedAndIsolation()

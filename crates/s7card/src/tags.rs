@@ -86,6 +86,8 @@ pub struct TagIssues {
 pub struct TagTable {
     pub rows: Vec<TagRow>,
     pub issues: TagIssues,
+    /// User constants in the tag tables; `tia-tags.txt` has no row form for them.
+    pub user_constants: usize,
 }
 
 /// Why a tag-table XML document could not be parsed.
@@ -264,6 +266,36 @@ fn format_address(access: Option<Node<'_, '_>>) -> ParsedAddress {
     }
 }
 
+/// Whether an `Ident` node is a user constant rather than a tag: TIA puts
+/// them in the same container and marks them by scope, attribute or a
+/// constant/value child instead of a tag address.
+fn is_user_constant(node: Node<'_, '_>) -> bool {
+    let scope = node.attribute("Scope").unwrap_or("");
+    if scope.to_ascii_lowercase().contains("constant") {
+        return true;
+    }
+    for name in ["IsConstant", "Constant"] {
+        if node
+            .attribute(name)
+            .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        {
+            return true;
+        }
+    }
+    node.children().any(|c| {
+        c.is_element()
+            && (c
+                .tag_name()
+                .name()
+                .to_ascii_lowercase()
+                .contains("constant")
+                || (c.tag_name().name() == "Value"
+                    && !node
+                        .descendants()
+                        .any(|d| d.is_element() && d.tag_name().name() == "SimpleAccess")))
+    })
+}
+
 /// Parse one tag-table object's XML documents (`0x9370` tag containers and
 /// `0x9372` tag-line comment dictionaries) and append rows/issues into `table`.
 pub fn parse_tag_object(
@@ -317,6 +349,10 @@ pub fn parse_tag_object(
             }
             let lid = node.attribute("LID").unwrap_or("");
             let name = decode_xml_name(node.attribute("Name").unwrap_or(""));
+            if is_user_constant(node) {
+                table.user_constants += 1;
+                continue;
+            }
             if !lid.is_empty() && !seen_lids.insert(lid.to_owned()) {
                 table.issues.duplicate_lids.push(format!("{lid} ({name})"));
             }

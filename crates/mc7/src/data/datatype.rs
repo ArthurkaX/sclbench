@@ -179,7 +179,7 @@ impl DataType {
     /// Bytes a scalar value takes in a DB image. `None` for BOOL, which packs
     /// into bits, and STRING, whose width is its declared capacity: the DB
     /// layout gives both their own shape.
-    pub(crate) const fn db_width(self) -> Option<usize> {
+    pub const fn db_width(self) -> Option<usize> {
         Some(match self {
             Self::Bool | Self::String => return None,
             Self::Byte

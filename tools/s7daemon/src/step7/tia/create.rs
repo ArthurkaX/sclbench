@@ -12,7 +12,23 @@ use std::path::{Component, Path, PathBuf};
 pub const ORDER_FILE: &str = "tia-order.txt";
 pub const DEVICE_FILE: &str = "tia-device.txt";
 pub const TAGS_FILE: &str = "tia-tags.txt";
+pub const GRAPHIC_FILE: &str = "tia-graphic.txt";
 pub const LOG_FILE: &str = "tia-create.log";
+/// How `tia-order.txt` names a row holding only the declarations of an FB.
+const DECLARATIONS_ONLY: &str = " (interface)";
+
+/// A written block that STEP 7 held as LAD or FBD and TIA can redraw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphicLanguage {
+    Lad,
+    Fbd,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicBlock {
+    pub name: String,
+    pub language: GraphicLanguage,
+}
 
 /// Validated contents of a `--target tia` build folder before creating a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +38,7 @@ pub struct BuildPlan {
     pub tags: Vec<TagInput>,
     pub device: Option<String>,
     pub device_file: PathBuf,
+    pub graphic: Vec<GraphicBlock>,
 }
 
 /// Accepts either a build folder or the `tia-order.txt` file inside it.
@@ -42,6 +59,7 @@ pub fn inspect_build(path: &Path) -> Result<BuildPlan, String> {
     };
     let files = load_order(&dir)?;
     let tags = load_tags(&dir)?;
+    let graphic = load_graphic(&dir)?;
     let device = load_device(&dir);
     let device_file = dir.join(DEVICE_FILE);
     Ok(BuildPlan {
@@ -50,6 +68,7 @@ pub fn inspect_build(path: &Path) -> Result<BuildPlan, String> {
         tags,
         device,
         device_file,
+        graphic,
     })
 }
 
@@ -206,6 +225,92 @@ pub fn load_tags(build_dir: &Path) -> Result<Vec<TagInput>, String> {
     Ok(tags)
 }
 
+/// Reads `build_dir/tia-graphic.txt` if present: one `BLOCK<TAB>LAD|FBD`
+/// line per written OB, FC or FB the original held as LAD or FBD. A missing
+/// file means no block needs switching.
+pub fn load_graphic(build_dir: &Path) -> Result<Vec<GraphicBlock>, String> {
+    let path = build_dir.join(GRAPHIC_FILE);
+    let content = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    let mut blocks = Vec::new();
+    for (lineno, raw) in content.lines().enumerate() {
+        let line = raw.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((name, language)) = line.split_once('\t') else {
+            return Err(format!(
+                "{GRAPHIC_FILE}:{}: expected NAME<TAB>LAD|FBD, got {line:?}",
+                lineno + 1
+            ));
+        };
+        let name = name.trim();
+        let language = match language.trim().to_ascii_uppercase().as_str() {
+            "LAD" => GraphicLanguage::Lad,
+            "FBD" => GraphicLanguage::Fbd,
+            other => {
+                return Err(format!(
+                    "{GRAPHIC_FILE}:{}: expected LAD or FBD, got {other:?}",
+                    lineno + 1
+                ));
+            }
+        };
+        if name.is_empty() {
+            return Err(format!("{GRAPHIC_FILE}:{}: empty block name", lineno + 1));
+        }
+        blocks.push(GraphicBlock {
+            name: name.to_owned(),
+            language,
+        });
+    }
+    Ok(blocks)
+}
+
+/// A short text for the end of `tia create`: which blocks
+/// were LAD/FBD in STEP 7, the menu path to switch them, and the comment loss.
+/// `None` when there is nothing to switch.
+pub fn graphic_text(blocks: &[GraphicBlock]) -> Option<String> {
+    if blocks.is_empty() {
+        return None;
+    }
+    let names = |language: GraphicLanguage| -> Vec<&str> {
+        blocks
+            .iter()
+            .filter(|block| block.language == language)
+            .map(|block| block.name.as_str())
+            .collect()
+    };
+    let lad = names(GraphicLanguage::Lad);
+    let fbd = names(GraphicLanguage::Fbd);
+    let mut by_language = Vec::new();
+    if !lad.is_empty() {
+        by_language.push(format!("{} LAD ({})", lad.len(), lad.join(", ")));
+    }
+    if !fbd.is_empty() {
+        by_language.push(format!("{} FBD ({})", fbd.len(), fbd.join(", ")));
+    }
+    Some(format!(
+        "{} LAD/FBD blocks: {}. In TIA Portal's project tree select the blocks, right click, Switch programming language > LAD or FBD; row comments are not kept.",
+        blocks.len(),
+        by_language.join(", ")
+    ))
+}
+
+/// Adds the menu path to a tray result line when the build has such blocks. The
+/// blocks are not listed: a notification cuts a long line.
+pub fn result_with_graphic(line: String, blocks: &[GraphicBlock]) -> String {
+    if blocks.is_empty() {
+        return line;
+    }
+    format!(
+        "{line} · {} LAD/FBD blocks ({GRAPHIC_FILE}): select them in TIA, Switch programming language",
+        blocks.len()
+    )
+}
+
 /// Returns the normalized owner FB name (e.g. `"FB205"`) if `text` is an
 /// instance DB source (`DATA_BLOCK ...` followed by `FB 205` / `FB205`).
 pub fn extract_instance_fb(text: &str) -> Option<String> {
@@ -270,8 +375,10 @@ pub fn summary_line(res: &CreateResult, log_path: Option<&Path>) -> String {
     if let Some(err) = res.error.as_deref().filter(|e| is_project_closed_error(e)) {
         return format!("{err}{details}");
     }
-    let ok = res.blocks.iter().filter(|b| b.ok).count();
-    let total = res.blocks.len();
+    // an FB's declarations imported ahead of it (`sclbench card build`) are no block of their own
+    let blocks = || (res.blocks.iter()).filter(|b| !b.ok || !b.name.ends_with(DECLARATIONS_ONLY));
+    let ok = blocks().filter(|b| b.ok).count();
+    let total = blocks().count();
     let failed = total - ok;
     let tags = if res.tags > 0 || res.tags_failed > 0 {
         format!(", {} tags, {} failed", res.tags, res.tags_failed)
@@ -678,5 +785,71 @@ mod tests {
             )
         );
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn graphic_file_is_optional_and_rejects_bad_lines() {
+        let tmp = std::env::temp_dir().join(format!("s7daemon-tia-graphic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        assert!(load_graphic(&tmp).unwrap().is_empty());
+
+        fs::write(tmp.join(GRAPHIC_FILE), "FC1\tLAD\nFB2\tFBD\nFC3\tSTL\n").unwrap();
+        let err = load_graphic(&tmp).unwrap_err();
+        assert!(err.contains("expected LAD or FBD"), "{err}");
+
+        fs::write(tmp.join(GRAPHIC_FILE), "FC1\tLAD\r\nFB2\tFBD\r\n").unwrap();
+        let blocks = load_graphic(&tmp).unwrap();
+        assert_eq!(
+            blocks,
+            vec![
+                GraphicBlock {
+                    name: "FC1".into(),
+                    language: GraphicLanguage::Lad,
+                },
+                GraphicBlock {
+                    name: "FB2".into(),
+                    language: GraphicLanguage::Fbd,
+                },
+            ]
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn graphic_text_names_blocks_by_language_and_menu_path() {
+        let blocks = vec![
+            GraphicBlock {
+                name: "FC1".into(),
+                language: GraphicLanguage::Lad,
+            },
+            GraphicBlock {
+                name: "FC3".into(),
+                language: GraphicLanguage::Lad,
+            },
+            GraphicBlock {
+                name: "FB2".into(),
+                language: GraphicLanguage::Fbd,
+            },
+        ];
+        let text = graphic_text(&blocks).unwrap();
+        assert!(text.contains("3 LAD/FBD blocks"), "{text}");
+        assert!(text.contains("2 LAD (FC1, FC3)"), "{text}");
+        assert!(text.contains("1 FBD (FB2)"), "{text}");
+        assert!(text.contains("project tree"), "{text}");
+        assert!(
+            text.contains("Switch programming language > LAD or FBD"),
+            "{text}"
+        );
+        assert!(text.contains("row comments are not kept"), "{text}");
+        assert_eq!(graphic_text(&[]), None);
+        assert_eq!(
+            result_with_graphic("2 blocks, 0 errors".into(), &blocks),
+            "2 blocks, 0 errors · 3 LAD/FBD blocks (tia-graphic.txt): select them in TIA, Switch programming language"
+        );
+        assert_eq!(
+            result_with_graphic("2 blocks, 0 errors".into(), &[]),
+            "2 blocks, 0 errors"
+        );
     }
 }

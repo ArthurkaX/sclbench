@@ -261,6 +261,16 @@ enum CardCommand {
         #[arg(long)]
         dicts: Option<PathBuf>,
     },
+    /// Write a folder `s7daemon-cli tia create --build` takes: flat block texts, tia-order.txt, tia-tags.txt, tia-device.txt, notes and left-out blocks
+    Build {
+        /// Card root, SIMATIC.S7S or OMSSTORE folder, or MBR/FAT32 card image file
+        folder: PathBuf,
+        /// New or empty output folder (the card is never written)
+        out: PathBuf,
+        /// Folder with the XML dictionaries (default: card-dicts in the cache folder, beside sysif.txt)
+        #[arg(long)]
+        dicts: Option<PathBuf>,
+    },
     /// Write the blocks as text: OUT/{OB,FB,FC}/*.scl|*.awl, OUT/DB/*.db, OUT/UDT/*.udt (LAD and FBD networks are named, not drawn)
     Text {
         /// Card root, SIMATIC.S7S or OMSSTORE folder, or MBR/FAT32 card image file
@@ -295,6 +305,9 @@ impl Card {
                 json,
             } => card::list(&folder, dicts.as_deref(), json),
             CardCommand::Xml { folder, out, dicts } => card::xml(&folder, &out, dicts.as_deref()),
+            CardCommand::Build { folder, out, dicts } => {
+                sclbench_cli::io::card_build::build(&folder, &out, dicts.as_deref())
+            }
             CardCommand::Text { folder, out, dicts } => {
                 sclbench_cli::io::card_text::text(&folder, &out, dicts.as_deref())
             }

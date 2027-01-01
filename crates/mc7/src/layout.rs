@@ -33,6 +33,8 @@ pub struct Node {
     pub name_span: (usize, usize),
     pub ty_text: String,
     pub ty: DeclaredType,
+    /// For `name AT base : type`, the base declaration it overlays.
+    pub at: Option<String>,
     pub comment: Option<String>,
     pub has_comment: bool,
     pub children: Vec<Node>,
@@ -320,7 +322,11 @@ fn layout_elem(
     locked: bool,
 ) -> Result<Field, String> {
     let ty = &node.ty;
-    let name = path.rsplit('.').next().unwrap_or(path).to_owned();
+    let name = if node.name.is_empty() {
+        path.rsplit('.').next().unwrap_or(path).to_owned()
+    } else {
+        node.name.clone()
+    };
     let ty_text = type_display(ty);
     let shape = shape_of(ty)?;
     let a = alignment_of(ty);
@@ -351,10 +357,7 @@ fn layout_elem(
             (width, DataType::String, Vec::new())
         }
         DeclaredType::Struct => {
-            let mut kids = Vec::new();
-            for child in &node.children {
-                kids.push(layout_node(child, cursor, locked || node.locked)?);
-            }
+            let kids = layout_children(&node.children, cursor, locked || node.locked)?;
             cursor.close_word();
             (usize::from(cursor.byte) - start, DataType::Struct, kids)
         }
@@ -370,17 +373,10 @@ fn layout_elem(
                     bools: 0,
                 };
                 match elem {
-                    DeclaredType::Struct => {
-                        for child in &node.children {
-                            kids.push(layout_node(child, &mut first, locked || node.locked)?);
-                        }
-                    }
-                    DeclaredType::Array { .. } => {
+                    DeclaredType::Struct | DeclaredType::Array { .. } => {
                         // an ARRAY OF STRUCT nested in an ARRAY is laid out as a nested array;
                         // its members are the children here
-                        for child in &node.children {
-                            kids.push(layout_node(child, &mut first, locked || node.locked)?);
-                        }
+                        kids = layout_children(&node.children, &mut first, locked || node.locked)?;
                     }
                     _ => {}
                 }
@@ -456,16 +452,73 @@ fn layout_scalar_width(ty: &DeclaredType) -> Result<usize, String> {
     }
 }
 
-fn layout_node(node: &Node, cursor: &mut Cursor, locked: bool) -> Result<Field, String> {
-    let mut f = layout_elem(node, cursor, &node.path, locked || node.locked)
-        .map_err(|e| format!("{}: {e} (type {:?})", node.path, node.ty_text))?;
+type Aliases = BTreeMap<String, Cursor>;
+
+fn layout_node(
+    node: &Node,
+    cursor: &mut Cursor,
+    locked: bool,
+    aliases: &mut Aliases,
+) -> Result<Field, String> {
+    let saved = *cursor;
+    if let Some(base) = &node.at {
+        let start = aliases
+            .get(&base.to_ascii_uppercase())
+            .copied()
+            .ok_or_else(|| format!("{}: AT target {base} not found", node.path))?;
+        *cursor = start;
+    }
+    let result = layout_elem_with(node, cursor, locked || node.locked);
+    let mut f = match result {
+        Ok(f) => f,
+        Err(e) => {
+            *cursor = saved;
+            return Err(format!("{}: {e} (type {:?})", node.path, node.ty_text));
+        }
+    };
     if !node.children.is_empty() && f.children.is_empty() && !f.is_container() {
         // scalar node with children cannot be laid out
+        *cursor = saved;
         return Err(format!("{}: members under a non-STRUCT type", node.path));
     }
     f.comment = node.comment.clone();
     f.locked = locked || node.locked;
+    let start = if f.ty == DataType::Bool {
+        Cursor {
+            byte: f.byte as u16,
+            bools: f.bit,
+        }
+    } else {
+        Cursor {
+            byte: f.byte as u16,
+            bools: 0,
+        }
+    };
+    if node.at.is_some() {
+        *cursor = saved;
+    }
+    aliases.insert(node.name.to_ascii_uppercase(), start);
+    if let Some(short) = node.path.rsplit('.').next() {
+        aliases.insert(short.to_ascii_uppercase(), start);
+    }
     Ok(f)
+}
+
+fn layout_children(
+    nodes: &[Node],
+    cursor: &mut Cursor,
+    locked: bool,
+) -> Result<Vec<Field>, String> {
+    let mut aliases = Aliases::new();
+    let mut out = Vec::new();
+    for node in nodes {
+        out.push(layout_node(node, cursor, locked, &mut aliases)?);
+    }
+    Ok(out)
+}
+
+fn layout_elem_with(node: &Node, cursor: &mut Cursor, locked: bool) -> Result<Field, String> {
+    layout_elem(node, cursor, &node.path, locked)
 }
 
 /// The layout of a DB declaration text: every field's address, type, shape and children,
@@ -564,10 +617,7 @@ pub fn layout_equal_text(a: &str, b: &str, udts: &BTreeMap<u16, String>) -> Resu
 pub fn fields(parsed: &ParsedText, udts: &BTreeMap<u16, String>) -> Result<Vec<Field>, String> {
     let roots = expand_nodes(parsed.roots.clone(), udts, "")?;
     let mut cursor = Cursor::default();
-    let mut out = Vec::new();
-    for node in &roots {
-        out.push(layout_node(node, &mut cursor, false)?);
-    }
+    let out = layout_children(&roots, &mut cursor, false)?;
     cursor.close_word();
     Ok(out)
 }
@@ -890,11 +940,21 @@ fn finish_decl(
         None => line_end,
     };
     let opens = opens_struct_stmt(text, toks);
+    let mut at = None;
+    let mut i = 1;
+    while i + 1 < colon_idx {
+        if is_word(text, &toks[i], "AT") {
+            at = Some(unquote_name(tok_text(text, &toks[i + 1])));
+            break;
+        }
+        i += 1;
+    }
     let node = Node {
         name: unquote_name(raw_name),
         name_span: (first.start, first.end),
         ty_text: type_display(&ty),
         ty,
+        at,
         comment,
         has_comment,
         children: Vec::new(),

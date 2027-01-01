@@ -16,9 +16,8 @@ use crate::project::{
     rendered::{hash_of, io, plcs, read_record},
     view::{PreparedLifted, ProgramView, ProjectView},
 };
-use crate::text::ansi;
 use sclbench_lift::Block as LiftedBlock;
-use sclbench_s7p::BlockType;
+use sclbench_s7p::{BlockType, Language};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -502,13 +501,6 @@ fn protected_siemens(block: &sclbench_s7p::Block) -> bool {
         && crate::project::core::blocks::siemens_author(block)
 }
 
-/// Failsafe editors and F-DBs use block-language codes outside the ordinary
-/// STEP 7 set. A block written in one of them is made by STEP 7 Safety in
-/// TIA, never from our text.
-fn failsafe_language(block: &sclbench_s7p::Block) -> bool {
-    matches!(block.language.code(), 31 | 33 | 34 | 35 | 39)
-}
-
 fn failsafe_reason(block: &sclbench_s7p::Block) -> String {
     format!(
         "failsafe block (header language {}): make it again in STEP 7 Safety",
@@ -614,14 +606,6 @@ pub(super) fn tia_build(
 ) -> Result<TiaBuild, Failure> {
     let selection = program.selection();
     let symbols = program.blocks_by_symbol();
-    let added: BTreeMap<String, String> = program
-        .added_symbols()
-        .iter()
-        .filter_map(|(name, key)| {
-            sclbench_lift::tia_address_for_symbol(key)
-                .map(|address| (name.to_ascii_uppercase(), address))
-        })
-        .collect();
     let mut names = Vec::new();
     let mut seen = BTreeSet::new();
     for block in built.tia_order_names() {
@@ -652,7 +636,7 @@ pub(super) fn tia_build(
     for name in &names {
         let block = program.block(name);
         if let Some(block) = block
-            && failsafe_language(block)
+            && crate::project::core::blocks::failsafe_language(block)
         {
             failsafe_left_out += 1;
             let reason = failsafe_reason(block);
@@ -706,7 +690,6 @@ pub(super) fn tia_build(
                     not_written += 1;
                     continue;
                 }
-                let text = replace_added_symbols(&text, &added);
                 if block.is_some_and(standard_set) {
                     block_notes.push("STANDARD attribute set".to_owned());
                 }
@@ -745,12 +728,21 @@ pub(super) fn tia_build(
         not_written += 1;
     }
 
+    let mut needs: BTreeMap<String, BTreeSet<String>> = texts
+        .iter()
+        .map(|(block, (_, text))| (block.clone(), named_blocks(text, &symbols)))
+        .collect();
+    let tia_symbols = super::declared::tia_symbols::TiaSymbols::of(program);
+    tia_symbols.rewrite(&mut texts);
+    let db_names_note = super::declared::tia_names::rewrite(&mut texts)
+        .map_err(|why| Failure::input(format!("TIA DB names: {why}")))?;
+    push_note(&mut notes, "tia-db-names", db_names_note);
     let inputs: Vec<Input> = texts
         .iter()
-        .map(|(block, (file, text))| Input {
+        .map(|(block, (file, _))| Input {
             block: block.clone(),
             file: Some(file.clone()),
-            needs: named_blocks(text, &symbols),
+            needs: needs.remove(block).unwrap_or_default(),
         })
         .collect();
     let (ordered, _cycles) = compile_order(&inputs);
@@ -791,6 +783,36 @@ pub(super) fn tia_build(
         ));
     }
     add_file(&mut files, &mut report, plc, "tia-order.txt", &order_text);
+
+    let mut graphic = String::new();
+    let mut graphic_lad = 0usize;
+    let mut graphic_fbd = 0usize;
+    for name in &ordered_names {
+        let Some(block) = program.block(name) else {
+            continue;
+        };
+        if !matches!(block.kind, BlockType::Fc | BlockType::Fb | BlockType::Ob) {
+            continue;
+        }
+        let language = match block.language {
+            Language::Lad => "LAD",
+            Language::Fbd => "FBD",
+            _ => continue,
+        };
+        graphic.push_str(&format!("{name}\t{language}\n"));
+        if language == "LAD" {
+            graphic_lad += 1;
+        } else {
+            graphic_fbd += 1;
+        }
+    }
+    if !graphic.is_empty() {
+        add_file(&mut files, &mut report, plc, "tia-graphic.txt", &graphic);
+        report.push(format!(
+            "tia-graphic\t{plc}\t{} LAD/FBD blocks: {graphic_lad} LAD, {graphic_fbd} FBD",
+            graphic_lad + graphic_fbd
+        ));
+    }
 
     if !left_out.is_empty() {
         let mut left_out_text = String::new();
@@ -862,7 +884,7 @@ pub(super) fn tia_build(
     );
     if failsafe_left_out > 0 {
         report.push(format!(
-            "{failsafe_left_out} failsafe blocks left out: make them again in STEP 7 Safety"
+            "{failsafe_left_out} failsafe blocks left out: make them again in STEP 7 Safety; list and print them with `sclbench project failsafe`"
         ));
     }
     Ok(TiaBuild {
@@ -1110,58 +1132,6 @@ fn real_changes_at_7_digits(literal: &str) -> bool {
     value.to_bits() != parsed.to_bits()
 }
 
-/// TIA has no tag table in this build: a symbol this build made to type an
-/// untyped word must be written as its address (`%MW270`), or TIA says the
-/// tag is not defined.
-fn replace_added_symbols(text: &str, added: &BTreeMap<String, String>) -> String {
-    if added.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '"' {
-            let mut inner = String::new();
-            let mut closed = false;
-            for c in chars.by_ref() {
-                if c == '"' {
-                    closed = true;
-                    break;
-                }
-                inner.push(c);
-            }
-            if closed {
-                match added.get(&inner.to_ascii_uppercase()) {
-                    Some(address) => out.push_str(address),
-                    None => {
-                        out.push('"');
-                        out.push_str(&inner);
-                        out.push('"');
-                    }
-                }
-            } else {
-                out.push('"');
-                out.push_str(&inner);
-            }
-        } else if ch.is_alphanumeric() || ch == '_' {
-            let mut token = String::from(ch);
-            while chars
-                .peek()
-                .is_some_and(|c| c.is_alphanumeric() || *c == '_')
-            {
-                token.push(chars.next().expect("peeked character"));
-            }
-            match added.get(&token.to_ascii_uppercase()) {
-                Some(address) => out.push_str(address),
-                None => out.push_str(&token),
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 fn add_file(
     files: &mut BTreeMap<String, Vec<u8>>,
     report: &mut Vec<String>,
@@ -1169,7 +1139,7 @@ fn add_file(
     file: &str,
     text: &str,
 ) {
-    let (bytes, missing) = ansi(&wrap::crlf(text));
+    let (bytes, missing) = super::tia_file_bytes(text);
     if missing > 0 {
         report.push(format!(
             "warning\t{plc}/{file}\t{missing} characters neither cp1252 nor cp1251 has, written as ?"
@@ -1182,7 +1152,7 @@ use crate::symbols::TableRow;
 
 /// One row of `tia-tags.txt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct TiaTag {
+pub(crate) struct TiaTag {
     name: String,
     data_type: String,
     address: String,
@@ -1191,14 +1161,14 @@ struct TiaTag {
 
 /// What one program's symbol rows give for the TIA tag table.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct TiaTagTable {
-    tags: Vec<TiaTag>,
-    notes: Vec<(String, String)>,
-    report: Option<String>,
+pub(crate) struct TiaTagTable {
+    pub(crate) tags: Vec<TiaTag>,
+    pub(crate) notes: Vec<(String, String)>,
+    pub(crate) report: Option<String>,
 }
 
 impl TiaTagTable {
-    fn text(&self) -> Option<String> {
+    pub(crate) fn text(&self) -> Option<String> {
         if self.tags.is_empty() {
             return None;
         }
@@ -1338,15 +1308,33 @@ fn tia_type(row_type: &str, width: TagWidth, area: &str) -> Option<(&'static str
         "CHAR" => "Char",
         "TIMER" => "Timer",
         "COUNTER" => "Counter",
+        // types only an S7-1500 has: such tags come from a memory card
+        "SINT" => "SInt",
+        "USINT" => "USInt",
+        "UINT" => "UInt",
+        "WCHAR" => "WChar",
+        "UDINT" => "UDInt",
+        "LREAL" => "LReal",
+        "LINT" => "LInt",
+        "ULINT" => "ULInt",
+        "LWORD" => "LWord",
+        "LTIME" => "LTime",
         _ => return None,
     };
     let fits = match width {
-        TagWidth::Bit => matches!(upper.as_str(), "BOOL"),
-        TagWidth::Byte => matches!(upper.as_str(), "BYTE" | "CHAR"),
-        TagWidth::Word => matches!(upper.as_str(), "WORD" | "INT" | "S5TIME" | "DATE"),
+        // a 64-bit tag is written at its first bit: `%M24.0` of type LReal (accepted by TIA V18)
+        TagWidth::Bit => matches!(
+            upper.as_str(),
+            "BOOL" | "LREAL" | "LINT" | "ULINT" | "LWORD" | "LTIME"
+        ),
+        TagWidth::Byte => matches!(upper.as_str(), "BYTE" | "CHAR" | "SINT" | "USINT"),
+        TagWidth::Word => matches!(
+            upper.as_str(),
+            "WORD" | "INT" | "S5TIME" | "DATE" | "UINT" | "WCHAR"
+        ),
         TagWidth::Dword => matches!(
             upper.as_str(),
-            "DWORD" | "DINT" | "REAL" | "TIME" | "TOD" | "TIME_OF_DAY"
+            "DWORD" | "DINT" | "REAL" | "TIME" | "TOD" | "TIME_OF_DAY" | "UDINT"
         ),
         TagWidth::Number => {
             (area == "T" && upper == "TIMER") || (area == "C" && upper == "COUNTER")
@@ -1365,7 +1353,7 @@ fn clean_tag_comment(comment: &str) -> String {
 }
 
 /// Build the tags from the same rows `Symbols.sdf` holds.
-fn tia_tags_table(plc: &str, rows: &[TableRow]) -> TiaTagTable {
+pub(crate) fn tia_tags_table(plc: &str, rows: &[TableRow]) -> TiaTagTable {
     let mut out = TiaTagTable::default();
     if rows.is_empty() {
         return out;

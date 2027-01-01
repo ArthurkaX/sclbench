@@ -3,14 +3,16 @@
 //! behaviour and not compiled code.
 
 mod db;
-mod layout;
+pub(crate) mod layout;
 mod lexer;
 mod tags;
+mod timer;
 
 #[cfg(test)]
 mod tests;
 
 use crate::exit::Failure;
+use crate::io::card::cycles::INTERFACE_DIR;
 use layout::{BuildSources, Resolved};
 use lexer::{Normalized, SpanTok, Tok, normalize, round7, token_name};
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,6 +113,10 @@ fn read_order(build_dir: &Path) -> Result<Vec<OrderEntry>, Failure> {
             None => (line, line),
         };
         if name.is_empty() || file.is_empty() {
+            continue;
+        }
+        // an FB's declarations alone, imported ahead of the FB itself
+        if file.starts_with(&format!("{INTERFACE_DIR}/")) {
             continue;
         }
         out.push(OrderEntry {
@@ -275,19 +281,41 @@ fn is_allowed_export_pragma(pragma: &str, export: &[SpanTok], at: usize) -> bool
     {
         return true;
     }
-    // Call-site type pragmas emitted by TIA Portal on standard instructions only.
+    let prev = prev_code_token(export, at);
+    // Call-site type and member attributes emitted by TIA Portal on standard
+    // instructions and HMI setpoint members; the instruction, its operands and
+    // the declared type remain compared as tokens.
     if matches!(
-        (pragma, prev_code_token(export, at)),
-        ("blk_type=any", Some(Tok::Ident(v))) if v == "BLKMOV"
+        (pragma, prev),
+        (
+            "s7_setpoint=true" | "s7_setpoint=false",
+            Some(Tok::Ident(_))
+        )
     ) || matches!(
-        (pragma, prev_code_token(export, at)),
-        ("ptr_type=any", Some(Tok::Ident(v))) if v == "FILL"
+        (pragma, prev),
+        ("blk_type=any" | "blk_type=variant", Some(Tok::Ident(v))) if v == "BLKMOV"
     ) || matches!(
-        (pragma, prev_code_token(export, at)),
+        (pragma, prev),
+        ("ptr_type=any" | "ptr_type=variant", Some(Tok::Ident(v))) if v == "FILL"
+    ) || matches!(
+        (pragma, prev),
         ("laddr_type=word;ptr_type=any", Some(Tok::Ident(v))) if v == "RD_REC" || v == "WR_REC"
     ) || matches!(
-        (pragma, prev_code_token(export, at)),
-        ("date_type=date_and_time", Some(Tok::Ident(v))) if v == "RD_SYS_T"
+        (pragma, prev),
+        ("date_type=date_and_time", Some(Tok::Ident(v)))
+            if v == "RD_SYS_T" || v == "RD_LOC_T"
+    ) || matches!(
+        (pragma, prev),
+        ("dest_type=real;src_type=lreal", Some(Tok::Ident(v))) if v == "CONVERT"
+    ) || matches!(
+        (pragma, prev),
+        ("dest_type=dtl;src_type=date_and_time", Some(Tok::Ident(v))) if v == "T_CONV"
+    ) || matches!(
+        (pragma, prev),
+        ("loctime_type=dtl", Some(Tok::Ident(v))) if v == "WR_LOC_T"
+    ) || matches!(
+        (pragma, prev),
+        ("number_type=dint", Some(Tok::Ident(v))) if v == "POKE_BLK"
     ) {
         return true;
     }
@@ -296,7 +324,10 @@ fn is_allowed_export_pragma(pragma: &str, export: &[SpanTok], at: usize) -> bool
         && &rest[colon..] == ";libversion=1.0"
     {
         let name = rest[..colon].to_ascii_uppercase();
-        if matches!(name.as_str(), "TON" | "TOF" | "TP" | "CTU" | "RDREC") {
+        if matches!(
+            name.as_str(),
+            "TON" | "TOF" | "TP" | "CTU" | "RDREC" | "DTL" | "IEC_TIMER"
+        ) {
             let mut j = at + 1;
             while j < export.len() && matches!(export[j].tok, Tok::Comment(_) | Tok::Pragma(_)) {
                 j += 1;
@@ -365,6 +396,81 @@ fn line_comment_body(c: &str) -> Option<&str> {
     c.strip_prefix("//").map(|rest| rest.trim())
 }
 
+fn is_empty_line_comment(tok: &Tok) -> bool {
+    matches!(tok, Tok::Comment(c) if line_comment_body(c) == Some(""))
+}
+
+fn collapse_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn block_title_text(tokens: &[SpanTok]) -> Option<String> {
+    let title = tokens
+        .iter()
+        .position(|t| matches!(&t.tok, Tok::Ident(v) if v == "TITLE"))?;
+    let eq = tokens.get(title + 1)?;
+    if eq.tok != Tok::Punct("=".to_owned()) {
+        return None;
+    }
+    let line = eq.line;
+    let words: Vec<String> = tokens[title + 2..]
+        .iter()
+        .take_while(|t| t.line == line)
+        .filter_map(|t| match &t.tok {
+            Tok::Ident(v) => Some(v.clone()),
+            Tok::Int(v) => Some(v.to_string()),
+            Tok::Punct(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect();
+    let text = collapse_ws(&words.join(" "));
+    (!text.is_empty()).then_some(text)
+}
+
+fn ob_system_input_len(build: &[SpanTok], bi: usize) -> Option<usize> {
+    if !matches!(build.first().map(|t| &t.tok), Some(Tok::Ident(v)) if v == "ORGANIZATION_BLOCK") {
+        return None;
+    }
+    if !matches!(build.get(bi).map(|t| &t.tok), Some(Tok::Ident(v)) if v == "VAR_INPUT") {
+        return None;
+    }
+    let mut j = bi + 1;
+    let mut code: Vec<String> = vec!["VAR_INPUT".to_owned()];
+    while j < build.len() {
+        match &build[j].tok {
+            Tok::Comment(_) | Tok::Pragma(_) => {}
+            Tok::Ident(v) => {
+                let upper = v.to_ascii_uppercase();
+                code.push(upper.clone());
+                if upper == "END_VAR" {
+                    let expected = [
+                        "VAR_INPUT",
+                        "INITIAL_CALL",
+                        ":",
+                        "BOOL",
+                        ";",
+                        "REMANENCE",
+                        ":",
+                        "BOOL",
+                        ";",
+                        "END_VAR",
+                    ];
+                    if code.len() == expected.len()
+                        && code.iter().zip(expected.iter()).all(|(a, b)| a == b)
+                    {
+                        return Some(j + 1);
+                    }
+                    return None;
+                }
+            }
+            Tok::Punct(p) => code.push(p.clone()),
+            _ => return None,
+        }
+        j += 1;
+    }
+    None
+}
+
 fn compare_tokens_opts(
     build: &[SpanTok],
     export: &[SpanTok],
@@ -385,7 +491,44 @@ fn compare_tokens_opts(
     };
     let mut bi = 0usize;
     let mut ei = 0usize;
+    let build_title = block_title_text(build);
+    let export_title = block_title_text(export);
+    let export_body_start = export
+        .iter()
+        .position(|t| {
+            matches!(&t.tok, Tok::Ident(v) if matches!(v.as_str(), "STRUCT" | "VAR" | "VAR_INPUT" | "VAR_OUTPUT" | "VAR_IN_OUT" | "VAR_TEMP" | "BEGIN"))
+        })
+        .unwrap_or(export.len());
     while bi < build.len() || ei < export.len() {
+        while bi < build.len() && is_empty_line_comment(&build[bi].tok) {
+            bi += 1;
+        }
+        while ei < export.len() && is_empty_line_comment(&export[ei].tok) {
+            ei += 1;
+        }
+        if bi < build.len()
+            && let Some(skip) = ob_system_input_len(build, bi)
+            && !matches!(export.get(ei).map(|t| &t.tok), Some(Tok::Ident(v)) if v == "VAR_INPUT")
+        {
+            bi = skip;
+            continue;
+        }
+        if ei < export.len()
+            && ei < export_body_start
+            && let Tok::Comment(c) = &export[ei].tok
+            && let Some(body) = line_comment_body(c)
+            && !body.is_empty()
+            && (export_title
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case(body))
+                || build_title
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(body)))
+            && !matches!(build.get(bi).map(|t| &t.tok), Some(Tok::Comment(_)))
+        {
+            ei += 1;
+            continue;
+        }
         if bi >= build.len() {
             let e = &export[ei];
             if let Tok::Pragma(ep) = &e.tok
@@ -1135,7 +1278,16 @@ fn compare_db(
                 }
             }
             (None, Some(e)) => {
-                if !covered_by_decl.contains(key) && diff.is_none() {
+                if !covered_by_decl.contains(key)
+                    && !timer::is_timer_read_only_default(
+                        ctx.sources,
+                        ctx.build_source,
+                        &decl_map,
+                        key,
+                        &e.value,
+                    )
+                    && diff.is_none()
+                {
                     let value = e
                         .value
                         .iter()
@@ -1321,6 +1473,14 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
     }
     let mut export_files: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     collect_export_files(export_dir, &mut export_files)?;
+    let mut normalized_export: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for key in export_files.keys() {
+        normalized_export
+            .entry(key.replace('.', "_"))
+            .or_default()
+            .push(key.clone());
+    }
+    let mut used_export: BTreeSet<String> = BTreeSet::new();
     let build_names: BTreeSet<String> = order.iter().map(|e| e.name.to_ascii_uppercase()).collect();
     let mut tag_uses = Vec::new();
     let mut results = Vec::new();
@@ -1332,7 +1492,15 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        let Some(export_paths) = export_files.get(&key) else {
+        let export_key = if export_files.contains_key(&key) {
+            Some(key.clone())
+        } else {
+            normalized_export
+                .get(&key.replace('.', "_"))
+                .filter(|keys| keys.len() == 1)
+                .map(|keys| keys[0].clone())
+        };
+        let Some(export_key) = export_key else {
             results.push(BlockResult {
                 block: entry.name.clone(),
                 file: entry.file.clone(),
@@ -1340,6 +1508,8 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
             });
             continue;
         };
+        used_export.insert(export_key.clone());
+        let export_paths = &export_files[&export_key];
         if export_paths.len() > 1 {
             let names = export_paths
                 .iter()
@@ -1419,7 +1589,10 @@ fn compare_dirs(build_dir: &Path, export_dir: &Path) -> Result<Report, Failure> 
     }
     validate_tag_bijection(&mut results, &tag_uses);
     for (name, paths) in &export_files {
-        if build_names.contains(name) {
+        if build_names.contains(name)
+            || used_export.contains(name)
+            || build_names.contains(&name.replace('.', "_"))
+        {
             continue;
         }
         for path in paths {

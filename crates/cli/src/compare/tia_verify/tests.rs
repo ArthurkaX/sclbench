@@ -770,7 +770,7 @@ fn real_1_call_pragmas_and_read_clk_and_rdrec() {
     let wrong_fc_exp = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL \"FC2\" {blk_type := 'Any'} (SRCBLK := #A);\nEND_FUNCTION\n";
     assert_differs("awl", wrong_fc, wrong_fc_exp);
 
-    let wrong_clk_exp = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL RD_LOC_T (RET_VAL := #R, CDT := #T);\nEND_FUNCTION\n";
+    let wrong_clk_exp = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL RD_LOC_T (RET_VAL := #R, OUT := #T);\nEND_FUNCTION\n";
     let only_clk = "FUNCTION FC1 : VOID\nBEGIN\n  CALL \"READ_CLK\" (RET_VAL := #R, CDT := #T);\nEND_FUNCTION\n";
     assert_differs("awl", only_clk, wrong_clk_exp);
 
@@ -782,6 +782,150 @@ fn real_1_call_pragmas_and_read_clk_and_rdrec() {
     let export_no_pragma =
         "FUNCTION_BLOCK \"FB1\"\nVAR\n  S : RDREC;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n";
     assert_differs("awl", build_rdrec, export_no_pragma);
+}
+
+#[test]
+fn real_1_export_pragmas_for_conversions_members_and_instructions() {
+    let build_call = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL BLKMOV (SRCBLK := #A);\n  CALL FILL (BVAL := #A);\n  CALL RD_LOC_T (RET_VAL := #R, OUT := #T);\n  CALL CONVERT (IN := #X, OUT => #Y);\n  CALL T_CONV (IN := #D, OUT => #L);\n  CALL WR_LOC_T (LDT := #L, RET_VAL => #R);\n  CALL POKE_BLK (AREA1 := #A, AREA2 := #B, COUNT := #C);\nEND_FUNCTION\n";
+    let export_call = "FUNCTION \"FC1\" : VOID\nBEGIN\n  CALL BLKMOV {blk_type := 'Variant'} (SRCBLK := #A);\n  CALL FILL {ptr_type := 'Variant'} (BVAL := #A);\n  CALL RD_LOC_T {date_type := 'Date_And_Time'} (RET_VAL := #R, OUT := #T);\n  CALL CONVERT {dest_type := 'Real'; src_type := 'LReal'} (IN := #X, OUT => #Y);\n  CALL T_CONV {dest_type := 'DTL'; src_type := 'Date_And_Time'} (IN := #D, OUT => #L);\n  CALL WR_LOC_T {loctime_type := 'DTL'} (LDT := #L, RET_VAL => #R);\n  CALL POKE_BLK {number_type := 'DInt'} (AREA1 := #A, AREA2 := #B, COUNT := #C);\nEND_FUNCTION\n";
+    // The RD_LOC_T call-site pragma does not hide a changed destination or operand.
+    assert_equal("awl", build_call, export_call);
+    assert_differs("awl", build_call, &export_call.replace("#Y", "#Z"));
+    assert_differs(
+        "awl",
+        build_call,
+        &export_call.replace("dest_type := 'Real'", "dest_type := 'Int'"),
+    );
+
+    let build_member =
+        "FUNCTION_BLOCK FB1\nVAR_INPUT\n  M : BOOL;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n";
+    let export_member = "FUNCTION_BLOCK \"FB1\"\nVAR_INPUT\n  M { S7_SetPoint := 'False'} : Bool;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n";
+    assert_equal("awl", build_member, export_member);
+    assert_differs(
+        "awl",
+        build_member,
+        &export_member.replace("S7_SetPoint := 'False'", "S7_SetPoint := 'Maybe'"),
+    );
+    let build_setpoint = "FUNCTION_BLOCK FB1\nVAR_INPUT\n  M { S7_SetPoint := 'False'} : BOOL;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n";
+    assert_differs(
+        "awl",
+        build_setpoint,
+        &export_member.replace("S7_SetPoint := 'False'", "S7_SetPoint := 'True'"),
+    );
+
+    let build_inst = "FUNCTION_BLOCK FB1\nVAR\n  T : DTL;\n  U : IEC_TIMER;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n";
+    let export_inst = "FUNCTION_BLOCK \"FB1\"\nVAR\n  T {InstructionName := 'DTL'; LibVersion := '1.0'} : DTL;\n  U {InstructionName := 'IEC_TIMER'; LibVersion := '1.0'} : IEC_TIMER;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n";
+    assert_equal("awl", build_inst, export_inst);
+    assert_differs("awl", build_inst, &export_inst.replace(": DTL", ": TON"));
+    assert_differs(
+        "awl",
+        build_inst,
+        &export_inst.replace("LibVersion := '1.0'", "LibVersion := '2.0'"),
+    );
+}
+
+#[test]
+fn real_1_timer_state_defaults_do_not_hide_changed_values() {
+    let build =
+        "DATA_BLOCK DB1\nVERSION : 0.0\nSTRUCT\n  T : TON;\nEND_STRUCT\nBEGIN\nEND_DATA_BLOCK\n";
+    let export = "DATA_BLOCK \"DB1\"\nVERSION : 0.0\nSTRUCT\n  T : TON;\nEND_STRUCT\nBEGIN\n  T.ST := T#0ms;\n  T.ET := T#0ms;\n  T.RU := FALSE;\n  T.Q := FALSE;\nEND_DATA_BLOCK\n";
+    assert_equal_with("db", "DB1", build, export, &BuildSources::new());
+    for (from, to) in [
+        ("T.ST := T#0ms", "T.ST := T#1ms"),
+        ("T.ET := T#0ms", "T.ET := T#1ms"),
+        ("T.RU := FALSE", "T.RU := TRUE"),
+        ("T.Q := FALSE", "T.Q := TRUE"),
+    ] {
+        assert_differs("db", build, &export.replace(from, to));
+    }
+}
+
+#[test]
+fn card_verify_2_timer_defaults_require_a_declared_timer_parent() {
+    // Timer parent in a global DB declaration: export-only default state is spelling.
+    let build =
+        "DATA_BLOCK DB1\nVERSION : 0.0\nSTRUCT\n  T : TON;\nEND_STRUCT\nBEGIN\nEND_DATA_BLOCK\n";
+    let export = "DATA_BLOCK \"DB1\"\nVERSION : 0.0\nSTRUCT\n  T : TON;\nEND_STRUCT\nBEGIN\n  T.ST := T#0ms;\n  T.ET := T#0ms;\n  T.RU := FALSE;\n  T.Q := FALSE;\nEND_DATA_BLOCK\n";
+    assert_equal_with("db", "DB1", build, export, &BuildSources::new());
+
+    // Timer parent in an FB declaration of an instance DB, including a nested FB type.
+    let mut sources = BuildSources::new();
+    sources.insert(
+        "FB1",
+        "FUNCTION_BLOCK FB1\nVAR\n  T : IEC_TIMER;\n  Inner : \"FB2\";\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n"
+            .to_owned(),
+    );
+    sources.insert(
+        "FB2",
+        "FUNCTION_BLOCK FB2\nVAR\n  U : TON_TIME;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n".to_owned(),
+    );
+    let build_inst = "DATA_BLOCK DB1\nFB 1\nBEGIN\nEND_DATA_BLOCK\n";
+    let export_inst = "DATA_BLOCK \"DB1\"\n\"FB1\"\nBEGIN\n  T.Q := FALSE;\n  Inner.U.Q := FALSE;\nEND_DATA_BLOCK\n";
+    assert_equal_with("db", "DB1", build_inst, export_inst, &sources);
+
+    // Timer parent in a UDT declaration of a UDT DB.
+    let mut udt_sources = BuildSources::new();
+    udt_sources.insert(
+        "UDT1",
+        "TYPE \"UDT1\"\nVERSION : 0.1\nSTRUCT\n  T : TOF_TIME;\nEND_STRUCT;\nEND_TYPE\n".to_owned(),
+    );
+    let build_udt = "DATA_BLOCK DB1\nVERSION : 0.1\n\"UDT1\"\nBEGIN\nEND_DATA_BLOCK\n";
+    let export_udt =
+        "DATA_BLOCK \"DB1\"\nVERSION : 0.1\n\"UDT1\"\nBEGIN\n  T.ST := T#0ms;\nEND_DATA_BLOCK\n";
+    assert_equal_with("db", "DB1", build_udt, export_udt, &udt_sources);
+
+    // A plain struct member named Q with its own initial value is not a timer state.
+    let plain_build = "DATA_BLOCK DB1\nVERSION : 0.0\nSTRUCT\n  Q : BOOL := TRUE;\nEND_STRUCT\nBEGIN\nEND_DATA_BLOCK\n";
+    let plain_export = "DATA_BLOCK \"DB1\"\nVERSION : 0.0\nSTRUCT\n  Q : Bool;\nEND_STRUCT\nBEGIN\n  Q := FALSE;\nEND_DATA_BLOCK\n";
+    assert_differs("db", plain_build, plain_export);
+
+    // A parent whose type cannot be found in the build stays differs.
+    let unknown_build = "DATA_BLOCK DB1\nVERSION : 0.0\nSTRUCT\n  T : MYSTERY;\nEND_STRUCT\nBEGIN\nEND_DATA_BLOCK\n";
+    let unknown_export = "DATA_BLOCK \"DB1\"\nVERSION : 0.0\nSTRUCT\n  T : MYSTERY;\nEND_STRUCT\nBEGIN\n  T.Q := FALSE;\nEND_DATA_BLOCK\n";
+    assert_differs("db", unknown_build, unknown_export);
+}
+
+#[test]
+fn real_1_empty_comments_repeated_title_and_ob_system_inputs() {
+    let build = "FUNCTION FC1 : VOID\nTITLE = Demo\nBEGIN\n  X := TRUE;\nEND_FUNCTION\n";
+    let export = "FUNCTION \"FC1\" : VOID\nTITLE = Demo\n//Demo\n//\nBEGIN\n  //\n  X := TRUE;\nEND_FUNCTION\n";
+    assert_equal("awl", build, export);
+    assert_differs("awl", build, &export.replace("//Demo", "//Other"));
+    assert_differs(
+        "awl",
+        build,
+        &export.replace("  X := TRUE;", "  X := FALSE;"),
+    );
+
+    let build_ob = "ORGANIZATION_BLOCK OB1\nTITLE = Main\nVERSION : 0.1\nVAR_INPUT\n  Initial_Call : BOOL;\n  Remanence : BOOL;\nEND_VAR\nBEGIN\n  X := TRUE;\nEND_ORGANIZATION_BLOCK\n";
+    let export_ob = "ORGANIZATION_BLOCK \"OB1\"\nTITLE = Main\nVERSION : 0.1\nBEGIN\n  X := TRUE;\nEND_ORGANIZATION_BLOCK\n";
+    assert_equal("awl", build_ob, export_ob);
+    let user_input = build_ob.replace(
+        "  Remanence : BOOL;",
+        "  Remanence : BOOL;\n  Extra : BOOL;",
+    );
+    assert_differs("awl", &user_input, export_ob);
+    let exported_input = export_ob.replace("BEGIN", "VAR_INPUT\n  Extra : BOOL;\nEND_VAR\nBEGIN");
+    assert_differs("awl", build_ob, &exported_input);
+}
+
+#[test]
+fn real_1_export_names_with_dots_pair_with_safe_build_names() {
+    let udt_build = "TYPE \"A.B\"\nVERSION : 0.0\nSTRUCT\n  X : Int;\nEND_STRUCT;\nEND_TYPE\n";
+    let udt_export = "TYPE \"A.B\"\nVERSION : 0.1\nSTRUCT\n  X : Int;\nEND_STRUCT;\nEND_TYPE\n";
+    let f = fixture(
+        "dot_name_pair",
+        &[("A_B.udt", udt_build)],
+        &[("A_B", "A_B.udt")],
+        &[("A.B.udt", udt_export)],
+    );
+    let (equal, _, differs, missing, extra) = f.report.counts();
+    assert_eq!(
+        (equal, differs, missing, extra),
+        (1, 0, 0, 0),
+        "{}",
+        f.report.render_text()
+    );
 }
 
 #[test]

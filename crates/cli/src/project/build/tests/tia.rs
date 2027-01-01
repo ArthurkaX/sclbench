@@ -195,7 +195,7 @@ fn tia_leaves_out_failsafe_blocks_by_header_language_and_notes_callers() {
     assert!(
         tia.report
             .iter()
-            .any(|line| line == "1 failsafe blocks left out: make them again in STEP 7 Safety"),
+            .any(|line| line == "1 failsafe blocks left out: make them again in STEP 7 Safety; list and print them with `sclbench project failsafe`"),
         "{:?}",
         tia.report
     );
@@ -484,4 +484,133 @@ fn tia_tags_leave_out_dt_quoted_and_empty_names_with_notes() {
         notes.contains("tia-tags\tsymbol with an empty name at MB 3 left out"),
         "{notes}"
     );
+}
+
+#[test]
+fn tia_build_leaves_no_quoted_block_symbol_in_any_file() {
+    let declaration =
+        "VAR_INPUT\r\n  IN0 : INT;\r\nEND_VAR\r\nVAR_TEMP\r\n  TMP0 : INT;\r\nEND_VAR\r\n";
+    let fc = source_block(BlockType::Fc, 27, 1, 0, Some(declaration));
+    let table = SymbolTable::of_rows([
+        table_row("ZZ#D", "DB    20", "DB    20"),
+        table_row("MOTOR", "FB    5", "FB    5"),
+        table_row("START", "FC    27", "FC    27"),
+        table_row("LEVEL", "PIW   78", "WORD"),
+        table_row("READ_RECORD", "SFC   59", "SFC   59"),
+    ]);
+    let program = ProgramView::of_blocks(vec![fc], Names::default()).with_symbols(table);
+    let built = build_with(&program, &Edits::new(), true);
+    let lifted_block = sclbench_lift::Block {
+        name: "FC27".to_owned(),
+        head: sclbench_lift::Head::Function { result: None },
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        in_outs: Vec::new(),
+        statics: Vec::new(),
+        temps: Vec::new(),
+        labels: Vec::new(),
+        body: vec![
+            sclbench_lift::Stmt::Assign {
+                target: sclbench_lift::Expr::Var("\"ZZ#D\".x".to_owned()),
+                value: sclbench_lift::Expr::Int(1),
+            },
+            sclbench_lift::Stmt::Assign {
+                target: sclbench_lift::Expr::Var("\"LEVEL\"".to_owned()),
+                value: sclbench_lift::Expr::Var("\"MOTOR\"".to_owned()),
+            },
+            sclbench_lift::Stmt::Call(sclbench_lift::Invoke {
+                block: "\"START\"".to_owned(),
+                conversion: None,
+                args: Vec::new(),
+            }),
+            sclbench_lift::Stmt::Call(sclbench_lift::Invoke {
+                block: "\"READ_RECORD\"".to_owned(),
+                conversion: None,
+                args: Vec::new(),
+            }),
+        ],
+        options: Default::default(),
+        debug_signs: Vec::new(),
+    };
+    let lifted = BTreeMap::from([("FC27".to_owned(), lifted_block)]);
+    let tia = crate::project::build::generated::tia_build("p", None, &program, &built, &lifted)
+        .map_err(|e| e.message())
+        .unwrap();
+    let text = String::from_utf8(tia.files["p/FC27.scl"].clone()).unwrap();
+    assert!(text.contains("\"DB20\".x := 1;"), "{text}");
+    assert!(text.contains("%IW78:P := \"FB5\";"), "{text}");
+    assert!(text.contains("\"FC27\"();"), "{text}");
+    assert!(text.contains("SFC59();"), "{text}");
+    for (file, bytes) in &tia.files {
+        let text = String::from_utf8_lossy(bytes);
+        for symbol in ["ZZ#D", "MOTOR", "START", "READ_RECORD"] {
+            let quoted = format!("\"{symbol}\"");
+            assert!(!text.contains(&quoted), "{file} still has {quoted}: {text}");
+        }
+    }
+}
+
+#[test]
+fn tia_writes_graphic_file_for_written_lad_and_fbd_blocks_in_order() {
+    let declaration =
+        "VAR_INPUT\r\n  IN0 : INT;\r\nEND_VAR\r\nVAR_TEMP\r\n  TMP0 : INT;\r\nEND_VAR\r\n";
+    let fc_lad = source_block(BlockType::Fc, 2, 2, 0, Some(declaration));
+    let fb_fbd = source_block(BlockType::Fb, 3, 3, 0, Some(declaration));
+    let ob_lad = source_block(BlockType::Ob, 4, 2, 0, Some("VAR_TEMP\r\nEND_VAR\r\n"));
+    let fc_stl = source_block(BlockType::Fc, 1, 1, 0, Some(declaration));
+    let mut protected = source_block(BlockType::Fc, 9, 2, 0x40, Some(declaration));
+    protected.author = b"SIMATIC".to_vec();
+    protected.subblocks[0].password = 3;
+    let program = ProgramView::of_blocks(
+        vec![fc_lad, fb_fbd, ob_lad, fc_stl, protected],
+        Names::default(),
+    );
+    let built = build_with(&program, &Edits::new(), true);
+    let tia =
+        crate::project::build::generated::tia_build("p", None, &program, &built, &BTreeMap::new())
+            .map_err(|e| e.message())
+            .unwrap();
+    let order = String::from_utf8(tia.files["p/tia-order.txt"].clone()).unwrap();
+    let expected: Vec<&str> = order
+        .lines()
+        .filter_map(|line| {
+            let name = line.split('\t').next()?;
+            match name {
+                "FC2" => Some("FC2\tLAD"),
+                "FB3" => Some("FB3\tFBD"),
+                "OB4" => Some("OB4\tLAD"),
+                _ => None,
+            }
+        })
+        .collect();
+    assert_eq!(expected.len(), 3, "{order}");
+    let graphic = String::from_utf8(tia.files["p/tia-graphic.txt"].clone()).unwrap();
+    assert_eq!(graphic, format!("{}\r\n", expected.join("\r\n")));
+    assert!(!graphic.contains("FC1\t"), "{graphic}");
+    assert!(!graphic.contains("FC9\t"), "{graphic}");
+    assert!(
+        tia.report
+            .iter()
+            .any(|line| line == "tia-graphic\tp\t3 LAD/FBD blocks: 2 LAD, 1 FBD"),
+        "{:?}",
+        tia.report
+    );
+}
+
+#[test]
+fn tia_omits_graphic_file_when_no_written_block_is_lad_or_fbd() {
+    let declaration =
+        "VAR_INPUT\r\n  IN0 : INT;\r\nEND_VAR\r\nVAR_TEMP\r\n  TMP0 : INT;\r\nEND_VAR\r\n";
+    let fc_stl = source_block(BlockType::Fc, 1, 1, 0, Some(declaration));
+    let mut protected = source_block(BlockType::Fc, 2, 2, 0x40, Some(declaration));
+    protected.author = b"SIMATIC".to_vec();
+    protected.subblocks[0].password = 3;
+    let program = ProgramView::of_blocks(vec![fc_stl, protected], Names::default());
+    let built = build_with(&program, &Edits::new(), true);
+    let tia =
+        crate::project::build::generated::tia_build("p", None, &program, &built, &BTreeMap::new())
+            .map_err(|e| e.message())
+            .unwrap();
+    assert!(!tia.files.contains_key("p/tia-graphic.txt"));
+    assert!(!tia.report.iter().any(|line| line.contains("tia-graphic")));
 }

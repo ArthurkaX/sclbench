@@ -15,7 +15,13 @@ impl Hmi {
             HmiAction::Show { file, panel, json } => hmi::run(&file, panel.as_deref(), json),
             HmiAction::Dump { file, panel, out } => hmi::dump(&file, panel.as_deref(), &out),
             HmiAction::Extract { file, out } => hmi::extract(&file, &out),
-            HmiAction::Diff { a, b, json, all } => hmi::diff::run(&a, &b, json, all),
+            HmiAction::Diff {
+                a,
+                b,
+                json,
+                all,
+                html,
+            } => sclbench_cli::report::hmi_diff::run(&a, &b, json, all, html.as_deref()),
             HmiAction::Add {
                 project,
                 files,
@@ -183,6 +189,9 @@ enum HmiAction {
         /// Show every row instead of cutting long sections to 20
         #[arg(long)]
         all: bool,
+        /// Write a printable self-contained HTML comparison report (refuses an existing file)
+        #[arg(long, conflicts_with = "json")]
+        html: Option<PathBuf>,
     },
     /// Extract the complete PDATA.FWX from a supported OP277 ProSave .psb backup, including user administration
     ///

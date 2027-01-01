@@ -8,6 +8,7 @@
 
 mod address;
 pub mod card;
+pub mod card_build;
 pub mod card_tags;
 pub mod card_text;
 mod check;

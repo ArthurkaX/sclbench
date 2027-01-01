@@ -8,7 +8,7 @@ pub mod block;
 pub mod oms;
 pub mod tags;
 pub mod text;
-mod xml;
+pub mod xml;
 pub mod zlib;
 
 pub use block::{
@@ -24,6 +24,7 @@ pub use tags::{
     TagTable, parse_tag_object, sort_tag_rows,
 };
 pub use text::{BlockTextInput, RenderedBlock, TextError, render_block, render_db_or_udt};
+pub use xml::decode_xml_name;
 pub use zlib::{
     Dictionaries, ZlibError, adler32, decompress, decompress_with_limit, is_compressed,
 };

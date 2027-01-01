@@ -165,9 +165,10 @@ no step for this.
     `unknown device` or `0 connections`. `dump` and `extract` name a kept `.hmi` as kept and
     not used by that command yet, while FWX panels beside it continue as before; with only a
     kept `.hmi` they say so plainly, never "no panels".
-  - **Compare:** `sclbench hmi diff A B [--json] [--all]` compares any two `.hmi`, `.fwx` or
+  - **Compare:** `sclbench hmi diff A B [--json] [--all] [--html FILE.html]` compares any two `.hmi`, `.fwx` or
     supported `.psb` files (read only, no `.sclb`), including screens, key events and constant
-    limits for `.hmi` projects as well as panel backups:
+    limits for `.hmi` projects as well as panel backups; `--html FILE.html` writes a printable
+    self-contained HTML page from the same report data and refuses an existing file:
     - Tags pair by exact name, then unique address/type (renamed counts as a difference; internal
       panel tags are listed apart and ignored when only the panel has them).
     - Alarms pair by number in order (trigger/acknowledge bit, connection where both know it,
@@ -810,18 +811,37 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
 
 ## Exporting to TIA Portal (optional)
 
+- Straight from an S7-1500 memory card: `sclbench card build CARD OUT [--dicts DIR]` reads the card
+  folder or `.img` image (never writes it) and writes a folder `s7daemon-cli tia create --build
+  OUT` accepts: the flat `.scl`, `.awl`, `.db` and `.udt` block texts, `tia-order.txt` with UDTs
+  before their users, FBs before their instance DBs and callers (FBs reading each other's
+  instance DBs go in first as their declarations alone, from `interface/`; a cycle left is noted in
+  `tia-notes.txt`), `tia-tags.txt` from the card tag tables (user constants are counted and noted),
+  `tia-device.txt` when the block property documents' `Mlfb` and `FwVersion` agree and match a
+  plain order number of class 72 (otherwise no file and a note), and `tia-left-out.txt` naming each
+  block left out for `??`, LAD/FBD/Motion networks, know-how protection or being a Siemens library
+  block TIA already has. Its callers stay in the order with a note naming what they miss, and the
+  written and left-out counts add up to `card list`.
 - Write TIA external sources from the `.sclb`:
   `sclbench build PLANT.sclb OUT --target tia`.
   The output folder holds `tia-order.txt`, `tia-notes.txt`, `tia-tags.txt` when the program has
   I/Q/M/T/C symbols (UTF-8, tab separated name, TIA type, TIA address, comment; block, DB, UDT, SFC
   and VAT symbols are counted as left out, peripheral PIW/PQW symbols are noted and left out because
   TIA tags have no `:P`; `DT`/`DATE_AND_TIME` does not fit a dword, and names holding `"` or no name
-  are noted and left out), and `tia-device.txt` when the classic project links the program to a unique
-  S7-300 CPU record in `hOmSave7/s7hstatx/<id>.s7h`.
+  are noted and left out), `tia-device.txt` when the classic project links the program to a unique
+  S7-300 CPU record in `hOmSave7/s7hstatx/<id>.s7h`, and `tia-graphic.txt` when written OB, FC or FB
+  blocks were LAD or FBD in the original (`BLOCK<TAB>LAD|FBD`, one line per block in `tia-order.txt`;
+  no file when none; one report line has the counts).
 - Failsafe blocks (header language 31, 33, 34, 35 or 39) and Siemens communication library blocks
   calling SFC 131-134 (`FAMILY COMM`, `AUTHOR SIMATIC`) are left out of `tia-order.txt` and listed in
   `tia-left-out.txt` with the reason. Their callers stay in the order with a `tia-notes.txt` line naming
-  the missing block; the build prints `N failsafe blocks left out: make them again in STEP 7 Safety`.
+  the missing block; the build prints `N failsafe blocks left out: make them again in STEP 7 Safety`
+  and names `sclbench project failsafe` for the list and printout.
+- To make the F-program again in STEP 7 Safety, `sclbench project failsafe PLANT.sclb --out FILE.html`
+  gives the groups, the author and language of every block, the user's blocks as STL (the same text
+  as `project stl`) and their DB values, the F-I/O table, the library blocks named without code, and
+  a checklist. It never generates F-blocks and the page is marked `NOT VERIFIED - NOT SAFETY SOURCE`;
+  a safety engineer has to check and rebuild the safety functions.
 - With an open TIA Portal that has no project loaded, create the project and compile it:
   `s7daemon-cli tia create --build OUT/00000001 --into NEW_DIR [--device ORDER/VERSION] [--name N]`.
   `--device` overrides `tia-device.txt`; without either, the command refuses and names both ways.
@@ -834,6 +854,10 @@ sclbench vm smoke --project 'C:\work\imp\PLANTm1imp' [--template GUEST_DIR] [--i
   TIA refuses is logged as `TAG COMMENT FAILED name: reason` without failing the tag. A tag TIA
   refuses is logged as `TAG FAILED name: reason`, the run goes on, and the summary ends with
   `N tags, M failed`. A build without `tia-tags.txt` works as before.
+- When the build has `tia-graphic.txt`, `s7daemon-cli tia create` prints at its end a short text
+  naming those blocks by language; the tray's result gives their count and the menu command. In TIA Portal select them in the project
+  tree, right click, "Switch programming language" > FBD or LAD: TIA redraws network by network, keeps
+  what it cannot draw as STL, and does not keep row comments. The menu step was checked on S7-300/400; on S7-1500 this was not checked.
 - What is **not** carried over: hardware configuration, networks/subnets, LAD/FBD/GRAPH as original
   graphical networks, and the full `Symbols.sdf` (only its I/Q/M/T/C rows go into `tia-tags.txt`; TIA
   still generates automatic tags for direct addresses the table does not name).

@@ -23,6 +23,7 @@ pub(crate) enum DefaultKind {
 pub(crate) struct DeclInfo {
     pub kind: DefaultKind,
     pub has_init: bool,
+    pub type_name: String,
 }
 
 fn kind_from_name(name: &str) -> DefaultKind {
@@ -113,6 +114,7 @@ fn parse_decls(
                         DeclInfo {
                             kind: DefaultKind::Unknown,
                             has_init,
+                            type_name: "STRUCT".to_owned(),
                         },
                     );
                     let after = parse_decls(tokens, struct_at + 1, &full, map);
@@ -128,6 +130,7 @@ fn parse_decls(
                     DeclInfo {
                         kind: type_kind(&ty_tokens),
                         has_init,
+                        type_name: ty_tokens.join(" "),
                     },
                 );
                 i = if j < tokens.len() && tokens[j].tok == Tok::Punct(";".to_owned()) {

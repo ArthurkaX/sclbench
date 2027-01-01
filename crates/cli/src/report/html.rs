@@ -748,7 +748,7 @@ fn program_title(prog: &ProgramReport) -> String {
     }
 }
 
-pub(super) fn push_escaped(out: &mut String, text: &str) {
+pub(crate) fn push_escaped(out: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
             '&' => out.push_str("&amp;"),

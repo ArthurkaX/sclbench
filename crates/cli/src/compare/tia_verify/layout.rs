@@ -100,6 +100,7 @@ fn render_node(
             visiting.insert(fb_name.clone());
             let fb_parsed = parse_interface_text(fb_src);
             out.push_str(&format!("{} : STRUCT\n", node.name));
+            let mut first = true;
             for section in ["VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR"] {
                 let roots: Vec<usize> = fb_parsed
                     .roots
@@ -107,6 +108,16 @@ fn render_node(
                     .filter(|(name, _)| name.eq_ignore_ascii_case(section))
                     .map(|(_, i)| *i)
                     .collect();
+                if roots.is_empty() {
+                    continue;
+                }
+                if !first {
+                    // STEP 7 gives every FB interface section its own word
+                    // boundary; an empty struct closes any open BOOL byte and
+                    // aligns without adding bytes.
+                    out.push_str("__SECTION_PAD : STRUCT\nEND_STRUCT;\n");
+                }
+                first = false;
                 for &child in &roots {
                     render_node(&fb_parsed, child, sources, visiting, out);
                 }
@@ -200,29 +211,121 @@ struct Segment {
     indices: Vec<i64>,
 }
 
+fn split_path_parts(path: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut quoted = false;
+    for (i, ch) in path.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            '.' if !quoted => {
+                parts.push(&path[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if quoted {
+        return None;
+    }
+    parts.push(&path[start..]);
+    Some(parts)
+}
+
 fn parse_path(path: &str) -> Option<Vec<Segment>> {
     let mut segments = Vec::new();
-    for part in path.split('.') {
+    for part in split_path_parts(path)? {
         if part.is_empty() {
             return None;
         }
-        let name_end = part.find('[').unwrap_or(part.len());
-        let name = part[..name_end].to_ascii_uppercase();
-        if name.is_empty() {
+        let (raw_name, tail) = if let Some(rest) = part.strip_prefix('"') {
+            let close = rest.find('"')?;
+            (&rest[..close], &rest[close + 1..])
+        } else {
+            let name_end = part.find('[').unwrap_or(part.len());
+            (&part[..name_end], &part[name_end..])
+        };
+        if raw_name.is_empty() {
             return None;
         }
+        let name = raw_name.to_ascii_uppercase();
         let mut indices = Vec::new();
-        let mut rest = &part[name_end..];
+        let mut rest = tail;
         while !rest.is_empty() {
             let inner = rest.strip_prefix('[')?;
             let close = inner.find(']')?;
-            let value: i64 = inner[..close].parse().ok()?;
-            indices.push(value);
+            for raw in inner[..close].split(',') {
+                let value: i64 = raw.trim().parse().ok()?;
+                indices.push(value);
+            }
             rest = &inner[close + 1..];
         }
         segments.push(Segment { name, indices });
     }
     Some(segments)
+}
+
+fn db_udt_number(source: &str) -> Option<u16> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let up = trimmed.to_ascii_uppercase();
+        if up.starts_with("BEGIN") {
+            break;
+        }
+        let mut parts = up.split_whitespace();
+        if let Some(first) = parts.next()
+            && first == "UDT"
+            && let Some(num) = parts.next()
+            && let Ok(n) = num.parse::<u16>()
+        {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn db_layout_fields(
+    source: &str,
+    db: &str,
+    udts: &BTreeMap<u16, String>,
+) -> Result<Vec<Field>, String> {
+    if let Some(n) = db_udt_number(source) {
+        let udt = udts
+            .get(&n)
+            .ok_or_else(|| format!("{db} is a DB of UDT {n}, which is not in the build folder"))?;
+        return layout_text(udt, udts)
+            .map_err(|e| format!("{db}: UDT {n} declarations do not lay out: {e}"));
+    }
+    layout_text(source, udts).map_err(|e| format!("{db} declarations do not lay out: {e}"))
+}
+
+/// The field groups of a DB laid out from the build's own sources: one group
+/// for a global DB or a DB of a UDT, and one for each interface section of
+/// the FB an instance DB belongs to, each with its starting byte offset.
+pub(crate) fn db_field_groups(
+    sources: &BuildSources,
+    db: &str,
+) -> Result<Vec<(usize, Vec<Field>)>, String> {
+    let source = sources
+        .get(db)
+        .ok_or_else(|| format!("{db} is not in the build folder"))?;
+    let udts = sources.udts();
+    if let Some(fb) = db_instance_fb_number(source) {
+        let fb_name = format!("FB{fb}");
+        let fb_source = sources.get(&fb_name).ok_or_else(|| {
+            format!("{db} is an instance DB of {fb_name}, which is not in the build folder")
+        })?;
+        let (sections, layout_error) = fb_section_layouts(&fb_name, fb_source, sources, &udts);
+        if let Some(why) = layout_error {
+            return Err(format!("{db}: {why}"));
+        }
+        return Ok(sections
+            .into_iter()
+            .map(|(_, base, fields)| (base, fields))
+            .collect());
+    }
+    let fields = db_layout_fields(source, db, &udts)?;
+    Ok(vec![(0, fields)])
 }
 
 fn array_extent(shape: &Shape) -> Option<Vec<(i32, i32)>> {
@@ -270,19 +373,30 @@ fn resolve_fields(fields: &[Field], add: usize, segs: &[Segment]) -> Option<Reso
     if segs.len() == 1 {
         if !first.indices.is_empty() {
             let shape = element_shape?;
-            let size = field.size / element_count.max(1);
             let is_bool = matches!(shape, Shape::Scalar(DataType::Bool));
             let container = matches!(shape, Shape::Struct | Shape::Array { .. });
             if is_bool {
-                let total_bit = field.bit as usize + elem_index;
+                let bounds = array_extent(&field.shape)?;
+                let row = bounds
+                    .last()
+                    .map(|(lo, hi)| usize::try_from(hi - lo + 1).ok())
+                    .unwrap_or(None)?;
+                let row_bytes = row.div_ceil(8);
+                let rows = elem_index / row.max(1);
+                let bit_in_row = elem_index % row.max(1);
                 return Some(Resolved {
-                    byte: field.byte + add + total_bit / 8,
-                    bit: (total_bit % 8) as u8,
+                    byte: field.byte + add + rows.checked_mul(row_bytes)? + bit_in_row / 8,
+                    bit: (bit_in_row % 8) as u8,
                     size: 0,
                     is_bool: true,
                     container: false,
                 });
             }
+            let size = match &shape {
+                Shape::Scalar(ty) => ty.db_width()?,
+                Shape::String(cap) => usize::from(*cap) + 2,
+                _ => field.size / element_count.max(1),
+            };
             return Some(Resolved {
                 byte: field.byte + add + elem_offset,
                 bit: 0,
@@ -325,40 +439,38 @@ fn resolve_in_section(fields: &[Field], base: usize, segments: &[Segment]) -> Op
     resolve_fields(fields, base, segments)
 }
 
+/// The field groups of a DB from the build's sources, ready for repeated
+/// resolution of written paths without parsing the DB again each time.
+pub(crate) fn db_path_groups(
+    sources: &BuildSources,
+    db: &str,
+) -> Result<Vec<(usize, Vec<Field>)>, String> {
+    db_field_groups(sources, db)
+}
+
+/// Resolves `path` against field groups already laid out from the written DB.
+pub(crate) fn resolve_path_in_groups(
+    db: &str,
+    groups: &[(usize, Vec<Field>)],
+    path: &str,
+) -> Result<Resolved, String> {
+    let segments = parse_path(path).ok_or_else(|| format!("path {path} cannot be read"))?;
+    for (base, fields) in groups {
+        if let Some(found) = resolve_in_section(fields, *base, &segments) {
+            return Ok(found);
+        }
+    }
+    Err(format!("{db}: {path} is not a member of its declaration"))
+}
+
 /// Resolves the member `path` of DB `db` from the build's sources.
 pub(crate) fn resolve_db_member(
     sources: &BuildSources,
     db: &str,
     path: &str,
 ) -> Result<Resolved, String> {
-    let source = sources
-        .get(db)
-        .ok_or_else(|| format!("{db} is not in the build folder"))?;
-    let segments = parse_path(path).ok_or_else(|| format!("path {path} cannot be read"))?;
-    let udts = sources.udts();
-    if let Some(fb) = db_instance_fb_number(source) {
-        let fb_name = format!("FB{fb}");
-        let fb_source = sources.get(&fb_name).ok_or_else(|| {
-            format!("{db} is an instance DB of {fb_name}, which is not in the build folder")
-        })?;
-        let (sections, layout_error) = fb_section_layouts(&fb_name, fb_source, sources, &udts);
-        for (_, base, fields) in &sections {
-            if let Some(found) = resolve_in_section(fields, *base, &segments) {
-                return Ok(found);
-            }
-        }
-        if let Some(why) = layout_error {
-            return Err(format!("{db}: {path}: {why}"));
-        }
-        return Err(format!(
-            "{db}: {path} is not a member of {}'s interface",
-            fb_name
-        ));
-    }
-    let fields =
-        layout_text(source, &udts).map_err(|e| format!("{db} declarations do not lay out: {e}"))?;
-    resolve_in_section(&fields, 0, &segments)
-        .ok_or_else(|| format!("{db}: {path} is not a member of its declaration"))
+    let groups = db_path_groups(sources, db)?;
+    resolve_path_in_groups(db, &groups, path)
 }
 
 /// Resolves the temporary `path` of a block's VAR_TEMP section.

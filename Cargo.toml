@@ -30,7 +30,7 @@ sclbench-s7card = { path = "crates/s7card" }
 sclbench-stamps = { path = "crates/stamps" }
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/ArthurkaX/sclbench"

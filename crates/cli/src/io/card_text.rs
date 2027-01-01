@@ -14,11 +14,13 @@ use std::path::Path;
 const ATTR_IDENT_ES: u16 = 0x9311;
 const ATTR_NETWORKS: u16 = 0x9365;
 const ATTR_BLOCK_INTERFACE: u16 = 0x9370;
+const ATTR_COMPILER_SETTINGS: u16 = 0x9371;
 const ATTR_LINE_COMMENTS: u16 = 0x9372;
 const ATTR_IDENT_CONTAINER: u16 = 0x9417;
 const ATTR_NW_COMMENTS: u16 = 0x9418;
 const ATTR_NW_TITLES: u16 = 0x9419;
 const ATTR_TITLE: u16 = 0xA13F;
+const ATTR_BLOCK_COMMENT: u16 = 0xA140;
 
 fn doc_limit(remaining: u64) -> usize {
     usize::try_from(remaining).unwrap_or(usize::MAX)
@@ -44,28 +46,32 @@ fn decompress_doc(
     Ok(bytes)
 }
 
-struct DecompressedBlock {
-    kind: BlockKind,
-    number: u32,
-    name: String,
-    language: Language,
-    title: Option<String>,
-    ident_es: Option<Vec<u8>>,
-    block_interface: Option<Vec<u8>>,
-    line_comments: Vec<Vec<u8>>,
-    ident_container: Option<Vec<u8>>,
-    networks: Vec<(u64, Vec<u8>)>,
-    nw_titles: Vec<(u64, Vec<u8>)>,
-    nw_comments: Vec<(u64, Vec<u8>)>,
+pub(crate) struct DecompressedBlock {
+    pub(crate) kind: BlockKind,
+    pub(crate) number: u32,
+    pub(crate) name: String,
+    pub(crate) language: Language,
+    pub(crate) title: Option<String>,
+    pub(crate) comment: Option<String>,
+    pub(crate) non_retain: bool,
+    pub(crate) ident_es: Option<Vec<u8>>,
+    pub(crate) block_interface: Option<Vec<u8>>,
+    pub(crate) compiler_settings: Option<Vec<u8>>,
+    pub(crate) line_comments: Vec<Vec<u8>>,
+    pub(crate) ident_container: Option<Vec<u8>>,
+    pub(crate) networks: Vec<(u64, Vec<u8>)>,
+    pub(crate) nw_titles: Vec<(u64, Vec<u8>)>,
+    pub(crate) nw_comments: Vec<(u64, Vec<u8>)>,
 }
 
-fn decompress_block_docs(
+pub(crate) fn decompress_block_docs(
     block: &Block,
     dictionaries: &Dictionaries,
     remaining_budget: &mut u64,
 ) -> Result<DecompressedBlock, String> {
     let mut ident_es = None;
     let mut block_interface = None;
+    let mut compiler_settings = None;
     let mut line_comments = Vec::new();
     let mut ident_container = None;
     let mut networks = Vec::new();
@@ -82,6 +88,21 @@ fn decompress_block_docs(
         },
         None => None,
     };
+    let comment = block
+        .body
+        .attribute(ATTR_BLOCK_COMMENT)
+        .or_else(|| {
+            block
+                .meta
+                .attributes
+                .iter()
+                .find(|a| a.id == ATTR_BLOCK_COMMENT)
+        })
+        .and_then(|attr| match &attr.value {
+            AttributeValue::TextArray(entries) => entries.first().map(|(_, s)| s.clone()),
+            AttributeValue::Text(s) => Some(s.clone()),
+            _ => None,
+        });
 
     for doc in block.documents() {
         let key = doc.key.unwrap_or(0);
@@ -91,6 +112,10 @@ fn decompress_block_docs(
             }
             ATTR_BLOCK_INTERFACE => {
                 block_interface =
+                    Some(decompress_doc(block, &doc, dictionaries, remaining_budget)?);
+            }
+            ATTR_COMPILER_SETTINGS => {
+                compiler_settings =
                     Some(decompress_doc(block, &doc, dictionaries, remaining_budget)?);
             }
             ATTR_LINE_COMMENTS => {
@@ -128,8 +153,11 @@ fn decompress_block_docs(
         name: block.meta.name.clone(),
         language: block.meta.language,
         title,
+        comment,
+        non_retain: block.meta.non_retain(),
         ident_es,
         block_interface,
+        compiler_settings,
         line_comments,
         ident_container,
         networks,
@@ -138,34 +166,19 @@ fn decompress_block_docs(
     })
 }
 
-fn extension_for(kind: BlockKind, language: Language) -> (&'static str, &'static str) {
+/// Folder and file ending of a block's text; `scl`: the text is SCL though the block names another language.
+pub(crate) fn extension_for(
+    kind: BlockKind,
+    language: Language,
+    scl: bool,
+) -> (&'static str, &'static str) {
+    let scl = scl || language == Language::Scl;
     match kind {
         BlockKind::Db => ("DB", "db"),
         BlockKind::Udt => ("UDT", "udt"),
-        BlockKind::Fb => (
-            "FB",
-            if language == Language::Scl {
-                "scl"
-            } else {
-                "awl"
-            },
-        ),
-        BlockKind::Fc => (
-            "FC",
-            if language == Language::Scl {
-                "scl"
-            } else {
-                "awl"
-            },
-        ),
-        BlockKind::Ob => (
-            "OB",
-            if language == Language::Scl {
-                "scl"
-            } else {
-                "awl"
-            },
-        ),
+        BlockKind::Fb => ("FB", if scl { "scl" } else { "awl" }),
+        BlockKind::Fc => ("FC", if scl { "scl" } else { "awl" }),
+        BlockKind::Ob => ("OB", if scl { "scl" } else { "awl" }),
     }
 }
 
@@ -202,6 +215,8 @@ pub fn text(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result<
             number: b.number,
             name: &b.name,
             title: b.title.as_deref(),
+            comment: b.comment.as_deref(),
+            non_retain: b.non_retain,
             ident_es: b.ident_es.as_deref(),
             block_interface: b.block_interface.as_deref(),
             line_comments: b.line_comments.iter().map(Vec::as_slice).collect(),
@@ -249,7 +264,7 @@ pub fn text(folder: &Path, out: &Path, explicit_dicts: Option<&Path>) -> Result<
             *unrendered.entry(lang).or_default() += count;
         }
 
-        let (sub_dir, ext) = extension_for(block.kind, block.language);
+        let (sub_dir, ext) = extension_for(block.kind, block.language, rendered.scl);
         let dir = out.join(sub_dir);
         fs::create_dir_all(&dir)
             .map_err(|error| Failure::input(format!("{}: {error}", dir.display())))?;

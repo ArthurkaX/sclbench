@@ -430,6 +430,9 @@ fn cmd_create(
             }
         }
         println!("{}", create::summary_line(&res, log_path.as_deref()));
+        if let Some(text) = create::graphic_text(&plan.graphic) {
+            println!("{text}");
+        }
     }
     Ok(if success { 0 } else { 1 })
 }

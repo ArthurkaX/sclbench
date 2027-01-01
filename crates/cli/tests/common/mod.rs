@@ -84,6 +84,11 @@ pub struct Sub {
     pub attributes: u32,
     /// SUBBLK AGRESERVED: 0 absolute instance access, 1 AR2 relative; empty absent.
     pub agreserved: Option<u32>,
+    pub password: u32,
+    pub author: String,
+    pub family: String,
+    pub name: String,
+    pub version: String,
 }
 
 impl Sub {
@@ -97,6 +102,11 @@ impl Sub {
             local_data: 0,
             attributes: 0,
             agreserved: None,
+            password: 0,
+            author: String::new(),
+            family: String::new(),
+            name: String::new(),
+            version: String::new(),
         }
     }
 
@@ -115,6 +125,31 @@ impl Sub {
     /// The subblock with AGRESERVED set (0 absolute, 1 AR2 relative).
     pub fn with_instance_access(mut self, code: u32) -> Self {
         self.agreserved = Some(code);
+        self
+    }
+
+    pub fn with_password(mut self, password: u32) -> Self {
+        self.password = password;
+        self
+    }
+
+    pub fn with_author(mut self, author: &str) -> Self {
+        self.author = author.to_owned();
+        self
+    }
+
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.name = name.to_owned();
+        self
+    }
+
+    pub fn with_family(mut self, family: &str) -> Self {
+        self.family = family.to_owned();
+        self
+    }
+
+    pub fn with_version(mut self, version: &str) -> Self {
+        self.version = version.to_owned();
         self
     }
 }
@@ -289,7 +324,7 @@ pub fn write_sources(root: &Path, containers: &[(u32, &[SourceFile<'_>])]) {
 fn write_folder(dir: &Path, folder: &Folder) {
     fs::create_dir_all(dir).unwrap();
     let mut blocks: Vec<[String; 3]> = Vec::new();
-    let mut subs: Vec<[String; 9]> = Vec::new();
+    let mut subs: Vec<[String; 14]> = Vec::new();
     let mut memos: Vec<Vec<u8>> = Vec::new();
     let mut keep = |bytes: &[u8]| match bytes.is_empty() {
         true => String::new(),
@@ -312,6 +347,11 @@ fn write_folder(dir: &Path, folder: &Folder) {
                 keep(&sub.interface),
                 keep(&sub.extra),
                 sub.agreserved.map(|v| v.to_string()).unwrap_or_default(),
+                sub.password.to_string(),
+                sub.author.clone(),
+                sub.family.clone(),
+                sub.name.clone(),
+                sub.version.clone(),
             ]);
         }
     }
@@ -346,6 +386,11 @@ fn write_folder(dir: &Path, folder: &Folder) {
                 ("SSBPART", b'M', 10),
                 ("ADDINFO", b'M', 10),
                 ("AGRESERVED", b'N', 4),
+                ("PASSWORD", b'N', 4),
+                ("USERNAME", b'C', 32),
+                ("BLOCKFNAME", b'C', 24),
+                ("BLOCKNAME", b'C', 24),
+                ("VERSION", b'C', 8),
             ],
             &rows,
         ),

@@ -3,8 +3,8 @@
 use super::deflit::composite_default_literal;
 use super::systype::builtin_rid;
 use super::{
-    BlockTextInput, TextError, direct_child, direct_children, direct_members, parse_xml,
-    quote_if_needed,
+    BlockTextInput, RESERVED_KEYWORDS, TextError, direct_child, direct_children, direct_members,
+    is_simple_ident, parse_xml, quote_if_needed,
 };
 use crate::block::BlockKind;
 use roxmltree::{Document, Node};
@@ -150,6 +150,58 @@ pub(crate) fn extract_fc_return(
     Some(FcReturn::Unknown("??FC:no_ReturnSection??".to_owned()))
 }
 
+/// The library instruction a system instance DB belongs to, as TIA Portal's own sources name it.
+struct SystemInstance<'a> {
+    instruction: &'a str,
+    /// `1.3` of `_BIVE:GET_SFB_PART/1.3.0/<guid>`.
+    version: Option<String>,
+}
+
+/// `IDBofSFB` (GET, PUT, ...): the type is the library's instruction, which only the interface document names.
+fn system_instance<'a>(
+    ident_doc: &'a Document<'_>,
+    bi_doc: Option<&'a Document<'_>>,
+) -> Option<SystemInstance<'a>> {
+    let dbt = direct_child(ident_doc.root_element(), "DatablockType")?;
+    if dbt.attribute("type") != Some("IDBofSFB") {
+        return None;
+    }
+    let parts = |kind: &'static str| {
+        bi_doc?.descendants().find(move |n| {
+            n.is_element() && n.tag_name().name() == "Part" && n.attribute("Kind") == Some(kind)
+        })
+    };
+    let instruction = parts("BlockSource")?
+        .attribute("Block")
+        .filter(|name| is_simple_ident(name))?;
+    let version = parts("Values")
+        .and_then(|part| part.attribute("Source"))
+        .and_then(|source| source.split('/').nth(1))
+        .and_then(|version| {
+            let mut numbers = version.split('.');
+            let (major, minor) = (numbers.next()?, numbers.next()?);
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            (digits(major) && digits(minor)).then(|| format!("{major}.{minor}"))
+        });
+    Some(SystemInstance {
+        instruction,
+        version,
+    })
+}
+
+/// A header value the way TIA Portal writes it: `8SELPCU` and `COUNTER` are refused without quotes.
+fn header_value(value: &str) -> String {
+    let word = value.to_ascii_uppercase();
+    if is_simple_ident(value)
+        && !RESERVED_KEYWORDS.contains(&word.as_str())
+        && !matches!(word.as_str(), "COUNTER" | "TIMER")
+    {
+        value.to_owned()
+    } else {
+        format!("'{}'", value.replace('\'', ""))
+    }
+}
+
 pub(crate) fn render_header(
     input: &BlockTextInput<'_>,
     ident_doc: Option<&Document<'_>>,
@@ -177,6 +229,17 @@ pub(crate) fn render_header(
     }
     if let Some(doc) = ident_doc {
         let root = doc.root_element();
+        let system = system_instance(doc, bi_doc);
+        let library = system
+            .as_ref()
+            .and_then(|s| {
+                let version = s.version.as_ref()?;
+                let name = s.instruction;
+                Some(format!(
+                    "InstructionName := '{name}'; LibVersion := '{version}'; "
+                ))
+            })
+            .unwrap_or_default();
         if let Some(osa) = direct_child(root, "OnlySymbolicAccess") {
             let text = osa.text().map(str::trim).unwrap_or("");
             let val = match text.to_ascii_lowercase().as_str() {
@@ -185,7 +248,7 @@ pub(crate) fn render_header(
                 _ => None,
             };
             if let Some(val) = val {
-                lines.push(format!("{{ S7_Optimized_Access := '{val}' }}"));
+                lines.push(format!("{{ {library}S7_Optimized_Access := '{val}' }}"));
             } else {
                 *unknowns += 1;
                 let shown = if text.is_empty() { "empty" } else { text };
@@ -195,15 +258,26 @@ pub(crate) fn render_header(
         if let Some(hd) = direct_child(root, "HeaderData") {
             for key in ["Author", "Family", "Name", "Version"] {
                 if let Some(v) = hd.attribute(key).filter(|s| !s.is_empty()) {
+                    let v = if key == "Version" {
+                        v.to_owned()
+                    } else {
+                        header_value(v)
+                    };
                     lines.push(format!("{} : {v}", key.to_ascii_uppercase()));
                 }
             }
+        }
+        if input.non_retain {
+            lines.push("NON_RETAIN".to_owned());
         }
         if let Some(dbt) = direct_child(root, "DatablockType")
             && matches!(dbt.attribute("type"), Some("IDBofFB" | "DBOfType"))
             && let Some(ofname) = dbt.attribute("ofname").filter(|s| !s.is_empty())
         {
             lines.push(format!("\"{ofname}\""));
+        }
+        if let Some(system) = system {
+            lines.push(system.instruction.to_owned());
         }
     }
     lines
@@ -275,7 +349,6 @@ fn render_member_list_inner(
         };
         let t_attr = member.attribute("Type");
         let spi = member.attribute("SubPartIndex");
-        let rem = member.attribute("Remanence");
         let acc = member.attribute("Accessibility");
         let at_id = member.attribute("AtMemberID");
         let id_path = if !id_prefix.is_empty() && !mid.is_empty() {
@@ -331,9 +404,7 @@ fn render_member_list_inner(
         }
 
         let mut mods = Vec::new();
-        if let Some(r) = rem.filter(|s| !s.is_empty()) {
-            mods.push(format!("{{Remanence={r}}}"));
-        }
+        // `Remanence` is told by the `VAR RETAIN` sections: TIA refuses it as an attribute of a member.
         if let Some(a) = acc.filter(|s| !s.is_empty()) {
             mods.push(format!("{{Access={a}}}"));
         }

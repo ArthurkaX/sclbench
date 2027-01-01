@@ -4,6 +4,7 @@
 mod deflit;
 mod idpath;
 mod iface;
+mod ob;
 mod scl;
 mod stl;
 mod systype;
@@ -30,6 +31,10 @@ pub struct BlockTextInput<'a> {
     pub number: u32,
     pub name: &'a str,
     pub title: Option<&'a str>,
+    /// Block comment from the card (plain text lines, without `//`).
+    pub comment: Option<&'a str>,
+    /// The DB is kept over a power cycle only in its `VAR RETAIN` members ([`crate::MetadataBlock::non_retain`]).
+    pub non_retain: bool,
     pub ident_es: Option<&'a [u8]>,
     pub block_interface: Option<&'a [u8]>,
     pub line_comments: Vec<&'a [u8]>,
@@ -43,6 +48,8 @@ pub struct BlockTextInput<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedBlock {
     pub text: String,
+    /// Every network is SCL, whatever language the block names: the text is an SCL source.
+    pub scl: bool,
     pub unknowns: usize,
     pub unrendered_networks: BTreeMap<String, usize>,
     pub protected: bool,
@@ -138,10 +145,15 @@ fn is_simple_ident(name: &str) -> bool {
     if !(first.is_ascii_alphabetic() || first == '_') {
         return false;
     }
+    // IEC 61131-3 / TIA Portal forbids consecutive underscores in unquoted identifiers.
+    if name.contains("__") {
+        return false;
+    }
     chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-pub(crate) fn quote_if_needed(name: &str) -> String {
+/// Quotes a name the way TIA source text does when it is not a plain identifier.
+pub fn quote_if_needed(name: &str) -> String {
     if name.is_empty() || name.starts_with(['"', '#', '%']) {
         return name.to_owned();
     }
@@ -350,6 +362,14 @@ pub fn render_block(
     let comments = collect_line_comments(&label, &input.line_comments)?;
     let mut lines = render_header(input, ident_doc.as_ref(), bi_doc.as_ref(), &mut unknowns);
     lines.extend(doc_markers);
+    if let Some(comment) = input.comment {
+        for line in comment.lines() {
+            lines.push(format!("//{line}"));
+        }
+        if comment.ends_with('\n') {
+            lines.push("//".to_owned());
+        }
+    }
     let mut unrendered_networks: BTreeMap<String, usize> = BTreeMap::new();
     let mut protected = false;
     let mut emitted_v_keys = BTreeSet::new();
@@ -362,6 +382,7 @@ pub fn render_block(
             lines.push("??BI:no_main_Part??".to_owned());
             return Ok(RenderedBlock {
                 text: lines.join("\n"),
+                scl: false,
                 unknowns,
                 unrendered_networks,
                 protected,
@@ -414,6 +435,7 @@ pub fn render_block(
                 lines.push("END_TYPE".to_owned());
                 return Ok(RenderedBlock {
                     text: lines.join("\n"),
+                    scl: false,
                     unknowns,
                     unrendered_networks,
                     protected,
@@ -436,6 +458,7 @@ pub fn render_block(
                 lines.push("END_DATA_BLOCK".to_owned());
                 return Ok(RenderedBlock {
                     text: lines.join("\n"),
+                    scl: false,
                     unknowns,
                     unrendered_networks,
                     protected,
@@ -479,6 +502,14 @@ pub fn render_block(
                     };
                     let members = raw_members;
                     if members.is_empty() {
+                        continue;
+                    }
+                    // TIA keeps no VAR_INPUT for an OB; leave out a section holding
+                    // only the system inputs seen on cards, keep any user input.
+                    if input.kind == BlockKind::Ob
+                        && kind == "InputSection"
+                        && ob::is_system_input_section(&members)
+                    {
                         continue;
                     }
                     let sp_subs = direct_child(*sp, "SubParts")
@@ -563,6 +594,7 @@ pub fn render_block(
         lines.push("END_DATA_BLOCK".to_owned());
         return Ok(RenderedBlock {
             text: lines.join("\n"),
+            scl: false,
             unknowns,
             unrendered_networks,
             protected,
@@ -572,6 +604,7 @@ pub fn render_block(
         lines.push("END_TYPE".to_owned());
         return Ok(RenderedBlock {
             text: lines.join("\n"),
+            scl: false,
             unknowns,
             unrendered_networks,
             protected,
@@ -633,13 +666,31 @@ pub fn render_block(
         lines.push("// ?? networks: missing??".to_owned());
     }
 
+    let scl = !parsed_nws.is_empty()
+        && parsed_nws.iter().all(|nw| {
+            nw.pos.is_some()
+                && nw
+                    .doc
+                    .as_ref()
+                    .is_some_and(|doc| doc.root_element().attribute("Lang") == Some("SCL"))
+        });
+    // An SCL source has no NETWORK: a LAD or FBD block of SCL networks keeps them as regions.
+    let regions = scl && parsed_nws.len() > 1;
     for nw in parsed_nws {
         let shown_pos = nw
             .pos
             .map(|pos| pos.to_string())
             .or_else(|| nw.raw_pos.clone())
             .unwrap_or_else(|| format!("key {}", nw.idx));
-        lines.push("NETWORK".to_owned());
+        if regions {
+            let title = nw_titles.get(nw.idx).map(|(title, _)| title.trim());
+            lines.push(match title.filter(|title| !title.is_empty()) {
+                Some(title) => format!("REGION {title}"),
+                None => format!("REGION Network {shown_pos}"),
+            });
+        } else if !scl {
+            lines.push("NETWORK".to_owned());
+        }
         if nw.pos.is_none() {
             unknowns += 1;
             match &nw.raw_pos {
@@ -673,8 +724,10 @@ pub fn render_block(
                     "TITLE = {title} ??duplicate network title key {}??",
                     nw.idx
                 ));
-            } else {
+            } else if !scl {
                 lines.push(format!("TITLE = {title}"));
+            } else if !regions && !title.trim().is_empty() {
+                lines.push(format!("// {}", title.trim()));
             }
         }
         if let Some((cmt, duplicate)) = nw_comments.get(nw.idx) {
@@ -712,6 +765,9 @@ pub fn render_block(
                 lines.push(format!("// ?? network {shown_pos}: {other} not rendered"));
             }
         }
+        if regions {
+            lines.push("END_REGION".to_owned());
+        }
     }
 
     let end_kw = match input.kind {
@@ -725,6 +781,7 @@ pub fn render_block(
 
     Ok(RenderedBlock {
         text: lines.join("\n"),
+        scl,
         unknowns,
         unrendered_networks,
         protected,
@@ -922,6 +979,8 @@ mod tests {
             number,
             name,
             title: None,
+            comment: None,
+            non_retain: false,
             ident_es: None,
             block_interface: None,
             line_comments: vec![],
@@ -1319,6 +1378,8 @@ mod tests {
                     number: 100 + index as u32,
                     name: name.as_str(),
                     title: None,
+                    comment: None,
+                    non_retain: false,
                     ident_es: Some(MIN_IDENT),
                     block_interface: Some(&docs[index]),
                     line_comments: vec![],
@@ -1717,6 +1778,53 @@ mod tests {
     }
 
     #[test]
+    fn block_comment_lines_and_blank_trailing_line_are_rendered() {
+        let nw = br#"<Network Lang="STL" NetPos="1"><Statements /></Network>"#;
+        let mut fc = empty_input(BlockKind::Fc, 73, "Commented");
+        fc.comment = Some("Line one\r\nLine two\r\n");
+        fc.ident_es = Some(MIN_IDENT);
+        fc.block_interface = Some(MIN_FC_BI);
+        fc.networks = vec![(1, nw)];
+        let out = render_block(&fc, &BTreeMap::new()).unwrap();
+        assert!(
+            out.text
+                .contains("FUNCTION \"Commented\" : Void\n//Line one\n//Line two\n//\n"),
+            "{}",
+            out.text
+        );
+        assert_eq!(out.unknowns, 0, "{}", out.text);
+    }
+
+    #[test]
+    fn an_ob_system_input_section_is_left_out() {
+        let bi = br#"<BlockInterface><Part Kind="BlockSource">
+          <Payload><Root /></Payload>
+          <SubParts>
+            <Part Kind="InputSection"><Payload><Root>
+              <Member ID="1" Name="Initial_Call" Type="Bool" />
+              <Member ID="2" Name="Remanence" Type="Bool" />
+            </Root></Payload></Part>
+            <Part Kind="TempSection"><Payload><Root>
+              <Member ID="3" Name="Tmp" Type="Int" />
+            </Root></Payload></Part>
+          </SubParts>
+        </Part></BlockInterface>"#;
+        let nw = br#"<Network Lang="STL" NetPos="1"><Statements /></Network>"#;
+        let mut ob = empty_input(BlockKind::Ob, 1, "Main");
+        ob.ident_es = Some(MIN_IDENT);
+        ob.block_interface = Some(bi);
+        ob.networks = vec![(1, nw)];
+        let out = render_block(&ob, &BTreeMap::new()).unwrap();
+        assert!(!out.text.contains("VAR_INPUT"), "{}", out.text);
+        assert!(
+            out.text.contains("VAR_TEMP\n  Tmp : Int;\nEND_VAR"),
+            "{}",
+            out.text
+        );
+        assert_eq!(out.unknowns, 0, "{}", out.text);
+    }
+
+    #[test]
     fn multilingual_comments_are_counted_and_duplicate_paths_are_marked() {
         let bi = br#"<BlockInterface><Part Kind="DataTypeSource">
           <Payload><Root><Member ID="51" Name="V" Type="Int" /></Root></Payload>
@@ -1763,5 +1871,113 @@ mod tests {
             out.text
         );
         assert_eq!(out.unknowns, 1);
+    }
+
+    #[test]
+    fn a_non_retain_db_says_so_between_its_version_and_its_type() {
+        let ident = br#"<IdentES><HeaderData Version="0.1" />
+          <DatablockType type="DBOfType" ofname="Invented" /></IdentES>"#;
+        let mut db = empty_input(BlockKind::Db, 5, "Keep");
+        db.ident_es = Some(ident);
+        let kept = render_block(&db, &BTreeMap::new()).unwrap().text;
+        assert!(!kept.contains("NON_RETAIN"), "{kept}");
+        db.non_retain = true;
+        let lost = render_block(&db, &BTreeMap::new()).unwrap().text;
+        assert!(
+            lost.contains("VERSION : 0.1\nNON_RETAIN\n\"Invented\"\n"),
+            "{lost}"
+        );
+    }
+
+    #[test]
+    fn an_instance_of_a_library_instruction_names_it() {
+        let ident = br#"<IdentES><OnlySymbolicAccess>True</OnlySymbolicAccess>
+          <HeaderData Author="1ST" Family="COUNTER" Name="GET" Version="1.1" />
+          <DatablockType type="IDBofSFB" ofnumber="14" ofname="GET_SFB_PART" /></IdentES>"#;
+        let iface =
+            br#"<BlockInterface><Part Kind="Values" Source="_BIVE:GET_SFB_PART/1.3.0/0-0"><SubParts>
+          <Part Kind="BlockSource" Block="GET" /></SubParts></Part></BlockInterface>"#;
+        let mut db = empty_input(BlockKind::Db, 6, "Read");
+        db.ident_es = Some(ident);
+        db.block_interface = Some(iface);
+        let out = render_block(&db, &BTreeMap::new()).unwrap().text;
+        assert!(
+            out.starts_with(
+                "DATA_BLOCK \"Read\"\n\
+                 { InstructionName := 'GET'; LibVersion := '1.3'; S7_Optimized_Access := 'TRUE' }\n\
+                 AUTHOR : '1ST'\nFAMILY : 'COUNTER'\nNAME : GET\nVERSION : 1.1\nGET\n"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_ladder_block_of_scl_networks_is_an_scl_source() {
+        let nw = |pos: u32, lang: &str| {
+            format!("<Network Lang=\"{lang}\" NetPos=\"{pos}\"><SCLSource><RootStatements /></SCLSource></Network>")
+                .into_bytes()
+        };
+        let (one, two, ladder) = (nw(1, "SCL"), nw(2, "SCL"), nw(2, "LAD"));
+        let title =
+            br#"<Comment RefID="21"><DictEntry Language="en-US">Fill</DictEntry></Comment>"#;
+        let mut fb = empty_input(BlockKind::Fb, 31, "Mixed");
+        fb.ident_es = Some(MIN_IDENT);
+        fb.nw_titles = vec![(1, title)];
+        fb.networks = vec![(1, &one), (2, &two)];
+        let out = render_block(&fb, &BTreeMap::new()).unwrap();
+        assert!(out.scl && !out.text.contains("NETWORK"), "{}", out.text);
+        assert!(out.text.contains("REGION Fill\n"), "{}", out.text);
+        assert!(out.text.contains("REGION Network 2\n"), "{}", out.text);
+        assert_eq!(out.text.matches("END_REGION").count(), 2);
+        fb.networks = vec![(1, &one)];
+        let out = render_block(&fb, &BTreeMap::new()).unwrap();
+        assert!(out.scl && !out.text.contains("REGION"), "{}", out.text);
+        assert!(out.text.contains("BEGIN\n// Fill\n"), "{}", out.text);
+        fb.networks = vec![(1, &one), (2, &ladder)];
+        let out = render_block(&fb, &BTreeMap::new()).unwrap();
+        assert!(
+            !out.scl && out.text.contains("NETWORK\nTITLE = Fill\n"),
+            "{}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn stl_statements_end_with_semicolon_and_double_underscore_is_quoted() {
+        let bi = br#"<BlockInterface><Part Kind="BlockSource">
+          <Payload><Root /></Payload>
+          <SubParts>
+            <Part Kind="TempSection"><Payload><Member>
+              <Member ID="1" Name="__FillBits_1" Type="Bool" Remanence="Retain" />
+            </Member></Payload></Part>
+            <Part Kind="ReturnSection"><Payload><Member>
+              <Member ID="51" Name="Ret_Val" Type="Void" />
+            </Member></Payload></Part>
+          </SubParts>
+        </Part></BlockInterface>"#;
+        let nw = br##"<Network Lang="STL" NetPos="1"><Statements>
+          <Statement><Token DispName="SET" /></Statement>
+          <Statement><Token DispName="SAVE" /><LC DispName="keep" /></Statement>
+          <Statement><Token DispName="=" /><OpdAccess NumBLs="0" DispName="#Flag" /></Statement>
+          <Statement><LC DispName="comment only" /></Statement>
+          <Statement><Label><Token DispName="M010" /></Label><Token DispName="NOP 0" /></Statement>
+        </Statements></Network>"##;
+        let mut fc = empty_input(BlockKind::Fc, 72, "SemiTest");
+        fc.ident_es = Some(MIN_IDENT);
+        fc.block_interface = Some(bi);
+        fc.networks = vec![(1, nw)];
+        let out = render_block(&fc, &BTreeMap::new()).unwrap();
+        assert!(
+            out.text.contains("\"__FillBits_1\" : Bool;"),
+            "{}",
+            out.text
+        );
+        assert!(!out.text.contains("{Remanence="), "{}", out.text);
+        assert!(out.text.contains("SET;\n"), "{}", out.text);
+        assert!(out.text.contains("SAVE;//keep\n"), "{}", out.text);
+        assert!(out.text.contains("= #Flag;\n"), "{}", out.text);
+        assert!(out.text.contains("//comment only\n"), "{}", out.text);
+        assert!(!out.text.contains("//comment only;"), "{}", out.text);
+        assert!(out.text.contains("M010: NOP 0;"), "{}", out.text);
     }
 }

@@ -2,9 +2,11 @@
 //! for a STEP 7 project or `.sclb` store, readable in any browser from disk
 //! without external requests.
 
-mod assets;
+pub(crate) mod assets;
 pub mod evidence;
+pub mod failsafe;
 pub mod highlight;
+pub mod hmi_diff;
 pub(crate) mod html;
 pub mod pipeline;
 pub mod reconcile;

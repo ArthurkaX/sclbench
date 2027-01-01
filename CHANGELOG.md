@@ -1,5 +1,35 @@
 # Changes
 
+## 0.6.0 (2027-01-01)
+
+New:
+
+- From an S7-1500 memory card to a TIA Portal project: `sclbench card build CARD OUT` writes a folder
+  `s7daemon-cli tia create --build OUT` makes a project from, with the sources, the order to compile them
+  in, the PLC tags and, when the card names it clearly, the CPU. A block that cannot be written whole (LAD, FBD and Motion
+  networks, know-how protection, unread parts) is left out and listed in `tia-left-out.txt` with the reason.
+- LAD and FBD in TIA Portal: `build --target tia` lists in `tia-graphic.txt` the blocks that were LAD or FBD
+  in STEP 7, and `tia create` says how to switch them back in TIA's project tree. TIA redraws them
+  itself, network by network; what it cannot draw stays STL. Tried on an S7-300 program, not on S7-1500.
+  Comments of single STL rows are lost in the redrawn networks.
+- `build --target tia` writes names instead of DB addresses (`"DB5".Speed` for `DB5.DBW 4`) where the DB's
+  own layout proves the member; `tia-notes.txt` counts what was named and what was kept, with the reason.
+- `sclbench hmi diff A B --html FILE.html` writes the comparison of two panel projects as one printable page.
+- `sclbench project failsafe PROJECT|PLANT.sclb [--out FILE.html]` lists the failsafe blocks of a program and
+  prints the user's own for a safety engineer to read. It never generates F-blocks, and every page is
+  marked `NOT VERIFIED - NOT SAFETY SOURCE`.
+
+Fixed:
+
+- `build --target tia` of a program with a symbol table named blocks by their symbols, which TIA Portal does
+  not know, and the blocks using them were refused. They are now named as TIA names them (`"DB20"`,
+  `"FC10"`); symbols of peripheral words and of system functions become their addresses and numbers.
+- `s7daemon-cli tia create` imports once more, after a compile, the sources TIA Portal refused only
+  because the blocks they use were not compiled yet. A block still not consistent is reported as `FAILED`.
+- `sclbench tia-verify` no longer reports as different what TIA Portal only spells its own way on export.
+- `sclbench card text` writes the block's comment, names the instruction of a system instance DB with its
+  version, and quotes header values TIA Portal refuses bare.
+
 ## 0.5.0 (2026-12-31)
 
 New:
